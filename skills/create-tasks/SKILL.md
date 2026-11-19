@@ -114,7 +114,7 @@ Before creating any tasks, assess the plan's quality and flag issues:
 - **Feasibility**: Is the plan technically feasible? If not, stop and explain why.
 - **Completeness**: Are any important phases or tasks missing? If so, report to the user.
 - **Clarity**: Are there ambiguities or unclear decisions that need user confirmation? **Must use `ask_user` to clarify before proceeding.**
-- **Dependency consistency**: If the plan includes a `并行执行图` (parallelism diagram), cross-check it against each task's `依赖` field. If the diagram shows two tasks as parallel but a task's `依赖` field declares a dependency between them, flag the inconsistency and ask the user which is authoritative.
+- **Dependency consistency**: If the plan includes a parallelism diagram, cross-check it against each task's dependencies field. If the diagram shows two tasks as parallel but a task's field declares a dependency between them, flag the inconsistency and resolve it.
 
 > ⚠️ If any issue is found that could lead to incorrect task creation, resolve it with the user first. Do not create tasks from a flawed plan.
 

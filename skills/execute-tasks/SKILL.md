@@ -103,7 +103,7 @@ When several tasks are ready at once:
 }
 ```
 
-- Put enough context in `message` that the delegatee need not re-derive the plan section, but still point it at the plan file for anchoring.
+The tasks should be self contained and your message should be concise.
 
 ### 5. Do not duplicate delegated work
 
@@ -115,7 +115,7 @@ When several tasks are ready at once:
 
 ### 6. Wait patiently
 
-- After delegating, wait for results. Do **not** repeatedly ping agents with messages asking "are you done?".
+- After delegating, wait for results. Do **not** repeatedly ping agents with messages.
 - Monitor via task status (`task_management get` / `get_children`) and completion notifications, not by nagging.
 - Intervene early only with concrete evidence of a blocker the agent cannot resolve on its own.
 
