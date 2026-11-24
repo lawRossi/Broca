@@ -689,7 +689,7 @@ onUnmounted(() => {
     <!-- JSON配置信息展示 -->
     <div v-else-if="selectedAgentConfig" class="space-y-4 max-h-[60vh] overflow-y-auto">
       <!-- LLM 提供商和模型选择 -->
-      <div v-if="selectedAgentConfig.config_content" class="bg-gray-50 p-3 rounded border">
+      <div v-if="selectedAgentConfig.config_content" class="bg-gray-50 p-3 rounded border llm-config-section">
         <div class="flex items-center gap-2 mb-3">
           <el-icon :size="16" class="text-purple-500">
             <Setting />
@@ -1088,6 +1088,16 @@ onUnmounted(() => {
   :deep(.agent-config-dialog pre) {
     font-size: 12px;
     line-height: 1.4;
+  }
+}
+
+/* LLM Provider/Model 选择框使用 size="small"（12px），iOS Safari 对聚焦的
+   <16px 表单控件会自动放大页面。断点与 isMobile（<1024px）保持一致，
+   覆盖 iPhone 竖屏和横屏，将字号提升到 16px 以避免自动缩放。 */
+@media (max-width: 1024px) {
+  .llm-config-section :deep(.el-select__wrapper),
+  .llm-config-section :deep(.el-select__input) {
+    font-size: 16px;
   }
 }
 
