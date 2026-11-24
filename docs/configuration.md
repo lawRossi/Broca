@@ -57,8 +57,7 @@ Broca 采用**纯文件配置**模型（不读取系统环境变量），配置�
 |------|--------|------|
 | `step_max_errors` | `3` | LLM 最大重试次数 |
 | `llm_retry_delay` | `5` | LLM 重试间隔（秒） |
-| `tool_call_timeout` | `120` | 工具执行超时（秒） |
-| `assign_task_timeout` | `1800` | assign_task 超时（秒） |
+| `tool_call_timeout` | `120` | 普通工具执行超时（秒）；`ask_user` / `communicate` / `bash --background` 不受此限制 |
 | `llm_timeout` | `300` | LLM 流式请求超时（秒） |
 | `llm_first_chunk_timeout` | `30` | LLM 首块超时（秒） |
 | `dead_loop_window` | `3` | 死循环判定窗口 |
@@ -246,7 +245,7 @@ enable_snapshot_tracking: true     # 可选，只读型子 Agent 可关闭
 bash_security_check: true          # 可选，bash 命令安全扫描（默认开启）
 communication_policy:              # 可选，Agent 间通信策略
   allowed_targets: ["researcher"]
-  request_timeout: 300.0
+  request_timeout: 600.0           # communicate/request 模式等待回复超时（秒，默认 600=10分钟；唯一超时旋钮）
   max_chain_depth: 3
 persistent_memory_config:          # 可选，跨会话记忆提取
   auto_extract: false
@@ -318,7 +317,6 @@ Agent 通过 `mcp_servers` 配置指定要使用哪些 MCP 服务器（对应配
     "max_parallel_tools": 10,
     "dead_loop_window": 3,
     "message_queue_size": 3,
-    "communicate_timeout": 1800,
     "permission_request_timeout": 90,
     "runner_heartbeat_interval": 5,
     "runner_heartbeat_check_interval": 15,

@@ -84,7 +84,6 @@ def _make_executor(
     interactive: bool = True,
     permission: str = "allow",
     tool_call_timeout: float | None = None,
-    communicate_timeout: float | None = None,
     permission_provider=None,
 ) -> DefaultToolExecutor:
     """Create a ``DefaultToolExecutor`` wired with mocks."""
@@ -96,8 +95,6 @@ def _make_executor(
     config.execution_config = ExecutionConfig()
     if tool_call_timeout is not None:
         config.execution_config.tool_call_timeout = tool_call_timeout
-    if communicate_timeout is not None:
-        config.execution_config.communicate_timeout = communicate_timeout
 
     # Build communicator mock
     communicator = MagicMock()
@@ -142,8 +139,8 @@ def _ctx() -> ToolCallContext:
 
 
 class TestTimeoutSkipRules:
-    """#5: ``ask_user`` and ``bash --background`` skip the outer
-    ``asyncio.wait_for`` timeout entirely."""
+    """#5: ``ask_user``, ``bash --background`` and ``communicate`` skip the
+    outer ``asyncio.wait_for`` timeout entirely."""
 
     @pytest.mark.asyncio
     async def test_ask_user_not_interrupted_by_outer_timeout(self):
@@ -181,24 +178,16 @@ class TestTimeoutSkipRules:
         assert outcome.result.status == ToolStatus.SUCCESS
         assert outcome.result.content == "slow done"
 
-
-# ════════════════════════════════════════════════════════════════════
-# #6  Dedicated timeout for communicate
-# ════════════════════════════════════════════════════════════════════
-
-
-class TestDedicatedTimeout:
-    """#6: ``communicate`` uses its own (longer) timeout instead of
-    the default ``tool_call_timeout``."""
-
     @pytest.mark.asyncio
-    async def test_communicate_uses_dedicated_timeout(self):
-        """#6 — a tool that takes 0.2 s would time out under the
-        default ``tool_call_timeout=0.1`` but completes under
-        ``communicate_timeout=0.5``."""
+    async def test_communicate_skips_outer_timeout(self):
+        """Regression: ``communicate`` skips the outer watchdog entirely.
+
+        Its single timeout knob is the messenger's
+        ``CommunicationPolicy.request_timeout``. The generic
+        ``tool_call_timeout`` must never cut off a blocking request.
+        """
         executor, pp, comm, config = _make_executor(
-            tool_call_timeout=0.1,
-            communicate_timeout=0.5,
+            tool_call_timeout=0.05,  # 50 ms << 200 ms sleep
         )
         tool = _SlowTool(delay=0.2)
         await _init_executor(
@@ -206,7 +195,9 @@ class TestDedicatedTimeout:
             tool_mapping={"communicate": tool},
         )
         outcome = await executor.execute_tool(
-            "communicate", "{}", "call-1", _ctx(), tool,
+            "communicate",
+            '{"target": "B", "mode": "request", "message": "hi"}',
+            "call-1", _ctx(), tool,
         )
         assert outcome.result.status == ToolStatus.SUCCESS
         assert outcome.result.content == "slow done"

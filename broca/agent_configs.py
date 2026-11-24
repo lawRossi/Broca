@@ -43,8 +43,9 @@ class CommunicationPolicy:
     # --- 核心：ACL（始终生效） ---
     allowed_targets: list[str] | None = None  # None = 不限制
     allowed_modes: list[str] | None = None  # None = 所有模式
-    # --- 核心：request 超时（始终生效，对齐 agent_query_timeout） ---
-    request_timeout: float = 300.0
+    # --- 核心：request 超时（始终生效，communicate 工具唯一超时旋钮） ---
+    # 10 分钟：request 模式会阻塞等待目标 Agent 的业务回复，需容纳长任务。
+    request_timeout: float = 600.0
     max_chain_depth: int = 3  # request 环检测用
 
 

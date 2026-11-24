@@ -6,8 +6,8 @@ Each test targets a specific responsibility from the plan:
   #2  allowed_tools whitelist
   #3  Permission decision (forbidden / ask / allow)
   #4  Tool-call broadcast
-  #5  Timeout skip rules
-  #6  Dedicated timeout
+  #5  Timeout skip rules (incl. communicate)
+  #6  Default tool-call timeout
   #7  Exception mapping
   #8  Session decision
 """
@@ -81,7 +81,6 @@ def _init_executor(
     communicator: Any = None,
     interactive: bool = False,
     tool_call_timeout: float = 120,
-    communicate_timeout: float = 1800,
 ) -> None:
     """Directly set internal attributes to bypass ``initialize()``."""
     executor._tool_mapping = tools or {}
@@ -89,7 +88,6 @@ def _init_executor(
     executor._communicator = communicator
     executor._interactive = interactive
     executor._tool_call_timeout = tool_call_timeout
-    executor._communicate_timeout = communicate_timeout
     executor._initialized = True
 
 
@@ -132,7 +130,6 @@ def _setup_executor(
     permission: str = "allow",
     interactive: bool = False,
     tool_call_timeout: float = 120,
-    communicate_timeout: float = 1800,
 ) -> tuple[DefaultToolExecutor, _MockPermissionProvider, Any]:
     """Create an initialized executor + permission provider + communicator."""
     executor = DefaultToolExecutor()
@@ -150,7 +147,6 @@ def _setup_executor(
         communicator=comm,
         interactive=interactive,
         tool_call_timeout=tool_call_timeout,
-        communicate_timeout=communicate_timeout,
     )
     return executor, pp, comm
 
@@ -394,25 +390,44 @@ class TestTimeoutSkip:
         # Should complete before the short timeout since it's fast
         assert result.result.status == ToolStatus.SUCCESS
 
-
-# ---------------------------------------------------------------------------
-# #6  Dedicated timeout
-# ---------------------------------------------------------------------------
-
-
-class TestDedicatedTimeout:
     @pytest.mark.asyncio
-    async def test_communicate_gets_longer_timeout(self):
-        """Verify _get_timeout returns the communicate-specific timeout."""
+    async def test_communicate_skips_outer_timeout(self):
+        """Regression: communicate must NOT be wrapped by the outer watchdog.
+
+        Its only timeout knob is CommunicationPolicy.request_timeout inside the
+        messenger; the generic tool_call_timeout must never cut it off.
+        """
+        tool = _make_tool(result=ToolResult(status=ToolStatus.SUCCESS, content="replied"))
+        executor, _, _ = _setup_executor(
+            tools={"communicate": tool},
+            tool_call_timeout=0.01,  # would time out if the outer watchdog applied
+        )
+        result = await executor.execute_tool(
+            tool_name="communicate",
+            arguments='{"target": "B", "mode": "request", "message": "hi"}',
+            tool_call_id="tc-1",
+            context=_make_context(),
+            tool=tool,
+        )
+        assert result.result.status == ToolStatus.SUCCESS
+
+
+# ---------------------------------------------------------------------------
+# #6  Default tool-call timeout
+# ---------------------------------------------------------------------------
+
+
+class TestDefaultTimeout:
+    def test_get_timeout_returns_default_for_all_tools(self):
+        """No tool gets a dedicated outer timeout anymore; communicate skips it."""
         executor = DefaultToolExecutor()
         _init_executor(
             executor,
             tools={},
             permission_provider=_MockPermissionProvider(),
             tool_call_timeout=10,
-            communicate_timeout=300,
         )
-        assert executor._get_timeout("communicate") == 300
+        assert executor._get_timeout("communicate") == 10
         assert executor._get_timeout("bash") == 10
 
 
@@ -570,7 +585,6 @@ class TestDelegationAndInit:
         config.interactive = True
         exec_cfg = MagicMock()
         exec_cfg.tool_call_timeout = 30
-        exec_cfg.communicate_timeout = 600
         config.execution_config = exec_cfg
 
         await executor.initialize(
@@ -581,4 +595,5 @@ class TestDelegationAndInit:
         )
         assert executor._interactive is True
         assert executor._tool_call_timeout == 30
-        assert executor._communicate_timeout == 600
+        # communicate_timeout no longer exists — communicate uses the
+        # messenger's CommunicationPolicy.request_timeout exclusively.

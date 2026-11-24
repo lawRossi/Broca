@@ -6,8 +6,8 @@ Implements the 8 responsibilities identified in Task 2.1:
   #2  ``allowed_tools`` whitelist (per-run, passed to ``execute_tool``)
   #3  Permission decision (forbidden / ask / allow)
   #4  Tool-call broadcast (``send_tool_call``)
-  #5  Timeout skip rules (``ask_user``, ``bash --background``)
-  #6  Dedicated timeout (``communicate``)
+  #5  Timeout skip rules (``ask_user``, ``bash --background``, ``communicate``)
+  #6  Default tool-call timeout (``tool_call_timeout``)
   #7  Exception mapping (``ToolError``/``BrocaError`` → user message;
       ``TimeoutError`` → timeout text; ``CancelledError`` → re-raised)
   #8  Session decision (``allow``/``forbid`` → ``set_session_override``)
@@ -16,6 +16,9 @@ Pipeline order (matches the real code in ``LoopEngine._execute_single_tool_call`
 
     #4 broadcast → #1 exists → #2 allowed → #3 permission
     → #5/#6 timeout → execute → #7 error mapping → #8 session decision
+
+``communicate`` skips the outer watchdog: its timeout lives solely in
+``CommunicationPolicy.request_timeout`` (the messenger blocks on the reply).
 
 Broadcast is **first**, so even rejected / forbidden tools are broadcast
 (the frontend depends on this to show "tool denied" status).
@@ -67,7 +70,6 @@ class DefaultToolExecutor(ToolExecutor):
         self._communicator: Communicator | None = None
         self._interactive: bool = False
         self._tool_call_timeout: float = 120
-        self._communicate_timeout: float = 1800
         self._initialized = False
 
     # ------------------------------------------------------------------
@@ -99,9 +101,6 @@ class DefaultToolExecutor(ToolExecutor):
         exec_cfg = getattr(config, "execution_config", None)
         self._tool_call_timeout = float(
             getattr(exec_cfg, "tool_call_timeout", 120) or 120
-        )
-        self._communicate_timeout = float(
-            getattr(exec_cfg, "communicate_timeout", 1800) or 1800
         )
         self._initialized = True
 
@@ -303,20 +302,24 @@ class DefaultToolExecutor(ToolExecutor):
         return allowed_tools is None or tool_name in allowed_tools
 
     def _get_timeout(self, tool_name: str) -> float:
-        """#6 — return the appropriate timeout for a tool.
+        """#6 — return the tool-call timeout for a tool.
 
-        ``communicate`` gets its own (longer) timeout; everything else
-        uses the default ``tool_call_timeout``.
+        Every tool that reaches this point uses the default
+        ``tool_call_timeout``. ``communicate`` never gets here — see
+        :meth:`_should_skip_timeout`.
         """
-        if tool_name == "communicate":
-            return self._communicate_timeout
         return self._tool_call_timeout
 
     def _should_skip_timeout(self, tool_name: str, arguments: str) -> bool:
         """#5 — determine whether to skip the outer ``asyncio.wait_for``.
 
-        ``ask_user`` and ``bash --background`` manage their own internal
-        timeouts and must NOT be wrapped by the outer timeout.
+        These tools manage their own internal timeouts and must NOT be
+        wrapped by the outer watchdog:
+
+        * ``ask_user`` — waits for a user answer (``agent_query_timeout``)
+        * ``bash --background`` — returns immediately, runs detached
+        * ``communicate`` — blocks on the target's reply; its single timeout
+          is ``CommunicationPolicy.request_timeout`` in the messenger.
         """
         if tool_name == "bash":
             try:
@@ -324,7 +327,7 @@ class DefaultToolExecutor(ToolExecutor):
                 return bool(args_dict.get("background", False))
             except (json.JSONDecodeError, TypeError):
                 return False
-        if tool_name == "ask_user":
+        if tool_name in ("ask_user", "communicate"):
             return True
         return False
 

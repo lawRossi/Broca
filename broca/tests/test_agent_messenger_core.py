@@ -202,6 +202,14 @@ class TestRequest:
 
 
 class TestRequestTimeoutAndLateReply:
+    def test_default_request_timeout_is_ten_minutes(self):
+        """Regression: communicate/request 的唯一超时旋钮默认 10 分钟（600s）。
+
+        `communicate` 工具不再有外层 watchdog 超时（工具执行器跳过），
+        因此这个默认值就是 request 模式实际等待回复的时长。
+        """
+        assert CommunicationPolicy().request_timeout == 600.0
+
     @pytest.mark.asyncio
     async def test_request_timeout_raises_and_cleans_pending(self):
         policy = CommunicationPolicy(request_timeout=0.05)
