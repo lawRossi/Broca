@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from broca.components.loop_engine import ExecutionStatus
-from broca.components.compressor_context_factory import build_compressor_context
 from broca.loop_engine.engine import DefaultLoopEngine
 from broca.loop_engine.hooks.factory import build_default_hooks, build_subagent_hooks
 from broca.session import MessageType
@@ -140,14 +139,6 @@ def _build(llm_results, *, tool_results=None, interactive=True, subagent=False):
             memory_manager=None,
             context=context,
             session_id=session_manager.session_id,
-            compressor_ctx_builder=lambda: build_compressor_context(
-                agent_ref=agent_ref,
-                config=config,
-                communicator=communicator,
-                session_manager=session_manager,
-                agent_id=agent_ref.agent_id,
-                session_id=session_manager.session_id,
-            ),
             tool_executor=tool_executor,
         )
 

@@ -17,7 +17,7 @@ the turn (plan decision "Hook 异常 catch + log，不中断").
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from broca.components.loop_hook import LoopHook, StepContext
 from broca.logging_config import get_logger
@@ -36,13 +36,11 @@ class CompressionMemoryHook(LoopHook):
         memory_manager: Optional[Any] = None,
         config: Any = None,
         context: Optional[Any] = None,
-        compressor_ctx_builder: Optional[Callable[[], Any]] = None,
     ):
         self._context_compressor = context_compressor
         self._memory_manager = memory_manager
         self._config = config
         self._context = context
-        self._compressor_ctx_builder = compressor_ctx_builder
 
     # ------------------------------------------------------------------
     # Gating
@@ -81,15 +79,9 @@ class CompressionMemoryHook(LoopHook):
         try:
             await self._context_compressor.check_and_compress(
                 context=self._context,
-                compressor_context=self._build_compressor_ctx(),
             )
         except Exception as e:
             logger.warning(f"Context compression failed: {e}")
-
-    def _build_compressor_ctx(self) -> Optional[Any]:
-        if self._compressor_ctx_builder is None:
-            return None
-        return self._compressor_ctx_builder()
 
     # ------------------------------------------------------------------
     # Persistent memory

@@ -2,6 +2,10 @@
 name: explorer
 role: sub-agent
 enable_snapshot_tracking: false
+enable_context_compression: true
+compact_config:
+  strategy: sliding_window
+  sliding_window_turns: 1
 tools: bash,edit_file,glob,grep,list_dir,read_file,tree_dir
 ---
 

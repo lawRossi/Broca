@@ -17,7 +17,7 @@ Broca 的所有核心功能模块均通过 **ABC（抽象基类）** 定义接�
 | `Communicator` | per-agent | `SocketIOCommunicator` | 实时通信 |
 | `LoopEngine` | per-agent | `DefaultLoopEngine` | 执行循环引擎 |
 | `ToolExecutor` | per-agent | `DefaultToolExecutor` | 工具执行管道 |
-| `ContextCompressor` | per-agent | `SessionMemoryCompressor` | 上下文压缩 + 会话记忆 |
+| `ContextCompressor` | per-agent | `DefaultContextCompressor` | 上下文压缩（策略化：会话记忆 / 滑动窗口） |
 | `AgentFactory` | singleton | `DefaultAgentFactory` | Agent 工厂 |
 | `MemoryManager` | per-agent | `SubAgentMemoryManager` | 持久记忆 |
 | `SnapshotManager` | per-agent | `GitSnapshotManager` | 文件快照 |

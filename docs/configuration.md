@@ -249,10 +249,12 @@ communication_policy:              # 可选，Agent 间通信策略
   max_chain_depth: 3
 persistent_memory_config:          # 可选，跨会话记忆提取
   auto_extract: false
-compact_config:                    # 可选，上下文压缩阈值
+compact_config:                    # 可选，上下文压缩策略与阈值
+  strategy: session_memory         # session_memory（默认，记忆提取）| sliding_window（滑动窗口）
+  sliding_window_turns: 1          # 滑动窗口保留的 turn 数（含当前 turn，最小 1）
   session_trunc_threshold: 250000
   session_trunc_percentage: 0.5
-  keep_steps: 8
+  keep_steps: 8                    # session_memory 策略：当前 turn 内保留的最近 step 数
 ---
 ## Role
 ...

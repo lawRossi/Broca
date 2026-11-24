@@ -79,7 +79,6 @@ class TestDefaultHooks:
             memory_manager=None,
             context=None,
             session_id="",
-            compressor_ctx_builder=None,
         )
 
         assert len(hooks) == 5
@@ -93,8 +92,6 @@ class TestDefaultHooks:
         communicator = object()
         compressor = object()
         memory = object()
-        builder = lambda: "cc"
-
         hooks = build_default_hooks(
             FakeConfig(),
             snapshot_manager=manager,
@@ -103,7 +100,6 @@ class TestDefaultHooks:
             memory_manager=memory,
             context="CTX",
             session_id="sess-1",
-            compressor_ctx_builder=builder,
         )
 
         assert hooks[0]._snapshot_manager is manager
@@ -111,7 +107,6 @@ class TestDefaultHooks:
         assert hooks[3]._context_compressor is compressor
         assert hooks[3]._memory_manager is memory
         assert hooks[3]._context == "CTX"
-        assert hooks[3]._compressor_ctx_builder is builder
         assert hooks[1]._session_id == "sess-1"
 
     def test_dead_loop_window_read_from_execution_config(self):
@@ -155,7 +150,6 @@ class TestSubagentHooks:
             context_compressor=None,
             memory_manager=None,
             context=None,
-            compressor_ctx_builder=None,
         )
         assert len(hooks) == 2
         assert hooks[1]._compression_enabled is False

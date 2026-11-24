@@ -57,7 +57,7 @@ _DEFAULT_IMPLS: dict[type, str] = {
     LoopEngine: "broca.loop_engine:DefaultLoopEngine",
     AgentFactory: "broca.agent_manager:DefaultAgentFactory",
     ToolExecutor: "broca.tools.executor:DefaultToolExecutor",
-    ContextCompressor: "broca.context_compressor:SessionMemoryCompressor",
+    ContextCompressor: "broca.context_compressor:DefaultContextCompressor",
     MemoryManager: "broca.persistent_memory.manager:SubAgentMemoryManager",
     SnapshotManager: "broca.snapshot.manager:GitSnapshotManager",
     SessionManager: "broca.session.session_manager:SQLSessionManager",

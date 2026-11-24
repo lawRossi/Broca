@@ -210,6 +210,7 @@ class Agent:
             agent_ref=AgentReferenceAdapter(agent),
             session_manager=session_manager,
             config=config,
+            communicator=agent.communicator,
         )
 
         memory_manager = registry.get(MemoryManager, scope_key=key)
@@ -220,9 +221,6 @@ class Agent:
         )
 
         # ── 5. Execution engine (depends on all above) ──────────────────
-        import functools
-
-        from broca.components.compressor_context_factory import build_compressor_context
         from broca.loop_engine.hooks.factory import build_hooks_for
         from broca.loop_engine.strategies.factory import (
             create_llm_strategy,
@@ -248,15 +246,6 @@ class Agent:
             memory_manager=memory_manager,
             context=agent.context,
             session_id=session_manager.session_id,
-            compressor_ctx_builder=functools.partial(
-                build_compressor_context,
-                agent_ref=agent_ref,
-                config=config,
-                communicator=agent.communicator,
-                session_manager=session_manager,
-                agent_id=agent.agent_id,
-                session_id=session_manager.session_id,
-            ),
             tool_executor=tool_executor,
         )
 

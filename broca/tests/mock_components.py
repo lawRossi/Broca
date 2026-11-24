@@ -92,18 +92,9 @@ class MockContextCompressor:
         self.compressed = False
         self.force_called = False
 
-    @property
-    def snapshot_memory_path(self) -> str:
-        return "/tmp/mock-snapshot.md"
-
-    @property
-    def memory_path(self) -> str:
-        return "/tmp/mock-memory.md"
-
     async def check_and_compress(
         self,
         context: Any,
-        compressor_context: Any,
         force: bool = False,
     ) -> Any:
         from broca.context_compressor import CompressionStats
@@ -112,7 +103,7 @@ class MockContextCompressor:
         self.force_called = force
         return CompressionStats()
 
-    def reset_session_memory(self) -> None:
+    def clear_compression_state(self) -> None:
         pass
 
 

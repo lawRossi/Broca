@@ -12,7 +12,6 @@ import pytest
 
 from broca.commands.base import CommandContext
 from broca.commands.builtin.compact import CompactCommand
-from broca.components.protocols import CompressorContext
 from broca.context_compressor import CompressionStats
 
 
@@ -47,7 +46,7 @@ def _make_ctx(agent, context):
 
 
 @pytest.mark.asyncio
-async def test_compact_forces_compression_and_passes_compressor_context():
+async def test_compact_forces_compression_without_per_call_context():
     compressor = MagicMock()
     compressor.check_and_compress = AsyncMock(
         return_value=CompressionStats(truncated_count=2)
@@ -62,25 +61,7 @@ async def test_compact_forces_compression_and_passes_compressor_context():
     kwargs = compressor.check_and_compress.await_args.kwargs
     assert kwargs["force"] is True
     assert kwargs["context"] is context
-    assert kwargs["compressor_context"] is not None
-
-
-@pytest.mark.asyncio
-async def test_compact_context_satisfies_compressor_context_protocol():
-    compressor = MagicMock()
-    compressor.check_and_compress = AsyncMock(return_value=CompressionStats())
-    agent = _make_agent(compressor)
-
-    await CompactCommand().execute("", _make_ctx(agent, MagicMock()))
-
-    cc_ctx = compressor.check_and_compress.await_args.kwargs["compressor_context"]
-    assert isinstance(cc_ctx, CompressorContext)
-    assert cc_ctx.agent_id == "agent-1"
-    assert cc_ctx.session_id == "session-1"
-    assert cc_ctx.provider == "openai"
-    assert cc_ctx.model == "gpt-4o"
-    assert cc_ctx.workspace == "/tmp/ws"
-    assert cc_ctx.last_context_length == 4242
+    assert "compressor_context" not in kwargs
 
 
 @pytest.mark.asyncio

@@ -58,21 +58,11 @@ class CompactCommand(LocalCommand):
                     agent_ref=agent,
                     session_manager=execution_engine.session_manager,
                     config=agent.config,
+                    communicator=agent.communicator,
                 )
 
-            from broca.components.compressor_context_factory import build_compressor_context
-
-            cc_ctx = build_compressor_context(
-                agent_ref=agent,
-                config=agent.config,
-                communicator=agent.communicator,
-                session_manager=execution_engine.session_manager,
-                agent_id=agent.agent_id,
-                session_id=execution_engine.session_id,
-            )
             stats = await compressor.check_and_compress(
                 context=context,
-                compressor_context=cc_ctx,
                 force=True,
             )
 

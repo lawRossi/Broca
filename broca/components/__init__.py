@@ -14,7 +14,6 @@ Core component interfaces (7):
     - ``AgentFactory`` — agent creation/restoration
 
 Protocols:
-    - ``CompressorContext`` — narrow context for compression
     - ``AgentReference`` — narrow context for the execution loop
     - ``PermissionContext`` — narrow context for permission requests
     - ``ExecutionContext`` — narrow context for execution-scoped operations
@@ -59,7 +58,6 @@ from broca.components.permission_provider import PermissionProvider
 from broca.components.process_manager import ProcessManager
 from broca.components.protocols import (
     AgentReference,
-    CompressorContext,
     ExecutionContext,
     PermissionContext,
 )
@@ -117,7 +115,6 @@ __all__ = [
     # Data types
     "ToolExecutionOutcome",
     # Protocols
-    "CompressorContext",
     "AgentReference",
     "PermissionContext",
     "ExecutionContext",

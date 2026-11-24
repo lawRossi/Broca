@@ -331,13 +331,11 @@ class TestComponentImports:
     def test_import_protocols(self):
         from broca.components import (
             AgentReference,
-            CompressorContext,
             ExecutionContext,
             PermissionContext,
         )
 
         assert AgentReference is not None
-        assert CompressorContext is not None
         assert ExecutionContext is not None
         assert PermissionContext is not None
 

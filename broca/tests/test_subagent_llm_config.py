@@ -22,7 +22,7 @@ import pytest
 
 from broca.agent import Agent
 from broca.agent_configs import AgentConfig
-from broca.context_compressor import SessionMemoryCompressor
+from broca.context_compressor import DefaultContextCompressor
 from broca.llm import LiteLLMClient
 from broca.loop_engine.strategies.retry_llm import RetryLLMStrategy
 from broca.persistent_memory.manager import SubAgentMemoryManager
@@ -94,22 +94,20 @@ def _make_agent() -> Agent:
     return Agent(config=cfg, llm_client=MagicMock(), session_manager=sm)
 
 
-def _cc_ctx(provider: str, model: str) -> MagicMock:
-    compact_cfg = MagicMock()
-    compact_cfg.session_trunc_threshold = 100000
-    compact_cfg.session_trunc_percentage = 0.8
-    compact_cfg.keep_steps = 5
-
-    cc = MagicMock()
-    cc.session_id = "sess-1"
-    cc.communicator = AsyncMock()
-    cc.session_manager = AsyncMock()
-    cc.compact_config = compact_cfg
-    cc.provider = provider
-    cc.model = model
-    cc.workspace = "/tmp"
-    cc.last_context_length = None
-    return cc
+def _init_compressor(provider: str, model: str, tmp_path) -> DefaultContextCompressor:
+    compressor = DefaultContextCompressor()
+    compressor._agent_id = "agent-1"
+    compressor._session_id = "sess-1"
+    compressor._workspace = str(tmp_path)
+    compressor._config = MagicMock()
+    compressor._config.provider = provider
+    compressor._config.model = model
+    compressor._config.to_dict.return_value = {}
+    compressor._agent_ref = MagicMock(last_context_length=None)
+    compressor._session_manager = AsyncMock()
+    compressor._communicator = AsyncMock()
+    compressor._initialized = True
+    return compressor
 
 
 # ---------------------------------------------------------------------------
@@ -159,9 +157,10 @@ class TestSubAgentCallSitesUseMainAgentLLM:
     """All three sub-agent runners must mirror the main agent's config."""
 
     def test_context_compressor(self) -> None:
-        source = inspect.getsource(SessionMemoryCompressor._run_extraction_subagent)
-        assert "sub_agent.config.provider = compressor_context.provider" in source
-        assert "sub_agent.config.model = compressor_context.model" in source
+        from broca.session_memory import SessionMemoryStore
+        source = inspect.getsource(SessionMemoryStore._run_extraction_subagent)
+        assert "sub_agent.config.provider = self.provider" in source
+        assert "sub_agent.config.model = self.model" in source
 
     def test_persistent_memory_manager(self) -> None:
         source = inspect.getsource(SubAgentMemoryManager._run_extraction_subagent)
@@ -181,21 +180,14 @@ class TestContextCompressorSyncsMainAgentLLM:
     async def test_cached_sub_agent_gets_main_agent_llm(self, tmp_path) -> None:
         from broca.loop_engine import ExecutionResult, ExecutionStatus
 
-        compressor = SessionMemoryCompressor()
-        compressor._agent_id = "agent-1"
-        compressor._session_id = "sess-1"
-        compressor._workspace = str(tmp_path)
-        compressor._config = MagicMock()
-        compressor._config.to_dict.return_value = {}
-        compressor._initialized = True
+        compressor = _init_compressor("new-provider", "new-model", tmp_path)
 
-        snapshot = Path(compressor.snapshot_memory_path)
+        snapshot = Path(compressor._session_memory.snapshot_memory_path)
         snapshot.parent.mkdir(parents=True, exist_ok=True)
         snapshot.write_text("original", encoding="utf-8")
 
-        cc_ctx = _cc_ctx("new-provider", "new-model")
         # Existing config row → restore path (the buggy one).
-        cc_ctx.session_manager.get_agent_config = AsyncMock(
+        compressor._session_manager.get_agent_config = AsyncMock(
             return_value={
                 "name": "session-memory-agent",
                 "role": "session_memory_manager",
@@ -226,11 +218,10 @@ class TestContextCompressorSyncsMainAgentLLM:
                 "broca.components.ComponentRegistry.get_instance",
                 lambda: registry,
             )
-            ok = await compressor._run_extraction_subagent(
+            ok = await compressor._session_memory._run_extraction_subagent(
                 user_prompt="summarize",
                 old_history=[{"role": "user", "content": "hi"}],
                 current_content="original",
-                compressor_context=cc_ctx,
             )
 
         assert ok is True

@@ -90,6 +90,8 @@ const configForm = ref<any>({
     freshness_warning_days: 7,
   },
   compact_config: {
+    strategy: 'session_memory',
+    sliding_window_turns: 1,
     session_trunc_threshold: 250000,
     session_trunc_percentage: 0.5,
     keep_steps: 5,
@@ -322,7 +324,14 @@ function initConfigEdit() {
     environment: config.environment ?? '',
     system_prompt_template: config.system_prompt_template ?? '',
     persistent_memory_config: { ...(config.persistent_memory_config || {}) },
-    compact_config: { ...(config.compact_config || {}) },
+    compact_config: {
+      strategy: 'session_memory',
+      sliding_window_turns: 1,
+      session_trunc_threshold: 250000,
+      session_trunc_percentage: 0.5,
+      keep_steps: 5,
+      ...(config.compact_config || {}),
+    },
   }
 
   fetchLLMProviders()
@@ -969,6 +978,17 @@ const isOpen = computed(() => chatStore.showLeftSidebar)
                 </div>
                 <div class="form-grid">
                   <div class="field">
+                    <label>压缩策略</label>
+                    <select v-model="configForm.compact_config.strategy">
+                      <option value="session_memory">会话记忆提取 (session_memory)</option>
+                      <option value="sliding_window">滑动窗口 (sliding_window)</option>
+                    </select>
+                  </div>
+                  <div class="field" v-if="configForm.compact_config.strategy === 'sliding_window'">
+                    <label>滑动窗口保留 Turn 数</label>
+                    <input type="number" v-model.number="configForm.compact_config.sliding_window_turns" min="1" />
+                  </div>
+                  <div class="field">
                     <label>触发截断 Token 阈值</label>
                     <input type="number" v-model.number="configForm.compact_config.session_trunc_threshold" min="0" />
                   </div>
@@ -982,7 +1002,7 @@ const isOpen = computed(() => chatStore.showLeftSidebar)
                       step="0.1"
                     />
                   </div>
-                  <div class="field">
+                  <div class="field" v-if="configForm.compact_config.strategy !== 'sliding_window'">
                     <label>保留最近 Step 数</label>
                     <input type="number" v-model.number="configForm.compact_config.keep_steps" min="1" />
                   </div>

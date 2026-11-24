@@ -255,7 +255,6 @@ async def build_new_engine():
             memory_manager=None,
             context=context,
             session_id="session-bench",
-            compressor_ctx_builder=None,
         ),
     )
     # ``_ensure_strategies`` is normally awaited inside ``execute()``.

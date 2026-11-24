@@ -37,7 +37,7 @@ Broca/
 │   │   ├── base.py                 # BaseComponent 与作用域定义
 │   │   ├── registry.py             # ComponentRegistry 单例（三级优先级解析）
 │   │   ├── defaults.py             # 默认组件映射与 entry point
-│   │   ├── protocols.py            # 轻量 Protocol（CompressorContext / AgentReference 等）
+│   │   ├── protocols.py            # 轻量 Protocol（AgentReference / ExecutionContext 等）
 │   │   ├── llm_client.py / llm_strategy.py / tool_strategy.py
 │   │   ├── loop_engine.py / loop_hook.py
 │   │   ├── agent_factory.py / agent_messenger.py / communicator.py
@@ -142,11 +142,13 @@ Broca/
 │   ├── loop_engine/                # 循环执行引擎（Strategy + Hook）
 │   │   ├── engine.py               # DefaultLoopEngine（生命周期编排 + 非阻塞排空）
 │   │   ├── tool_injected_messages.py # 工具注入消息的持久化与顺序保证
-│   │   ├── chunk_flush.py / compressor_context.py
+│   │   ├── chunk_flush.py
 │   │   ├── strategies/             # RetryLLMStrategy / Serial / ParallelToolStrategy / factory
 │   │   └── hooks/                  # Snapshot / LifecycleBroadcast / DeadLoop / Compression / ContextCleanup + factory
 │   ├── context.py                  # 上下文管理
-│   ├── context_compressor.py       # SessionMemoryCompressor（原 session_memory 已合并至此）
+│   ├── context_compressor.py       # DefaultContextCompressor（通用压缩执行器）
+│   ├── context_compression_strategy.py  # 压缩策略：session_memory / sliding_window + Runtime 协议
+│   ├── session_memory.py           # SessionMemoryStore：记忆模板/路径/子 Agent 提取
 │   ├── llm.py                      # LLM 客户端（litellm 封装）
 │   ├── decision.py                 # 决策模型客户端（typesafe-sdk 封装）
 │   ├── logging_config.py           # 日志配置

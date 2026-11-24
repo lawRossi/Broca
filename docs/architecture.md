@@ -243,9 +243,9 @@ SocketIOServer 是一个多端通信服务器，支持：
 
 ### 7. 上下文与记忆
 
-**核心文件**: `broca/context.py`, `broca/context_compressor.py`, `broca/components/compressor_context_factory.py`, `broca/persistent_memory/`
+**核心文件**: `broca/context.py`, `broca/context_compressor.py`, `broca/context_compression_strategy.py`, `broca/session_memory.py`, `broca/persistent_memory/`
 
-> 原 `broca/session_memory/` 模块已合并进 `broca/context_compressor.py`，`SessionMemoryManager` 类不再存在；具体实现类是 `SessionMemoryCompressor`（兼容别名 `ContextCompressor`）。
+> 压缩子系统分三层：`DefaultContextCompressor`（通用执行器，token 门控 + 统一重建）→ `broca/context_compression_strategy.py`（选保留边界的两种策略）→ `broca/session_memory.py`（`SessionMemoryStore`，session_memory 策略专属的模板 / 文件路径 / 子 Agent 提取）。`SessionMemoryManager` 类已不存在。
 
 **Context** 负责：
 - 组装 system prompt（角色定义、环境信息、Skills、配置文件、记忆、用户画像）
@@ -253,12 +253,15 @@ SocketIOServer 是一个多端通信服务器，支持：
 - 支持从数据库重建历史（过滤被截断/过期的消息）
 - 在 Abort 时自动截断最后一次含工具调用的 Assistant 消息
 
-**会话上下文压缩**（统一"提取 + 压缩"流程）：
-- 由 `SessionMemoryCompressor` 统一编排：token 超阈值时先由子 Agent 提取记忆，再截断早期对话释放上下文窗口
+**会话上下文压缩**（策略封装压缩逻辑，执行器共用重建）：
+- `DefaultContextCompressor`（ContextCompressor 的默认实现）只做 token 阈值检查、向策略暴露共享压缩工具（`CompressionRuntime`：取消息、计算索引、标记截断），并在策略完成后**统一重建 context**——这部分逻辑所有策略共用。`session_memory` 策略持有 per-agent 的 `SessionMemoryStore`（工厂注入），直接调用其提取/冻结能力；执行器不参与记忆 I/O
+- `ContextCompactConfig.strategy` 选择策略（工厂在 `broca/context_compression_strategy.py`，未知值回退 `session_memory`）。策略通过 `compress()` 封装「保留哪些信息、如何丢弃旧信息」的完整逻辑并返回 `CompressionResult`：
+  - `session_memory`（默认）：把将被丢弃的消息提炼进会话记忆，再标记截断、冻结记忆；保留边界为 `compact_config.keep_steps`（默认 **8**）——保留当前进行中 turn 内最近 N 个 step，**绝不跨 turn 截到上一轮**
+  - `sliding_window`：不跑记忆提取子 Agent，只保留最近 `compact_config.sliding_window_turns`（默认 **1**）个 turn 的上下文（含当前 turn），更早的消息直接标记截断；n=1 即只保留当前 turn
+- **Turn 边界以 `Message.turn_id` 为准**（`_turn_start_indices` 按相邻 turn_id 变化分组），不再靠「user message 即 turn 起点」启发式。这样 mid-turn 注入的 user 消息 / `AGENT_NOTIFY`、同 turn 的多条初始 USER_MESSAGE、工具注入的 user 消息都不会被误判为新 turn；无有效 turn_id 的历史不压缩
 - **触发阈值**：`compact_config.session_trunc_threshold`（默认 250000）与 `session_trunc_percentage`（默认 0.5，钳制到 `[0.05, 1.0]`），有效阈值取 `min(绝对阈值, LLM context_window × 百分比)`；未配置 context window 时用绝对阈值
-- **保留边界**：`compact_config.keep_steps`（默认 **8**）——保留当前进行中 turn 内最近 N 个 step，**绝不跨 turn 截到上一轮**
-- **唯一门控**：`enable_context_compression`（`AgentConfig` 上，默认 false）；由 `CompressionMemoryHook` 在每步后调用，`/compact` 命令可强制触发
-- 产物：压缩统计 `CompressionStats` 与状态 `SessionMemoryState`
+- **唯一门控**：`enable_context_compression`（`AgentConfig` 上，默认 false）；由 `CompressionMemoryHook` 在每步后调用，`/compact` 命令可强制触发。内置 `explorer` agent 默认开启压缩并使用 `sliding_window` 策略，其他 agent 默认使用 `session_memory`
+- 产物：压缩统计 `CompressionStats`（执行器）与 `SessionMemoryState`（`broca/session_memory.py`）
 
 **Session Memory**（会话短期记忆）：
 - 在上下文中注入当前会话的历史摘要

@@ -27,6 +27,12 @@ class ContextCompactConfig:
     session_trunc_percentage: float = 0.5  # 上下文窗口百分比
     keep_steps: int = 8  # 截断时保留的最近 step 数（当前 turn 未结束时）
 
+    # 压缩策略
+    # "session_memory"（默认）：子 Agent 提取会话记忆后截断当前 turn 内的早期 step
+    # "sliding_window"：不跑记忆提取，直接丢弃最近 sliding_window_turns 个 turn 之前的上下文
+    strategy: str = "session_memory"
+    sliding_window_turns: int = 1  # 滑动窗口保留的 turn 数（含当前 turn），最小为 1
+
 
 DEFAULT_COMPACT_CONFIG = ContextCompactConfig()
 

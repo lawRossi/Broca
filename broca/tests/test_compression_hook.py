@@ -1,7 +1,6 @@
-"""Unit tests for ``CompressionMemoryHook`` + ``build_compressor_context`` (Task 3.3).
+"""Unit tests for ``CompressionMemoryHook`` (Task 3.3).
 
-Covers the migration of ``_trigger_post_step_hooks`` and
-``_build_compressor_context``.
+Covers the migration of ``_trigger_post_step_hooks``.
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from broca.components.loop_hook import StepContext
-from broca.components.compressor_context_factory import build_compressor_context
 from broca.loop_engine.hooks.compression_hook import CompressionMemoryHook
 
 
@@ -44,87 +42,21 @@ def make_step_ctx() -> StepContext:
     )
 
 
-class TestCompressorContextFactory:
-    def test_exposes_protocol_attributes(self):
-        agent_ref = MagicMock()
-        agent_ref.last_context_length = 1234
-        agent_ref.config.provider = "openai"
-        agent_ref.config.model = "gpt-4o"
-        config = FakeConfig()
-        communicator = MagicMock()
-        session_manager = MagicMock()
-
-        ctx = build_compressor_context(
-            agent_ref=agent_ref,
-            config=config,
-            communicator=communicator,
-            session_manager=session_manager,
-            agent_id="agent-1",
-            session_id="sess-1",
-        )
-
-        assert ctx.last_context_length == 1234
-        assert ctx.compact_config is config.compact_config
-        assert ctx.provider == "openai"
-        assert ctx.model == "gpt-4o"
-        assert ctx.workspace == "/tmp/ws"
-        # extras kept from the legacy adapter
-        assert ctx.agent_id == "agent-1"
-        assert ctx.session_id == "sess-1"
-        assert ctx.communicator is communicator
-        assert ctx.session_manager is session_manager
-
-    def test_provider_and_model_are_lazy(self):
-        agent_ref = MagicMock()
-        agent_ref.last_context_length = None
-        agent_ref.config.provider = "openai"
-        agent_ref.config.model = "gpt-4o"
-        ctx = build_compressor_context(
-            agent_ref=agent_ref,
-            config=FakeConfig(),
-            communicator=None,
-            session_manager=None,
-            agent_id="a",
-            session_id="s",
-        )
-
-        agent_ref.config.provider = "anthropic"
-        agent_ref.config.model = "claude"
-        assert ctx.provider == "anthropic"
-        assert ctx.model == "claude"
-
-    def test_missing_last_context_length_defaults_to_none(self):
-        ctx = build_compressor_context(
-            agent_ref=object(),
-            config=FakeConfig(),
-            communicator=None,
-            session_manager=None,
-            agent_id="a",
-            session_id="s",
-        )
-        assert ctx.last_context_length is None
-
-
 class TestCompressionGating:
     @pytest.mark.asyncio
-    async def test_compression_called_with_context_and_compressor_context(self):
+    async def test_compression_called_with_context(self):
         compressor = MagicMock()
         compressor.check_and_compress = AsyncMock()
-        builder = MagicMock(return_value="CC")
         hook = CompressionMemoryHook(
             context_compressor=compressor,
             memory_manager=None,
             config=FakeConfig(auto_extract=False),
             context="CTX",
-            compressor_ctx_builder=builder,
         )
 
         await hook.on_post_step(make_step_ctx())
 
-        compressor.check_and_compress.assert_awaited_once_with(
-            context="CTX", compressor_context="CC"
-        )
-        builder.assert_called_once_with()
+        compressor.check_and_compress.assert_awaited_once_with(context="CTX")
 
     @pytest.mark.asyncio
     async def test_disabled_by_config_skips_compression(self):
@@ -134,7 +66,6 @@ class TestCompressionGating:
             context_compressor=compressor,
             config=FakeConfig(enable_compression=False, auto_extract=False),
             context="CTX",
-            compressor_ctx_builder=lambda: "CC",
         )
 
         await hook.on_post_step(make_step_ctx())
@@ -147,7 +78,6 @@ class TestCompressionGating:
             context_compressor=None,
             config=FakeConfig(auto_extract=False),
             context="CTX",
-            compressor_ctx_builder=lambda: "CC",
         )
 
         await hook.on_post_step(make_step_ctx())  # must not raise
@@ -160,7 +90,6 @@ class TestCompressionGating:
             context_compressor=compressor,
             config=FakeConfig(auto_extract=False),
             context="CTX",
-            compressor_ctx_builder=lambda: "CC",
         )
 
         await hook.on_post_step(make_step_ctx())  # must not raise

@@ -57,7 +57,7 @@ class ClearContextCommand(LocalCommand):
                 try:
                     compressor = getattr(agent, "context_compressor", None)
                     if compressor is not None:
-                        compressor.reset_session_memory()
+                        compressor.clear_compression_state()
                         cleared_session_memory = True
                         logger.info("Session memory cleared")
                 except Exception as e:

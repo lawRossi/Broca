@@ -16,7 +16,7 @@ missing dependency.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
 from broca.components.loop_hook import LoopHook
 from broca.loop_engine.hooks.context_cleanup_hook import ContextCleanupHook
@@ -55,7 +55,6 @@ def build_default_hooks(
     memory_manager: Optional[Any] = None,
     context: Optional[Any] = None,
     session_id: str = "",
-    compressor_ctx_builder: Optional[Callable[[], Any]] = None,
     tool_executor: Optional[Any] = None,
 ) -> list[LoopHook]:
     """Full hook set for the main agent.
@@ -80,7 +79,6 @@ def build_default_hooks(
             memory_manager,
             config,
             context,
-            compressor_ctx_builder,
         ),
         ContextCleanupHook(context),
     ]
@@ -92,7 +90,6 @@ def build_subagent_hooks(
     context_compressor: Optional[Any] = None,
     memory_manager: Optional[Any] = None,
     context: Optional[Any] = None,
-    compressor_ctx_builder: Optional[Callable[[], Any]] = None,
 ) -> list[LoopHook]:
     """Reduced hook set for sub agents: no snapshot, no communicator."""
     hooks: list[LoopHook] = [DeadLoopHook(window=_resolve_dead_loop_window(config))]
@@ -103,7 +100,6 @@ def build_subagent_hooks(
                 memory_manager,
                 config,
                 context,
-                compressor_ctx_builder,
             )
         )
     return hooks
@@ -123,7 +119,6 @@ def build_hooks_for(
     memory_manager: Optional[Any] = None,
     context: Optional[Any] = None,
     session_id: str = "",
-    compressor_ctx_builder: Optional[Callable[[], Any]] = None,
     tool_executor: Optional[Any] = None,
 ) -> list[LoopHook]:
     """Pick the hook set that matches the agent's role.
@@ -140,7 +135,6 @@ def build_hooks_for(
             context_compressor=context_compressor,
             memory_manager=memory_manager,
             context=context,
-            compressor_ctx_builder=compressor_ctx_builder,
         )
     return build_default_hooks(
         config,
@@ -150,6 +144,5 @@ def build_hooks_for(
         memory_manager=memory_manager,
         context=context,
         session_id=session_id,
-        compressor_ctx_builder=compressor_ctx_builder,
         tool_executor=tool_executor,
     )

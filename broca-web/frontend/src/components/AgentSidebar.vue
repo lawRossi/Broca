@@ -74,6 +74,8 @@ const configForm = ref<any>({
     freshness_warning_days: 7,
   },
   compact_config: {
+    strategy: 'session_memory',
+    sliding_window_turns: 1,
     session_trunc_threshold: 250000,
     session_trunc_percentage: 0.5,
     keep_steps: 5,
@@ -293,7 +295,14 @@ const initConfigEdit = async () => {
     environment: config.environment ?? '',
     system_prompt_template: config.system_prompt_template ?? '',
     persistent_memory_config: { ...(config.persistent_memory_config || {}) },
-    compact_config: { ...(config.compact_config || {}) },
+    compact_config: {
+      strategy: 'session_memory',
+      sliding_window_turns: 1,
+      session_trunc_threshold: 250000,
+      session_trunc_percentage: 0.5,
+      keep_steps: 5,
+      ...(config.compact_config || {}),
+    },
   }
 
   // 如果已有 provider，加载对应的 models
@@ -948,6 +957,26 @@ onUnmounted(() => {
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
+            <label class="block text-xs text-gray-600 mb-1">压缩策略</label>
+            <el-select
+              v-model="configForm.compact_config.strategy"
+              size="small"
+              style="width: 100%"
+            >
+              <el-option label="会话记忆提取 (session_memory)" value="session_memory" />
+              <el-option label="滑动窗口 (sliding_window)" value="sliding_window" />
+            </el-select>
+          </div>
+          <div v-if="configForm.compact_config.strategy === 'sliding_window'">
+            <label class="block text-xs text-gray-600 mb-1">滑动窗口保留 Turn 数</label>
+            <el-input-number
+              v-model="configForm.compact_config.sliding_window_turns"
+              size="small"
+              :min="1"
+              style="width: 100%"
+            />
+          </div>
+          <div>
             <label class="block text-xs text-gray-600 mb-1">触发截断 Token 阈值</label>
             <el-input-number
               v-model="configForm.compact_config.session_trunc_threshold"
@@ -967,7 +996,7 @@ onUnmounted(() => {
               style="width: 100%"
             />
           </div>
-          <div>
+          <div v-if="configForm.compact_config.strategy !== 'sliding_window'">
             <label class="block text-xs text-gray-600 mb-1">保留最近 Step 数</label>
             <el-input-number
               v-model="configForm.compact_config.keep_steps"

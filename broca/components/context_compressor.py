@@ -1,46 +1,31 @@
 """ContextCompressor component interface.
 
 Unified token monitoring + memory extraction + truncation compression.
-The default implementation (``SessionMemoryCompressor``) merges the current
-``ContextCompressor`` and ``SessionMemoryManager`` responsibilities.
+The default implementation is ``broca.context_compressor.DefaultContextCompressor``:
+a generic executor that delegates compression logic to pluggable strategies
+(``session_memory`` / ``sliding_window``) and shares the post-compression
+context rebuild.
 """
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from broca.components.base import BaseComponent
 
 if TYPE_CHECKING:
-    from broca.components.protocols import CompressorContext
     from broca.context import Context
     from broca.context_compressor import CompressionStats
 
 
 class ContextCompressor(BaseComponent, ABC):
-    """Context compressor interface — unified token monitoring + compression.
+    """Context compressor interface — token gating + pluggable compression.
 
-    Note: There is **no** abstract method ``force_compress()``.
-    Forced compression is achieved via ``check_and_compress(force=True)``.
-    Convenience non-abstract wrappers may be added in concrete implementations.
+    The concrete executor owns strategy-specific details (memory file paths,
+    extraction state); this ABC exposes only the strategy-neutral operations
+    the rest of the system depends on.
     """
-
-    # ------------------------------------------------------------------
-    # Path management (originally SessionMemoryManager)
-    # ------------------------------------------------------------------
-
-    @property
-    @abstractmethod
-    def snapshot_memory_path(self) -> str:
-        """Path to the latest snapshot memory file."""
-        ...
-
-    @property
-    @abstractmethod
-    def memory_path(self) -> str:
-        """Path to the frozen session memory file."""
-        ...
 
     # ------------------------------------------------------------------
     # Compression operations
@@ -50,7 +35,6 @@ class ContextCompressor(BaseComponent, ABC):
     async def check_and_compress(
         self,
         context: "Context",
-        compressor_context: "CompressorContext",
         force: bool = False,
     ) -> CompressionStats:
         """Check token threshold and trigger compression.
@@ -58,11 +42,12 @@ class ContextCompressor(BaseComponent, ABC):
         When ``force=True`` (e.g. ``/compact`` command), the threshold check
         is skipped and compression runs immediately.
 
+        Runtime dependencies are injected once via ``initialize()``; the
+        compressor reads provider / model / last_context_length / config live
+        from those injected references.
+
         Args:
             context: The ``Context`` instance to check/compress.
-            compressor_context: Narrow interface providing agent_id,
-                session_id, communicator, session_manager, compact_config,
-                provider, model, workspace, last_context_length.
             force: If True, skip threshold check (forced compression).
 
         Returns:
@@ -71,9 +56,10 @@ class ContextCompressor(BaseComponent, ABC):
         ...
 
     @abstractmethod
-    def reset_session_memory(self) -> None:
-        """Clear the current agent's session memory files.
+    def clear_compression_state(self) -> None:
+        """Clear the compressor's persisted state for the current agent.
 
-        Used by ``clear_*`` commands.
+        Concrete implementations may delete memory files, reset internal flags
+        and restore defaults.  Used by ``clear_*`` commands.
         """
         ...

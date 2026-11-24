@@ -61,7 +61,7 @@ SkillStore 负责 Skill 的元数据管理和生命周期维护，**纯代码实
 
 **核心文件**: `broca/skill/skill_evolution.py`
 
-参考会话记忆压缩（`SessionMemoryCompressor`）与持久化记忆（`SubAgentMemoryManager`）的子 Agent 模式，Skill 的创建和改进建议通过独立子 Agent 执行：
+参考会话记忆压缩（`session_memory` 策略，由 `DefaultContextCompressor` 执行）与持久化记忆（`SubAgentMemoryManager`）的子 Agent 模式，Skill 的创建和改进建议通过独立子 Agent 执行：
 
 ```
 run_skill_sub_agent(agent, prompt, allowed_tools)
