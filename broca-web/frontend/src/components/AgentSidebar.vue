@@ -696,9 +696,9 @@ onUnmounted(() => {
     </div>
 
     <!-- JSON配置信息展示 -->
-    <div v-else-if="selectedAgentConfig" class="space-y-4 max-h-[60vh] overflow-y-auto">
+    <div v-else-if="selectedAgentConfig" class="space-y-4 max-h-[60vh] overflow-y-auto agent-config-content">
       <!-- LLM 提供商和模型选择 -->
-      <div v-if="selectedAgentConfig.config_content" class="bg-gray-50 p-3 rounded border llm-config-section">
+      <div v-if="selectedAgentConfig.config_content" class="bg-gray-50 p-3 rounded border">
         <div class="flex items-center gap-2 mb-3">
           <el-icon :size="16" class="text-purple-500">
             <Setting />
@@ -1120,12 +1120,19 @@ onUnmounted(() => {
   }
 }
 
-/* LLM Provider/Model 选择框使用 size="small"（12px），iOS Safari 对聚焦的
-   <16px 表单控件会自动放大页面。断点与 isMobile（<1024px）保持一致，
-   覆盖 iPhone 竖屏和横屏，将字号提升到 16px 以避免自动缩放。 */
+/* iOS Safari 会对获得焦点的 <16px 表单控件（input/textarea/select）自动放大页面。
+   断点与 isMobile（<1024px）保持一致，覆盖 iPhone 竖屏和横屏。
+   弹窗内所有表单控件统一提升到 16px：包括 size="small" 的输入框/下拉框/数字框，
+   以及 .config-editor 中字体为 12px 的等宽 textarea。
+   这里以组件模板中的 .agent-config-content（带 scopeId）作为 :deep 前缀，
+   因为 el-dialog 是 teleport 到 body 的子组件，其内部节点不带本组件的 scopeId。 */
 @media (max-width: 1024px) {
-  .llm-config-section :deep(.el-select__wrapper),
-  .llm-config-section :deep(.el-select__input) {
+  .agent-config-content :deep(.el-input__inner),
+  .agent-config-content :deep(.el-textarea__inner),
+  .agent-config-content :deep(.el-select__wrapper),
+  .agent-config-content :deep(.el-select__input),
+  .agent-config-content :deep(.el-select__placeholder),
+  .agent-config-content :deep(.el-select__selected-item) {
     font-size: 16px;
   }
 }
