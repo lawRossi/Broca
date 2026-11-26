@@ -4,6 +4,7 @@ import { ConfigManager } from './config'
 import { ApiClient } from './api'
 import { SocketClient } from './socket'
 import { extractErrorMessage, showErrorNotification } from './errors'
+import { resolveWorkspacePath } from './workspace'
 import { AudioCapture, audioCapture } from './audioCapture'
 import { asrClient } from './asrClient'
 import type { WebViewMessage, ExtensionToWebView } from './types'
@@ -1033,11 +1034,11 @@ export class ChatWebViewManager {
         break
 
       case 'fetchAvailableTools':
-        await this.handleFetchAvailableTools(panel)
+        await this.handleFetchAvailableTools(sessionId, panel)
         break
 
       case 'fetchAvailableSkills':
-        await this.handleFetchAvailableSkills(panel)
+        await this.handleFetchAvailableSkills(sessionId, panel)
         break
 
       // ==================== Commands handlers ====================
@@ -2124,9 +2125,26 @@ export class ChatWebViewManager {
     }
   }
 
-  private async handleFetchAvailableTools(panel: vscode.WebviewPanel) {
+  /**
+   * 解析当前 session 的 workspace：与 Web 版一致，优先用 session 记录的 workspace，
+   * 这样 workspace 下的 .agents/skills、skills、.broca/tools.py 才会进入候选列表。
+   * session 查询失败或没配置时回退到 VSCode 当前打开的文件夹。
+   */
+  private async resolveConfigWorkspace(sessionId: string): Promise<string | undefined> {
+    let sessionWorkspace: string | undefined
     try {
-      const workspace = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || undefined
+      const session = await this.apiClient.getSession(sessionId)
+      sessionWorkspace = session?.workspace
+    } catch {
+      // session 查询失败时回退到 VSCode 打开的文件夹
+    }
+    const fallback = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath
+    return resolveWorkspacePath(sessionWorkspace, fallback)
+  }
+
+  private async handleFetchAvailableTools(sessionId: string, panel: vscode.WebviewPanel) {
+    try {
+      const workspace = await this.resolveConfigWorkspace(sessionId)
       const tools = await this.apiClient.getAvailableTools(workspace)
       this.postToPanel(panel, {
         type: 'availableTools',
@@ -2141,9 +2159,9 @@ export class ChatWebViewManager {
     }
   }
 
-  private async handleFetchAvailableSkills(panel: vscode.WebviewPanel) {
+  private async handleFetchAvailableSkills(sessionId: string, panel: vscode.WebviewPanel) {
     try {
-      const workspace = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || undefined
+      const workspace = await this.resolveConfigWorkspace(sessionId)
       const skills = await this.apiClient.getAvailableSkills(workspace)
       this.postToPanel(panel, {
         type: 'availableSkills',

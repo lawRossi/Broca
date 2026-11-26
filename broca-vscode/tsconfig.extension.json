@@ -8,5 +8,6 @@
     "types": ["node", "vscode"],
     "lib": ["ES2022"]
   },
-  "include": ["src/extension/**/*.ts"]
+  "include": ["src/extension/**/*.ts"],
+  "exclude": ["src/extension/**/*.test.ts"]
 }

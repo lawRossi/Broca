@@ -2,6 +2,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useChatStore } from '../stores/chat'
 import { postMessage, onMessage } from '../api/vscode'
+import MultiSelect from './MultiSelect.vue'
 
 const chatStore = useChatStore()
 
@@ -138,83 +139,8 @@ function resetConfigForm() {
   }
 }
 
-// ==================== 工具多选下拉 ====================
-const showToolsMenu = ref(false)
-const toolsSearch = ref('')
-
-const filteredTools = computed(() => {
-  const q = toolsSearch.value.trim().toLowerCase()
-  if (!q) return availableTools.value
-  return availableTools.value.filter((t) => t.toLowerCase().includes(q))
-})
-
-function hasTool(tool: string): boolean {
-  return configForm.value.tools?.includes(tool) ?? false
-}
-
-function toggleTool(tool: string) {
-  const idx = configForm.value.tools.indexOf(tool)
-  if (idx === -1) {
-    configForm.value.tools.push(tool)
-  } else {
-    configForm.value.tools.splice(idx, 1)
-  }
-}
-
-function removeTool(tool: string) {
-  toggleTool(tool)
-}
-
-function addCustomTool() {
-  const name = toolsSearch.value.trim()
-  if (!name) return
-  if (!configForm.value.tools.includes(name)) {
-    configForm.value.tools.push(name)
-  }
-  if (!availableTools.value.includes(name)) {
-    availableTools.value.push(name)
-  }
-  toolsSearch.value = ''
-}
-
-// ==================== 技能多选下拉 ====================
-const showSkillsMenu = ref(false)
-const skillsSearch = ref('')
-
-const filteredSkills = computed(() => {
-  const q = skillsSearch.value.trim().toLowerCase()
-  if (!q) return availableSkills.value
-  return availableSkills.value.filter((s) => s.toLowerCase().includes(q))
-})
-
-function hasSkill(skill: string): boolean {
-  return configForm.value.skills?.includes(skill) ?? false
-}
-
-function toggleSkill(skill: string) {
-  const idx = configForm.value.skills.indexOf(skill)
-  if (idx === -1) {
-    configForm.value.skills.push(skill)
-  } else {
-    configForm.value.skills.splice(idx, 1)
-  }
-}
-
-function removeSkill(skill: string) {
-  toggleSkill(skill)
-}
-
-function addCustomSkill() {
-  const name = skillsSearch.value.trim()
-  if (!name) return
-  if (!configForm.value.skills.includes(name)) {
-    configForm.value.skills.push(name)
-  }
-  if (!availableSkills.value.includes(name)) {
-    availableSkills.value.push(name)
-  }
-  skillsSearch.value = ''
-}
+// 工具 / 技能的多选交互由 MultiSelect.vue 实现（与 Web 版 el-select 对齐），
+// 核心逻辑见 utils/multiSelect.ts；此处只保留候选列表的加载。
 
 function handleAgentClick(agent: any) {
   // 打开配置弹窗时暂停自动刷新，避免覆盖用户编辑
@@ -439,9 +365,6 @@ function handleDocumentClick(e: MouseEvent) {
   if (!target.closest('.filter-dropdown')) {
     showFilterDropdown.value = false
   }
-  if (!target.closest('.tools-select')) {
-    showToolsMenu.value = false
-  }
 }
 
 onMounted(() => {
@@ -561,7 +484,13 @@ function stopAutoRefresh() {
 
 watch(
   () => chatStore.sessionId,
-  (newId) => {
+  (newId, oldId) => {
+    // 切换 session 时重置工具/技能缓存，避免跨 workspace 数据泄漏
+    // （候选列表依赖 session 的 workspace，例如 workspace 下的 .agents/skills）
+    if (newId && newId !== oldId) {
+      availableTools.value = []
+      availableSkills.value = []
+    }
     if (newId && chatStore.runnerAlive) startAutoRefresh(10000)
     else stopAutoRefresh()
   }
@@ -767,86 +696,24 @@ const isOpen = computed(() => chatStore.showLeftSidebar)
                 </div>
                 <div class="form-grid">
                   <div class="field full">
-                    <label>Tools</label>
-                    <div class="tools-select" @click.stop>
-                      <div class="tools-trigger" @click="showToolsMenu = !showToolsMenu">
-                        <div class="tools-tags">
-                          <span v-for="t in configForm.tools" :key="t" class="tool-tag">
-                            {{ t }}
-                            <span class="tool-tag-remove" @click.stop="removeTool(t)">×</span>
-                          </span>
-                          <span v-if="!configForm.tools.length" class="tools-placeholder">选择或输入工具名称</span>
-                        </div>
-                        <span class="tools-caret">▾</span>
-                      </div>
-                      <div v-if="showToolsMenu" class="tools-menu">
-                        <div class="tools-search-row">
-                          <input
-                            v-model="toolsSearch"
-                            class="tools-search"
-                            placeholder="搜索或输入新增..."
-                            @keydown.enter.prevent="addCustomTool"
-                          />
-                        </div>
-                        <div class="tools-select-all-row">
-                          <button class="tools-select-all-btn" @click="configForm.tools = [...availableTools]">全选</button>
-                          <button class="tools-select-all-btn" @click="configForm.tools = []">全不选</button>
-                        </div>
-                        <div
-                          v-if="toolsSearch.trim() && !availableTools.includes(toolsSearch.trim())"
-                          class="tools-add"
-                        >
-                          <button class="tools-add-btn" @click="addCustomTool">新增 "{{ toolsSearch.trim() }}"</button>
-                        </div>
-                        <div class="tools-list">
-                          <label v-for="t in filteredTools" :key="t" class="tools-option" @click.stop="toggleTool(t)">
-                            <input type="checkbox" :checked="hasTool(t)" />
-                            <span>{{ t }}</span>
-                          </label>
-                        </div>
+                    <div class="select-label-row">
+                      <label>Tools</label>
+                      <div class="select-actions">
+                        <button class="link-btn link-btn-primary" @click="configForm.tools = [...availableTools]">全选</button>
+                        <button class="link-btn" @click="configForm.tools = []">全不选</button>
                       </div>
                     </div>
+                    <MultiSelect v-model="configForm.tools" :options="availableTools" placeholder="选择或输入工具名称" />
                   </div>
                   <div class="field full">
-                    <label>Skills</label>
-                    <div class="tools-select" @click.stop>
-                      <div class="tools-trigger" @click="showSkillsMenu = !showSkillsMenu">
-                        <div class="tools-tags">
-                          <span v-for="s in configForm.skills" :key="s" class="tool-tag">
-                            {{ s }}
-                            <span class="tool-tag-remove" @click.stop="removeSkill(s)">×</span>
-                          </span>
-                          <span v-if="!configForm.skills.length" class="tools-placeholder">选择或输入技能名称</span>
-                        </div>
-                        <span class="tools-caret">▾</span>
-                      </div>
-                      <div v-if="showSkillsMenu" class="tools-menu">
-                        <div class="tools-search-row">
-                          <input
-                            v-model="skillsSearch"
-                            class="tools-search"
-                            placeholder="搜索或输入新增..."
-                            @keydown.enter.prevent="addCustomSkill"
-                          />
-                        </div>
-                        <div class="tools-select-all-row">
-                          <button class="tools-select-all-btn" @click="configForm.skills = [...availableSkills]">全选</button>
-                          <button class="tools-select-all-btn" @click="configForm.skills = []">全不选</button>
-                        </div>
-                        <div
-                          v-if="skillsSearch.trim() && !availableSkills.includes(skillsSearch.trim())"
-                          class="tools-add"
-                        >
-                          <button class="tools-add-btn" @click="addCustomSkill">新增 "{{ skillsSearch.trim() }}"</button>
-                        </div>
-                        <div class="tools-list">
-                          <label v-for="s in filteredSkills" :key="s" class="tools-option" @click.stop="toggleSkill(s)">
-                            <input type="checkbox" :checked="hasSkill(s)" />
-                            <span>{{ s }}</span>
-                          </label>
-                        </div>
+                    <div class="select-label-row">
+                      <label>Skills</label>
+                      <div class="select-actions">
+                        <button class="link-btn link-btn-primary" @click="configForm.skills = [...availableSkills]">全选</button>
+                        <button class="link-btn" @click="configForm.skills = []">全不选</button>
                       </div>
                     </div>
+                    <MultiSelect v-model="configForm.skills" :options="availableSkills" placeholder="选择或输入技能名称" />
                   </div>
                   <div class="field full">
                     <label>MCP Servers（JSON）</label>
@@ -1591,179 +1458,38 @@ const isOpen = computed(() => chatStore.showLeftSidebar)
   accent-color: var(--focus-border, #007fd4);
 }
 
-/* ==================== 工具多选下拉 ==================== */
-.tools-select {
-  position: relative;
-  width: 100%;
-}
-
-.tools-trigger {
+/* ==================== 工具 / 技能标签行（与 Web 版一致） ==================== */
+.select-label-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  min-height: 28px;
-  padding: 4px 8px;
-  background: var(--input-background, var(--bg-primary));
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  cursor: pointer;
-  transition: border-color 0.15s ease;
+  margin-bottom: 4px;
 }
 
-.tools-trigger:hover {
-  border-color: var(--focus-border);
+.select-label-row label {
+  margin-bottom: 0;
 }
 
-.tools-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-}
-
-.tool-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  background: rgba(0, 127, 212, 0.15);
-  color: var(--text-link);
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 3px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.tool-tag-remove {
-  cursor: pointer;
-  font-weight: bold;
-  color: var(--text-secondary);
-  line-height: 1;
-}
-
-.tool-tag-remove:hover {
-  color: var(--error-fg);
-}
-
-.tools-placeholder {
-  color: var(--text-secondary);
-  font-size: 12px;
-  opacity: 0.7;
-}
-
-.tools-caret {
-  color: var(--text-secondary);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-
-.tools-menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 210;
-  background: var(--bg-primary, #252526);
-  border: 1px solid var(--border-color, #3c3c3c);
-  border-radius: 6px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-  overflow: hidden;
-}
-
-.tools-search-row {
-  padding: 6px;
-  border-bottom: 1px solid var(--border-color, #3c3c3c);
-}
-
-.tools-select-all-row {
+.select-actions {
   display: flex;
   gap: 6px;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-color, #3c3c3c);
 }
 
-.tools-select-all-btn {
-  font-size: 11px;
-  padding: 2px 8px;
-  color: var(--text-link);
+.link-btn {
+  padding: 0;
   background: transparent;
-  border: 1px solid var(--border-color, #3c3c3c);
-  border-radius: 3px;
+  border: none;
+  color: var(--text-secondary);
+  font-size: 11px;
   cursor: pointer;
 }
 
-.tools-select-all-btn:hover {
-  background: rgba(0, 127, 212, 0.12);
-  border-color: var(--focus-border, #007fd4);
-}
-
-.tools-search {
-  width: 100%;
-  padding: 5px 8px;
-  box-sizing: border-box;
-  background: var(--input-background, var(--bg-primary));
+.link-btn:hover {
   color: var(--text-primary);
-  border: 1px solid var(--border-color, #3c3c3c);
-  border-radius: 4px;
-  font-size: 12px;
-  outline: none;
 }
 
-.tools-search:focus {
-  border-color: var(--focus-border, #007fd4);
-}
-
-.tools-add {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-color, #3c3c3c);
-}
-
-.tools-add-btn {
-  width: 100%;
-  text-align: left;
-  padding: 4px 8px;
-  font-size: 12px;
+.link-btn-primary {
   color: var(--text-link);
-  background: transparent;
-  border: 1px dashed var(--text-link);
-  border-radius: 4px;
-  cursor: pointer;
-}
-
-.tools-add-btn:hover {
-  background: rgba(0, 127, 212, 0.12);
-}
-
-.tools-list {
-  max-height: 160px;
-  overflow-y: auto;
-  padding: 4px 0;
-}
-
-.tools-option {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  font-size: 12px;
-  color: var(--text-primary);
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.tools-option:hover {
-  background: var(--list-hover-background, rgba(255, 255, 255, 0.06));
-}
-
-.tools-option input[type='checkbox'] {
-  flex-shrink: 0;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--focus-border, #007fd4);
 }
 
 .section-box + .section-box {

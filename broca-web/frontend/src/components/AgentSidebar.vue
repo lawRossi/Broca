@@ -774,7 +774,6 @@ onUnmounted(() => {
               v-model="configForm.tools"
               multiple
               filterable
-              allow-create
               default-first-option
               :reserve-keyword="false"
               size="small"
@@ -796,7 +795,6 @@ onUnmounted(() => {
               v-model="configForm.skills"
               multiple
               filterable
-              allow-create
               default-first-option
               :reserve-keyword="false"
               size="small"
