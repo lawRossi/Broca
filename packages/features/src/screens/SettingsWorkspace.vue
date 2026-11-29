@@ -43,7 +43,7 @@ const nav = useScreenNavigation(emit, props.navigation)
         <UiIcon name="Setting" :size="20" class="broca-settings-workspace__icon" />
         <h1>设置</h1>
       </div>
-      <UiButton size="small" data-testid="settings-back" @click="nav.go('chat')">返回聊天</UiButton>
+      <UiButton size="small" data-testid="settings-back" @click="nav.go('chat')">返回会话</UiButton>
     </header>
 
     <div class="broca-settings-workspace__container">

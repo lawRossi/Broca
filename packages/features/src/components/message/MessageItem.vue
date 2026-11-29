@@ -671,6 +671,24 @@ function toggleAllDiffLines(): void {
     min-width: 11rem;
   }
 }
+/* 代码块自己横向滚动（与表格同一套细滚动条），别把 `.broca-message-list`
+ * （`overflow-y:auto` ⇒ `overflow-x` 计算为 `auto`）变成整页横向滚动。
+ * Keep in sync with TurnCard. */
+.broca-message__body :deep(pre) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+}
+.broca-message__body :deep(pre)::-webkit-scrollbar {
+  height: 6px;
+}
+.broca-message__body :deep(pre)::-webkit-scrollbar-thumb {
+  background: var(--broca-color-border, #cbd5e1);
+  border-radius: 999px;
+}
 .broca-message__body :deep(th) {
   background: var(--broca-color-surface-raised, #f6f8fa);
   color: var(--broca-color-fg);

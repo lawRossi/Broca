@@ -4,21 +4,32 @@
 
 | 项 | 固定值 |
 |----|--------|
-| 命令 | `pnpm verify:visual:web`（CI 与本地同一命令） |
+| 命令 | `pnpm verify:visual:web`（`--tier smoke`，**阻塞**）/ `pnpm verify:visual:web:matrix`（`--tier matrix`，**按需**） |
 | Runner | Playwright 1.65.1 + `playwright/test`，Chromium 由 lockfile 固定；CI 用 `pnpm exec playwright install --with-deps chromium` 固定系统依赖/字体 |
 | 页面源 | `broca-web/frontend/e2e/visual/harness.html` + `harness.ts`（离线、固定种子数据、无后端/登录）— **显式偏差，见下** |
 | Vite | `broca-web/frontend/e2e/visual/vite.config.ts`，无 HTTPS、无 proxy、端口 4178 |
 | 视口 | 375×812 / 768×1024 / 1440×900，`deviceScaleFactor: 1` |
 | 环境 | `locale=en-US`、`timezoneId=UTC`、`reducedMotion=reduce`、`colorScheme=light`；harness 内禁用动画/过渡/滚动平滑 |
 | 矩阵 | `chat / config / crew / settings / session-drawer` × `empty / loading / messages / permission / dark` × 3 视口 = 75 张；每个状态在 harness 中有独立渲染（空态文案、骨架屏、每页权限弹窗），`verify:visual:web` 额外断言 90 张基线哈希互不相同 |
-| 快照 | `scripts/visual/snapshots/<page>__<state>-<project>-<platform>.png`（仓库提交 darwin 基线） |
+| 快照 | `scripts/visual/snapshots/<page>__<state>-<project>-<platform>.png`（**不提交**，目录已 gitignore；见下「两层门禁」） |
 | 容差 | `maxDiffPixelRatio: 0.01`（抗字体渲染微差；超阈值失败） |
 | 首帧 | 每个视觉用例在等待 harness ready 前断言 `<html data-broca-theme>` 与 `<html data-broca-ui>`；真实入口的首帧注入仍由 3.5a/3.6 承接 |
 | axe | `@axe-core/playwright` WCAG 2.0 A/AA；报告 `docs/visual-baseline/axe/web-summary.json` + `axe-web-summary.md`；只在 `desktop` project 运行一次，避免三项目并发写同一报告 |
 
 **脚本落位**：Playwright 配置与快照在 `scripts/visual/`，入口脚本为 `scripts/frontend/verify-visual-web.mjs`（计划 §相关材料只规定配置/快照落位；此处记录实际入口）。
 
-重新生成本地基线：`pnpm exec playwright test --config scripts/visual/playwright.config.ts --update-snapshots=all`（默认 `--update-snapshots` 只更新差异超过容差的快照，全量重采须显式 `=all`）。
+重新生成本地基线：`pnpm verify:visual:web:matrix -- --update-snapshots=all`（默认 `--update-snapshots` 只更新差异超过容差的快照，全量重采须显式 `=all`）。
+
+### 两层门禁（R4 分层）
+
+| tier | 入口 | 是否阻塞 `pnpm verify:all` | 内容 | 依赖基线 |
+|------|------|---------------------------|------|----------|
+| smoke | `pnpm verify:visual:web` | **是** | 真实页面行为断言：启动无 `console.error`、无横向溢出、深色首帧、抽屉增删、搜索、附件上传/灯箱、麦克风、Task/Job、主题切换、元素级 token 消费、axe（`baseline → current` 只允许减少） | 否 |
+| matrix | `pnpm verify:visual:web:matrix` | **否**（按需/发布前） | 75 张 harness 截图（5 屏 × 5 状态 × 3 视口）+ 15 张 VS Code 代理截图 + 基线哈希互异断言 | 是 |
+
+分层理由：smoke 与 axe 的断言对象是**行为与规则**，跨平台稳定；像素矩阵依赖 OS 字体与 Chromium 版本，且只在「改了共享组件」时才有意义，放进每次阻塞链会持续产出与风险无关的红灯。
+
+`scripts/visual/snapshots/` **不纳入版本控制**（`.gitignore`）：本机 darwin 集只是草稿态。2026-11-29 重构提交（`9eabd2a`）后，本地基线仍是 11-26/11-27 生成的，`--tier matrix` 因此出现 5 个 mobile `*__permission` 假红——这正是不要提交平台相关基线的理由。`scripts/visual/playwright.config.ts` 属于代码，**必须**随仓库提交（门禁脚本按路径引用它）。
 
 ### 显式偏差：harness 代理真实 Web 页面（用户已确认）
 
@@ -32,8 +43,8 @@ Phase 2 的 Web 像素/axe 基线与 `capture-matrix.md` 一样取自离线 harn
 
 本机提交的快照是 `*-darwin.png`；CI 跑在 `ubuntu-latest`，不会与其混用。`.github/workflows/frontend-unification.yml` 用两个 job：
 
-1. `visual-baseline`：checkout base ref（PR 用 `github.event.pull_request.base.sha`，push 用 `github.sha`），在同版 Chromium/系统字体下执行 `verify-visual-web.mjs --update-snapshots` 生成整套 `*-linux.png`，上传 artifact `visual-baselines`。
-2. `verify`：checkout 被验证 ref，下载 artifact 到 `scripts/visual/snapshots/`，执行 `pnpm verify:all` 只读比对。
+1. `visual-baseline`：checkout base ref（PR 用 `github.event.pull_request.base.sha`，push 用 `github.sha`），在同版 Chromium/系统字体下执行 `verify-visual-web.mjs --tier matrix --update-snapshots` 生成整套 `*-linux.png`，上传 artifact `visual-baselines`。
+2. `verify`：checkout 被验证 ref，下载 artifact 到 `scripts/visual/snapshots/`，执行 `pnpm verify:all`（只跑 smoke tier + axe，阻塞）与 `pnpm verify:visual:web:matrix`（非阻塞、`continue-on-error`，差异作为 artifact 上传）。
 
 因此「本机 darwin 绿」不等于「CI 绿」，但 CI 的比较基准来自同一 OS/字体/浏览器环境中的 base 提交，门禁有效；不提交跨平台快照，避免字体渲染差异造成误判。
 
@@ -70,8 +81,9 @@ Phase 2 的 Web 像素/axe 基线与 `capture-matrix.md` 一样取自离线 harn
 ## R3.3 追加产物（真实页面 + 基线/当前双文件）
 
 - `smoke/web-pages.json` / `smoke/web-interactions.json` / `smoke/web-summary.md`：**真实生产构建**（`vite build` → `vite preview` :4179，`/api` 与 socket 全 mock）的 10 条路由 × 3 视口证据（console.error 0、横向溢出 0、首帧 `data-broca-theme`、抽屉/建删会话/搜索/能力门/Task-Job/主题切换/元素级计算样式）。入口：`broca-web/frontend/e2e/visual/smoke.spec.ts`。
+  - **R4 起产物分流**：确定性样本 `web-pages.json` 仍写入本目录；含 wall-clock 耗时的 `web-interactions.json` 与 `web-summary.md` 改写到 gitignore 的 `test-results/visual-artifacts/smoke/`——否则阻塞门禁每跑一次都会改写已跟踪文件，工作区永久变脏。本目录下的同名旧文件是 R3.3 归档快照，不再随运行更新。
 - `axe/baseline.json`（**冻结、只读**）+ `axe/web-summary.json`（当前运行）：门禁断言 **baseline → current** 无新增规则 id 且 critical/serious 绝对值为 0；任何把当前结果升格为基线都必须人工 review 后替换。
 - `computed-styles/element-summary.json` / `.md`：元素级 `getComputedStyle` 断言（`.ui-button`、`.ui-input__control` 的 `background/color/border/radius/min-height` 均取自 `tokens.css`），证明组件真的消费 token 而非硬编码颜色。
-- `perf/web-real-page-post-upgrade.json`：**真实页面**的 Performance API 采样（首选起点，3 次）；仍是**非 Lighthouse、非升级前基线**。
+- `perf/web-real-page-post-upgrade.json`：**真实页面**的 Performance API 采样（首选起点，3 次）；仍是**非 Lighthouse、非升级前基线**。R4 起写入 `test-results/visual-artifacts/perf/`（含耗时，不进版本库），本目录同名文件为 R3.3 归档快照。
 - 端口约定：harness 固定 `4178`，真实页面 smoke 固定 `4179`；不触碰 `9001` / `6666`。
 - 汇总与偏差：`phase5-5.2-evidence.md`、`acceptance-matrix.md`（已按 R3 重判）；VS Code Electron GUI 缺口未因此关闭（`D2`）。

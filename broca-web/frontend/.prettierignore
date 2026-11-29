@@ -3,3 +3,6 @@ dist/
 .vite-temp/
 pnpm-lock.yaml
 *.html
+
+# E2E 用例不参与格式化门禁（见仓库根目录 .prettierignore 的说明）
+e2e/

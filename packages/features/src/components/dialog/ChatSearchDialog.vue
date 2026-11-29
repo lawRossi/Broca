@@ -297,7 +297,8 @@ watch(
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
       selectedMessage.value = null
       await nextTick()
-      searchInputRef.value?.focus()
+      // 移动端不自动聚焦：否则弹出即拉起软键盘，把底部弹层顶上去、列表只剩一条缝
+      if (!props.mobile) searchInputRef.value?.focus()
       void loadFilterOptions()
       void doSearch()
     } else {
@@ -697,12 +698,13 @@ function getDataPreview(message: Message): string {
 
         <!-- Footer: pagination -->
         <div v-if="totalPages > 1" class="broca-search__footer">
-          <span class="broca-search__pageinfo">第 {{ currentPage }}/{{ totalPages }} 页</span>
+          <span v-if="!mobile" class="broca-search__pageinfo">第 {{ currentPage }}/{{ totalPages }} 页</span>
           <UiPagination
             :current-page="currentPage"
             :page-size="pageSize"
             :total="totalResults"
             layout="prev, pager, next"
+            :simple="mobile"
             small
             background
             @update:current-page="changePage"
@@ -743,7 +745,9 @@ function getDataPreview(message: Message): string {
 .broca-search-dialog--mobile {
   width: 100%;
   max-width: 100vw;
-  max-height: 85vh;
+  /* dvh 让 iOS 地址栏收放时不再多留一条空白；vh 作为老浏览器兜底 */
+  max-height: 90vh;
+  max-height: 90dvh;
   margin-top: 0;
   border-radius: var(--broca-radius-lg) var(--broca-radius-lg) 0 0;
 }
@@ -823,6 +827,48 @@ function getDataPreview(message: Message): string {
   }
   .broca-search__select {
     flex: 0 0 150px;
+  }
+}
+
+/* ========== Mobile sheet composition ==========
+ * 手机竖屏只有 ~390px 宽，原来的「关键词 + 3 个整行下拉 + 计数」会吃掉
+ * 三分之一的弹层高度。这里改成：关键词整行 + 三个筛选并排 + 计数一行。
+ */
+.broca-search-dialog--mobile .broca-search__header,
+.broca-search-dialog--mobile .broca-search__footer {
+  padding-inline: var(--broca-space-3);
+}
+/* 标题栏已经有 🔍，输入框前的图标只是重复占位置，还会把输入框挤偏 */
+.broca-search-dialog--mobile .broca-search__keyword-icon {
+  display: none;
+}
+/* 分页条居中，并把 iOS 手势条（safe area）让出来 */
+.broca-search-dialog--mobile .broca-search__footer {
+  justify-content: center;
+  padding-bottom: max(var(--broca-space-2), env(safe-area-inset-bottom));
+}
+.broca-search-dialog--mobile .broca-search__body {
+  overscroll-behavior: contain;
+}
+.broca-search-dialog--mobile .broca-search__kv-key {
+  flex-basis: 72px;
+}
+/* 只有竖屏窄屏才并排；横屏手机（>=640px）沿用上面的单行布局 */
+@media (max-width: 639px) {
+  .broca-search-dialog--mobile .broca-search__filters {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--broca-space-2);
+    padding: var(--broca-space-2) var(--broca-space-3);
+  }
+  .broca-search-dialog--mobile .broca-search__keyword,
+  .broca-search-dialog--mobile .broca-search__count {
+    grid-column: 1 / -1;
+  }
+  /* 三列并排后每个下拉只剩约 1/3 宽度，去掉固定 flex 尺寸让它跟网格走 */
+  .broca-search-dialog--mobile .broca-search__select {
+    flex: 1 1 auto;
+    min-width: 0;
   }
 }
 

@@ -33,7 +33,8 @@
     "verify:static": "pnpm typecheck:all && pnpm lint:all && pnpm verify:arch && pnpm verify:inventory && pnpm format:all",
     "verify:test": "pnpm test:all",
     "verify:typecheck:apps": "node scripts/frontend/verify-typecheck-apps.mjs",
-    "verify:visual:web": "node scripts/frontend/verify-visual-web.mjs",
+    "verify:visual:web": "node scripts/frontend/verify-visual-web.mjs --tier smoke",
+    "verify:visual:web:matrix": "node scripts/frontend/verify-visual-web.mjs --tier matrix",
     "verify:webview-css": "node scripts/frontend/verify-webview-css.mjs",
     "test:coverage": "vitest run --config vitest.config.ts --coverage",
     "verify:coverage": "pnpm test:coverage"

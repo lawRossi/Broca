@@ -113,6 +113,25 @@ describe('UiPagination', () => {
     const wrapper = mount(UiPagination, { props: { currentPage: 50, pageSize: 10, total: 1000, pagerCount: 4 } })
     expect(wrapper.findAll('[aria-label^="Page "]')).toHaveLength(5)
   })
+
+  it('renders the compact simple pager without a page button per page', async () => {
+    const wrapper = mount(UiPagination, {
+      props: { currentPage: 1, pageSize: 20, total: 16064, simple: true, layout: 'prev, pager, next' },
+    })
+    // 窄屏放不下一排页码：只剩上一页 / 页码指示 / 下一页
+    expect(wrapper.classes()).toContain('ui-pagination--simple')
+    expect(wrapper.findAll('[aria-label^="Page "]')).toHaveLength(0)
+    expect(wrapper.findAll('.ui-pagination__ellipsis')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="pagination-indicator"]').text()).toBe('1 / 804')
+    expect(wrapper.find('[aria-label="Previous page"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[aria-label="Next page"]').trigger('click')
+    expect(wrapper.emitted('update:currentPage')?.[0]).toEqual([2])
+
+    await wrapper.setProps({ currentPage: 804 })
+    expect(wrapper.find('[data-testid="pagination-indicator"]').text()).toBe('804 / 804')
+    expect(wrapper.find('[aria-label="Next page"]').attributes('disabled')).toBeDefined()
+  })
 })
 
 describe('UiTag', () => {

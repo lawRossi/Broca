@@ -183,12 +183,7 @@ test('raw_input 为空串时同样回退到 content', () => {
   const turn = makeTurn()
   const seen = new Set<string>()
 
-  accumulateUserMessage(
-    turn,
-    'm-empty',
-    { raw_input: '', content: JSON.stringify({ content: '来自 content' }) },
-    seen,
-  )
+  accumulateUserMessage(turn, 'm-empty', { raw_input: '', content: JSON.stringify({ content: '来自 content' }) }, seen)
 
   assert.deepEqual(turn.userMessages, ['来自 content'])
 })

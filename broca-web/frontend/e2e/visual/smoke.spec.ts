@@ -16,8 +16,10 @@
  *   * element-level computed styles (Phase 5 Minor#2) and a reproducible
  *     post-upgrade vitals sample (perf re-scoping).
  *
- * Evidence is written to `docs/visual-baseline/smoke/` (in-repo, reproducible —
- * no more `/tmp`-only logs).
+ * Evidence: deterministic samples go to `docs/visual-baseline/smoke/web-pages.json`
+ * (in-repo, reproducible — no more `/tmp`-only logs); anything carrying wall-clock
+ * timings goes to gitignored `test-results/visual-artifacts/` so the blocking gate
+ * never dirties the working tree.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -29,6 +31,15 @@ import {
 } from './smoke.fixtures'
 
 const evidenceDir = fileURLToPath(new URL('../../../../docs/visual-baseline/smoke/', import.meta.url))
+/**
+ * Volatile outputs (wall-clock timings, per-run vitals) go to gitignored
+ * `test-results/`, never into the tracked evidence folder: a gate that rewrites
+ * committed files on every run makes the working tree dirty for no signal. The
+ * frozen `docs/visual-baseline/{smoke,perf}/*` files remain as the archived R3.3
+ * snapshots they were.
+ */
+const artifactDir = fileURLToPath(new URL('../../../../test-results/visual-artifacts/smoke/', import.meta.url))
+const perfArtifactDir = fileURLToPath(new URL('../../../../test-results/visual-artifacts/perf/', import.meta.url))
 const WIDTHS = [
   { width: 375, height: 812, label: 'mobile' },
   { width: 768, height: 1024, label: 'tablet' },
@@ -89,18 +100,19 @@ test.afterAll(async ({}, testInfo) => {
   if (onlyDesktop(testInfo)) return
   if (testInfo.project.name !== 'desktop') return
   mkdirSync(evidenceDir, { recursive: true })
+  mkdirSync(artifactDir, { recursive: true })
   writeFileSync(
     `${evidenceDir}web-pages.json`,
     JSON.stringify({ generatedBy: 'playwright real-page smoke (production bundle, mocked backend)', samples }, null, 2),
   )
   writeFileSync(
-    `${evidenceDir}web-interactions.json`,
+    `${artifactDir}web-interactions.json`,
     JSON.stringify({ generatedBy: 'playwright real-page smoke (production bundle, mocked backend)', interactions }, null, 2),
   )
   const withErrors = samples.filter((sample) => sample.errors.length > 0).length
   const overflowing = samples.filter((sample) => sample.overflow > (OVERFLOW_TOLERANCE[sample.page] ?? 0))
   writeFileSync(
-    `${evidenceDir}web-summary.md`,
+    `${artifactDir}web-summary.md`,
     [
       '# 真实页面 smoke 报告（自动生成，R3.3）',
       '',
@@ -405,6 +417,62 @@ test('smoke: 粘贴图片真的上传并渲染附件预览（I16）', async ({ p
     result: { preview: await preview.innerText(), uploads: log.calls.filter((call) => call.includes('/files/upload')) },
   })
   expect(errors, 'paste flow: console errors').toEqual([])
+  await expect(page.locator('.ui-toast--error')).toHaveCount(0)
+})
+
+/**
+ * 回归：移动端简洁模式下聊天页出现**横向滚动条**（整段会话可以左右拖）。
+ *
+ * 成因：markdown 代码块没有任何 `pre` 规则 —— `<pre>` 默认 `white-space: pre` +
+ * `overflow: visible`，一个长行（长 URL / 压过的 JSON / 长 token）就把内容撑到 1000px+；
+ * `.broca-message-list` 是 `overflow-y: auto`，按规范 `overflow-x` 会被**计算成
+ * `auto`**，于是真正滚起来的是整个会话列表。jsdom 不算布局，只有真实页面能量到，
+ * 所以这条断言放在 smoke：代码块自己是滚动容器（溢出留在内部），列表
+ * `scrollWidth == clientWidth`。
+ */
+test('smoke: 移动端长代码行不会把会话列表撑成横向滚动（I01 溢出回归）', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const errors = watchConsole(page)
+  const longLine =
+    'const value = await fetch("https://example.com/api/v1/some/really/long/endpoint?query=' + 'a'.repeat(96) + '")'
+  await installSmokeRoutes(page, {
+    turns: [{
+      turn_id: 'turn-1', sequence_number: 1, agent_id: 'a-1', agent_name: 'Broca',
+      user_message: '看下这段代码', user_messages: ['看下这段代码'], user_messages_from_agent: [false],
+      status: 'completed', started_at: '2025-01-01T00:00:00Z', ended_at: '2025-01-01T00:00:10Z',
+      created_at: '2025-01-01T00:00:00Z', total_steps: 1, duration_seconds: 10,
+      final_response: ['```ts', longLine, '```'].join('\n'),
+    }],
+  })
+  // 真的要连上 socket，否则不会去拉 turn 历史（也就没有代码块可量）。
+  await mockSocketConnect(page)
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="chat-workspace"]').waitFor()
+  const pre = page.locator('[data-testid="turn-final"] pre').first()
+  await pre.waitFor()
+
+  const measured = await page.evaluate(() => {
+    const list = document.querySelector<HTMLElement>('.broca-message-list')!
+    const code = document.querySelector<HTMLElement>('[data-testid="turn-final"] pre')!
+    return {
+      docSW: document.documentElement.scrollWidth,
+      docCW: document.documentElement.clientWidth,
+      listSW: list.scrollWidth,
+      listCW: list.clientWidth,
+      preSW: code.scrollWidth,
+      preCW: code.clientWidth,
+      preOverflowX: getComputedStyle(code).overflowX,
+    }
+  })
+  interactions.push({ name: 'mobile-code-overflow', result: measured })
+
+  // 代码块吃到溢出了：它是自己的滚动容器（不是 `visible`，也不是靠换行硬塞）。
+  expect(measured.preOverflowX, 'code block is its own scroller').toBe('auto')
+  expect(measured.preSW, 'long line overflows inside the code block').toBeGreaterThan(measured.preCW)
+  // 会话列表不再被撑宽 —— 375px 视口下没有横向滚动条。
+  expect(measured.listSW, 'message list must not scroll horizontally').toBe(measured.listCW)
+  expect(measured.docSW, 'page must not scroll horizontally').toBe(measured.docCW)
+  expect(errors, 'mobile code overflow: console errors').toEqual([])
   await expect(page.locator('.ui-toast--error')).toHaveCount(0)
 })
 
@@ -805,7 +873,7 @@ test('smoke: real-page vitals sample (post-upgrade reference, not Lighthouse)', 
     expect(sample.fcpMs, 'FCP observable on the real bundle').not.toBeNull()
     runs.push(sample)
   }
-  const perfDir = fileURLToPath(new URL('../../../../docs/visual-baseline/perf/', import.meta.url))
+  const perfDir = perfArtifactDir
   mkdirSync(perfDir, { recursive: true })
   writeFileSync(
     `${perfDir}web-real-page-post-upgrade.json`,

@@ -97,7 +97,7 @@ function openRow(file: FileRow): void {
           <UiButton size="small" data-testid="file-picker" @click="emit('openPicker')">打开文件夹</UiButton>
           <template #fallback><span data-testid="file-picker-hidden" /></template>
         </CapabilityGate>
-        <UiButton size="small" @click="nav.go('chat')">Home</UiButton>
+        <UiButton size="small" @click="nav.go('chat')">返回会话</UiButton>
       </div>
     </header>
 
@@ -304,6 +304,9 @@ function openRow(file: FileRow): void {
 /* 窄屏：多列表格在 375px 下会把文件名挤成单字竖排。操作入口已收进整行点击，
  * 手机上只保留文件名一列，时间与权限本来也是次要信息；搜索框占满一行。 */
 @media (max-width: 640px) {
+  .broca-files__header {
+    flex-wrap: nowrap;
+  }
   .broca-files__toolbar {
     gap: 8px;
   }
@@ -340,8 +343,22 @@ function openRow(file: FileRow): void {
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* 窄屏页头保持单行：只留「📁 File Browser + 返回会话」。
+   * 之前给 header-actions 加了 `flex: 1 1 100%`，按钮被挤到第二行独占一行，
+   * 页头凭空多出一行高度；副标题在 375px 下也只能截成 `Browse and man…`，
+   * 信息量不如把这一行留给标题，所以直接收起。 */
+  .broca-files__title {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .broca-files__title h1 {
+    white-space: nowrap;
+  }
+  .broca-files__subtitle {
+    display: none;
+  }
   .broca-files__header-actions {
-    flex: 1 1 100%;
+    flex: 0 0 auto;
   }
 }
 </style>

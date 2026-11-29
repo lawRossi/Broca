@@ -12,3 +12,9 @@ broca/
 plans/
 docs/
 venv/
+
+# 工具脚本与 E2E 用例：不进格式化门禁。
+# format:check 目前只按各包 `src` 收窄，这两个目录是"碰巧"没被扫到；显式排除，
+# 避免以后有人把脚本放宽成 `prettier --check .` 时把 300+ 个脚本/E2E 文件拖进来。
+scripts/
+e2e/

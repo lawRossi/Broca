@@ -578,3 +578,11 @@ alembic/versions
 *.vsix
 .broca
 .agents
+
+# Visual regression baselines (`pnpm verify:visual:web:matrix`).
+# Platform-specific renders (darwin/linux) depend on OS fonts and the Chromium
+# build, so a committed set would be wrong for every contributor on another OS.
+# CI regenerates a full set from the base ref and compares HEAD against it; a
+# local copy is scratch state -- recreate with `--tier matrix --update-snapshots`.
+# The Playwright config next to it *is* versioned: the gate needs it.
+scripts/visual/snapshots/

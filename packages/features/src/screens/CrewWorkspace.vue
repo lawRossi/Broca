@@ -143,7 +143,7 @@ function backToChat(): void {
         >
         <UiButton size="small" :loading="refreshing" data-testid="crew-refresh" @click="refresh">刷新</UiButton>
         <UiButton v-if="showBackToChat" size="small" data-testid="crew-back-to-chat" @click="backToChat">
-          返回聊天
+          返回会话
         </UiButton>
       </div>
     </header>

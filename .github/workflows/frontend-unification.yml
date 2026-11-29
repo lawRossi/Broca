@@ -1,0 +1,110 @@
+name: frontend-unification
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  # Generate a complete Linux snapshot set from the base commit so the verify
+  # job compares against baselines produced on the same OS, fonts and browser.
+  visual-baseline:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout base ref (PR base / pushed commit)
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium with system dependencies
+        run: pnpm exec playwright install --with-deps chromium
+      # Bootstrap: the base ref of the change that *introduces* this gate has no
+      # `scripts/visual/` at all, so generating baselines there would fail on a
+      # missing Playwright config. Borrow the harness from the verified ref in that
+      # case; the pixel comparison then has no signal for that one PR, which is the
+      # honest outcome (there is nothing to regress against yet).
+      - name: Borrow the visual harness when the base ref predates it
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -f scripts/visual/playwright.config.ts ]; then
+            echo "base ref already carries the visual harness"
+            exit 0
+          fi
+          echo "::notice::base ref has no scripts/visual; borrowing from $HEAD_SHA"
+          git fetch --depth=1 origin "$HEAD_SHA"
+          git checkout "$HEAD_SHA" -- scripts/visual broca-web/frontend/e2e/visual
+      - name: Generate Linux visual baselines
+        run: node scripts/frontend/verify-visual-web.mjs --tier matrix --update-snapshots
+      - name: Upload visual baselines
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-baselines
+          path: scripts/visual/snapshots
+          if-no-files-found: error
+
+  verify:
+    needs: visual-baseline
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout verified ref (PR head / pushed commit)
+        uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Install Playwright Chromium with system dependencies
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Download Linux visual baselines
+        uses: actions/download-artifact@v4
+        with:
+          name: visual-baselines
+          # Baseline files are artifact-root entries, so restore them into
+          # scripts/visual/snapshots/ (the template used by playwright.config.ts).
+          path: scripts/visual/snapshots
+      - name: Verify (arch + static + tests + build + visual + axe)
+        run: pnpm verify:all
+      # Layered gate (R4): the 90-shot pixel matrix is advisory, not blocking.
+      # Baselines are regenerated from the base ref above, so this step answers
+      # "did this change pixels?" -- real signal, but too platform-sensitive to
+      # gate a merge. Diffs are uploaded for review instead.
+      - name: Visual matrix (non-blocking)
+        if: always()
+        continue-on-error: true
+        run: pnpm verify:visual:web:matrix
+      - name: Upload visual matrix diffs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-matrix-diffs
+          path: test-results
+          if-no-files-found: ignore
+          retention-days: 14
+      # R3.4: coverage is reported, not enforced, in this workflow. The thresholds
+      # in vitest.config.ts stay authoritative (`pnpm verify:coverage` is green as
+      # of R3.4) but a slow/threshold-sensitive run must never block the merge
+      # gate, so the step is explicitly non-blocking and `verify:all` stays the
+      # blocking chain.
+      - name: Coverage report (non-blocking)
+        if: always()
+        continue-on-error: true
+        run: pnpm verify:coverage || true
+      - name: Upload coverage summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-summary
+          path: |
+            coverage/coverage-summary.json
+            coverage/index.html
+          if-no-files-found: warn
+          retention-days: 14

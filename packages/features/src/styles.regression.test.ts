@@ -141,6 +141,7 @@ describe('turn card typography: one body size', () => {
       '__todo-name',
       '__file-chip',
       '__tool-call',
+      '__tool-file',
     ]) {
       const rule = new RegExp(`\\.broca-turn-card${block}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
       expect(rule, `${block} should not set its own font-size`).not.toMatch(/font-size/)
@@ -424,5 +425,41 @@ describe('Web 输入控件字号下限', () => {
     ]) {
       expect(guard).toContain(`[type='${type}']`)
     }
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 7. markdown 代码块自己滚（移动端横向滚动条回归）
+// ---------------------------------------------------------------------------
+/**
+ * 回归：聊天页在移动端出现横向滚动条，滚的是**整个会话列表**。
+ *
+ * `<pre>` 默认 `white-space: pre` + `overflow: visible`：长行会把内容撑到 1000px+，
+ * 而 `.broca-message-list` 是 `overflow-y: auto`（按规范另一个轴会计算成 `auto`），
+ * 于是溢出被列表吃掉、变成一条横向滚动条。修法是把溢出留在代码块内部
+ * （与上面表格的窄屏滚动同一套细滚动条）。jsdom 不算布局，所以断言落在规则文本上；
+ * 真实页面上的像素级验证见 smoke 用例「移动端长代码行不会把会话列表撑成横向滚动」。
+ */
+const PRE_SCROLLER = /:deep\(pre\)\s*\{([^}]*)\}/
+
+describe('markdown 代码块横向滚动', () => {
+  for (const [label, file] of [
+    ['简洁模式 TurnCard', TURN_CARD],
+    ['明细模式 MessageItem', MESSAGE_ITEM],
+  ] as const) {
+    it(`${label} 的 pre 是滚动容器而不是 visible`, () => {
+      const declarations = PRE_SCROLLER.exec(stripComments(file))?.[1] ?? ''
+      expect(declarations, `${label}: pre rule missing overflow-x: auto`).toMatch(/overflow-x:\s*auto/)
+      expect(declarations).toMatch(/max-width:\s*100%/)
+      // 滚动不能链到外层列表：否则滑到底部后整页跟着走。
+      expect(declarations).toMatch(/overscroll-behavior-x:\s*contain/)
+    })
+  }
+
+  it('列表本身仍是 overflow-y: auto（真因不能靠把它改成 hidden 掩盖）', () => {
+    // 这条锁定前提：`overflow-y: auto` 会把 `overflow-x` 计算成 `auto`，
+    // 所以「列表能横向滚」本身是规范行为，问题只应该修在内容侧。
+    expect(MESSAGE_LIST).toMatch(/\.broca-message-list\s*\{[^}]*overflow-y:\s*auto/)
+    expect(stripComments(MESSAGE_LIST)).not.toMatch(/\.broca-message-list\s*\{[^}]*overflow-x:\s*hidden/)
   })
 })

@@ -108,8 +108,60 @@ describe('chat message list regressions (vs main)', () => {
     expect(named.find('.broca-turn-card__agent-name').text()).toBe('Broca')
   })
 
-  it('mobile: compact card spacing + two-row header keep the agent name readable', () => {
-    const base = process.cwd().endsWith('packages/features')
+  /**
+   * 目标文件路径属于「这一次调用」，不属于「执行摘要」。
+   *
+   * 症状：运行中时路径被塞进摘要（📂 文件 行），与步骤/工具计数这些**累计值**混在
+   * 一起，摘要一折叠路径就跟着消失；而真正的实时区（当前调用）只剩一个工具名。
+   * 现在路径挂在「当前调用」行尾，摘要里不再有 📂 文件 行。
+   */
+  it('当前调用的文件路径显示在「当前调用」行，而不是执行摘要里', () => {
+    const path = '/Users/me/repo/packages/features/src/components/message/TurnCard.vue'
+    const running = mount(TurnCard, {
+      props: {
+        turn: turn({
+          status: 'active',
+          currentTool: 'read_file',
+          currentFilePath: path,
+          totalSteps: 3,
+          toolCallStats: [{ toolName: 'read_file', count: 1 }],
+        }),
+      },
+    })
+
+    const call = running.find('.broca-turn-card__tool-call')
+    expect(call.exists()).toBe(true)
+    expect(call.find('.broca-turn-card__tool-name').text()).toBe('read_file')
+    const file = call.find('[data-testid="turn-current-file"]')
+    expect(file.text()).toBe(path)
+    // 长绝对路径换行而不是撑宽卡片（移动端横向滚动条的教训）。
+    expect(file.attributes('title')).toBe(path)
+
+    // 摘要仍然渲染（步骤/工具计数），但只剩统计：不得再出现 📂 文件 行。
+    const summary = running.find('.broca-turn-card__summary')
+    expect(summary.exists()).toBe(true)
+    expect(summary.text()).not.toContain('📂 文件')
+    expect(summary.text()).not.toContain(path)
+    expect(running.find('.broca-turn-card__file-path').exists()).toBe(false)
+  })
+
+  it('当前调用换成非文件工具时不再展示上一次的路径（不串味）', () => {
+    const stale = mount(TurnCard, {
+      props: { turn: turn({ status: 'active', currentTool: 'bash', currentFilePath: '/repo/a.ts' }) },
+    })
+    expect(stale.find('.broca-turn-card__tool-call').find('.broca-turn-card__tool-name').text()).toBe('bash')
+    expect(stale.find('[data-testid="turn-current-file"]').exists()).toBe(false)
+  })
+
+  it('已完成的轮次没有「当前调用」区，路径也不会漏回摘要', () => {
+    const done = mount(TurnCard, {
+      props: { turn: turn({ status: 'completed', currentTool: 'edit_file', currentFilePath: '/repo/a.ts' }) },
+    })
+    expect(done.find('.broca-turn-card__tool-call').exists()).toBe(false)
+    expect(done.text()).not.toContain('/repo/a.ts')
+  })
+
+  it('mobile: compact card spacing + two-row header keep the agent name readable', () => {    const base = process.cwd().endsWith('packages/features')
       ? process.cwd()
       : resolve(process.cwd(), 'packages/features')
     const cardSource = readFileSync(resolve(base, 'src/components/message/TurnCard.vue'), 'utf8')

@@ -12,6 +12,8 @@ const props = withDefaults(
     background?: boolean
     /** 最多直接展示的页码按钮数量（含首尾页，奇数，>=5），超出用省略号折叠。 */
     pagerCount?: number
+    /** 紧凑模式：只有「上/下一页 + 当前页/总页数」，窄屏放不下一排页码时使用。 */
+    simple?: boolean
   }>(),
   {
     currentPage: 1,
@@ -20,6 +22,7 @@ const props = withDefaults(
     total: 0,
     layout: 'prev, pager, next',
     pagerCount: 7,
+    simple: false,
   },
 )
 
@@ -83,55 +86,85 @@ function changeSize(event: Event): void {
 <template>
   <nav
     class="ui-pagination"
-    :class="{ 'ui-pagination--small': small, 'ui-pagination--background': background }"
+    :class="{
+      'ui-pagination--small': small,
+      'ui-pagination--background': background,
+      'ui-pagination--simple': simple,
+    }"
     aria-label="Pagination"
   >
-    <span v-if="layout.includes('total')" class="ui-pagination__total">Total {{ total }}</span>
-    <label v-if="layout.includes('sizes')" class="ui-pagination__sizes">
-      <span class="ui-pagination__sr">Page size</span>
-      <select :value="pageSize" @change="changeSize">
-        <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} / page</option>
-      </select>
-    </label>
-    <button type="button" :disabled="currentPage <= 1" aria-label="Previous page" @click="go(currentPage - 1)">
-      ‹
-    </button>
-    <span class="ui-pagination__pages">
-      <template v-for="(item, index) in pagerItems" :key="`${item}-${index}`">
-        <button
-          v-if="item === 'ellipsis'"
-          type="button"
-          class="ui-pagination__ellipsis"
-          :aria-label="index === 1 ? 'Jump to previous pages' : 'Jump to next pages'"
-          @click="jumpEllipsis(index === 1 ? -1 : 1)"
-        >
-          …
-        </button>
-        <button
-          v-else
-          type="button"
-          :aria-current="item === currentPage ? 'page' : undefined"
-          :aria-label="`Page ${item}`"
-          :class="{ 'is-active': item === currentPage }"
-          @click="go(item)"
-        >
-          {{ item }}
-        </button>
-      </template>
-    </span>
-    <button type="button" :disabled="currentPage >= pageCount" aria-label="Next page" @click="go(currentPage + 1)">
-      ›
-    </button>
-    <label v-if="layout.includes('jumper')" class="ui-pagination__jumper">
-      <span class="ui-pagination__sr">Jump to page</span>
-      <input
-        type="number"
-        min="1"
-        :max="pageCount"
-        :value="currentPage"
-        @change="go(Number(($event.target as HTMLInputElement).value))"
-      />
-    </label>
+    <!-- 紧凑模式：窄屏只保留翻页 + 页码指示，避免一排页码把底栏挤爆 -->
+    <template v-if="simple">
+      <button
+        type="button"
+        class="ui-pagination__step"
+        :disabled="currentPage <= 1"
+        aria-label="Previous page"
+        @click="go(currentPage - 1)"
+      >
+        ‹
+      </button>
+      <span class="ui-pagination__indicator" data-testid="pagination-indicator">
+        {{ currentPage }} / {{ pageCount }}
+      </span>
+      <button
+        type="button"
+        class="ui-pagination__step"
+        :disabled="currentPage >= pageCount"
+        aria-label="Next page"
+        @click="go(currentPage + 1)"
+      >
+        ›
+      </button>
+    </template>
+    <template v-else>
+      <span v-if="layout.includes('total')" class="ui-pagination__total">Total {{ total }}</span>
+      <label v-if="layout.includes('sizes')" class="ui-pagination__sizes">
+        <span class="ui-pagination__sr">Page size</span>
+        <select :value="pageSize" @change="changeSize">
+          <option v-for="size in pageSizes" :key="size" :value="size">{{ size }} / page</option>
+        </select>
+      </label>
+      <button type="button" :disabled="currentPage <= 1" aria-label="Previous page" @click="go(currentPage - 1)">
+        ‹
+      </button>
+      <span class="ui-pagination__pages">
+        <template v-for="(item, index) in pagerItems" :key="`${item}-${index}`">
+          <button
+            v-if="item === 'ellipsis'"
+            type="button"
+            class="ui-pagination__ellipsis"
+            :aria-label="index === 1 ? 'Jump to previous pages' : 'Jump to next pages'"
+            @click="jumpEllipsis(index === 1 ? -1 : 1)"
+          >
+            …
+          </button>
+          <button
+            v-else
+            type="button"
+            :aria-current="item === currentPage ? 'page' : undefined"
+            :aria-label="`Page ${item}`"
+            :class="{ 'is-active': item === currentPage }"
+            @click="go(item)"
+          >
+            {{ item }}
+          </button>
+        </template>
+      </span>
+      <button type="button" :disabled="currentPage >= pageCount" aria-label="Next page" @click="go(currentPage + 1)">
+        ›
+      </button>
+      <label v-if="layout.includes('jumper')" class="ui-pagination__jumper">
+        <span class="ui-pagination__sr">Jump to page</span>
+        <input
+          type="number"
+          min="1"
+          :max="pageCount"
+          :value="currentPage"
+          @change="go(Number(($event.target as HTMLInputElement).value))"
+        />
+      </label>
+    </template>
   </nav>
 </template>
 
@@ -183,6 +216,24 @@ function changeSize(event: Event): void {
 }
 .ui-pagination--small button {
   min-height: calc(var(--broca-touch-min) * 0.75);
+}
+/* 紧凑模式：翻页按钮保持可点面积，中间是页码指示 */
+.ui-pagination--simple {
+  justify-content: center;
+}
+.ui-pagination--simple .ui-pagination__step {
+  min-width: var(--broca-touch-min);
+  min-height: var(--broca-touch-min);
+  font-size: var(--broca-text-base);
+  line-height: 1;
+}
+.ui-pagination__indicator {
+  min-width: 4.5rem;
+  padding-inline: var(--broca-space-2);
+  font-size: var(--broca-text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
 }
 .ui-pagination__sr {
   position: absolute;

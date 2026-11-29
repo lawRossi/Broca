@@ -1,5 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 import { providePlatform, resetPlatformForTests, type ApiClient, type Message } from '@broca/protocol'
 import { createTestPlatform } from '../../stores/testPlatform.ts'
 import ChatSearchDialog from './ChatSearchDialog.vue'
@@ -219,6 +220,51 @@ describe('shared ChatSearchDialog — main-branch web parity', () => {
     expect(wrapper.find('table').exists()).toBe(false)
     expect(wrapper.findAll('.broca-search__card')).toHaveLength(1)
     expect(wrapper.find('[role="dialog"]').classes()).toContain('broca-search-dialog--mobile')
+  })
+
+  it('uses the compact pager on mobile instead of a squeezed row of page buttons', async () => {
+    const wrapper = mount(ChatSearchDialog, {
+      props: { visible: true, mobile: true, results: [message()], total: 16064 },
+    })
+    await flushPromises()
+
+    // 804 页在 390px 宽度下排不下：只保留「上一页 / 页码 / 下一页」
+    expect(wrapper.find('.ui-pagination').classes()).toContain('ui-pagination--simple')
+    expect(wrapper.findAll('[aria-label^="Page "]')).toHaveLength(0)
+    expect(wrapper.find('[data-testid="pagination-indicator"]').text()).toBe('1 / 804')
+    // 页码文案改由指示器承担，不再重复一行「第 x/y 页」
+    expect(wrapper.find('.broca-search__pageinfo').exists()).toBe(false)
+
+    await wrapper.find('[aria-label="Next page"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="pagination-indicator"]').text()).toBe('2 / 804')
+    expect(wrapper.emitted('pageChange')?.[0]).toEqual([2])
+    // 桌面端仍是完整分页条
+    const desktop = mount(ChatSearchDialog, {
+      props: { visible: true, results: [message()], total: 16064 },
+    })
+    await flushPromises()
+    expect(desktop.find('.ui-pagination').classes()).not.toContain('ui-pagination--simple')
+    expect(desktop.findAll('[aria-label^="Page "]').length).toBe(7)
+    expect(desktop.find('.broca-search__pageinfo').text()).toBe('第 1/804 页')
+  })
+
+  it('does not autofocus the keyword input on mobile (would pop the soft keyboard)', async () => {
+    const mobile = mount(ChatSearchDialog, {
+      props: { visible: true, mobile: true, results: [message()] },
+      attachTo: document.body,
+    })
+    await nextTick()
+    expect(document.activeElement).not.toBe(mobile.find('[data-testid="search-keyword"] input').element)
+    mobile.unmount()
+
+    const desktop = mount(ChatSearchDialog, {
+      props: { visible: true, results: [message()] },
+      attachTo: document.body,
+    })
+    await nextTick()
+    expect(document.activeElement).toBe(desktop.find('[data-testid="search-keyword"] input').element)
+    desktop.unmount()
   })
 
   it('uses host-supplied results without fetching', async () => {

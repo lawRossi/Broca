@@ -155,9 +155,19 @@ const formattedCompletionTime = computed(() => {
   return time
 })
 
-// ====== Execution summary ======
+// ====== Current call ======
 const currentToolText = computed(() => props.turn.currentTool || '')
-const showFilePath = computed(
+/**
+ * 当前调用的是文件类工具时，把目标路径跟着「当前调用」一起显示。
+ *
+ * 路径属于**这一次调用**的上下文（`currentFilePath` 由 tool_call 的 `arguments.path`
+ * 推导，见 `turnsSlice` 的实时归并），不是这一轮的统计结论；放在「执行摘要」里既
+ * 会误导（摘要其余三行都是累计值），又会在摘要折叠/换行时和统计数字混在一起。
+ *
+ * 仍然按工具名收窄：`currentFilePath` 只在文件类工具的分支里被写，切到别的工具时
+ * 不会被清空 —— 不判断工具名就会把上一次的文件路径挂在 `bash` 后面。
+ */
+const showCurrentFilePath = computed(
   () =>
     Boolean(props.turn.currentFilePath && props.turn.currentTool) &&
     ['read_file', 'edit_file', 'write_file'].includes(props.turn.currentTool ?? ''),
@@ -176,7 +186,6 @@ const hasToolExecution = computed(
   () =>
     showToolStats.value ||
     Boolean(currentToolText.value) ||
-    showFilePath.value ||
     showTodoList.value ||
     showChangedFiles.value,
 )
@@ -335,10 +344,6 @@ function openDiff(filePath: string): void {
           <span class="broca-turn-card__summary-label">🔧 工具调用</span>
           <span class="broca-turn-card__summary-value">{{ toolStatsText }}</span>
         </div>
-        <div v-if="showFilePath" class="broca-turn-card__summary-row">
-          <span class="broca-turn-card__summary-label">📂 文件</span>
-          <span class="broca-turn-card__summary-value broca-turn-card__file-path">{{ turn.currentFilePath }}</span>
-        </div>
         <div v-if="showChangedFiles" class="broca-turn-card__summary-row">
           <span class="broca-turn-card__summary-label">📁 变更文件</span>
           <button
@@ -412,6 +417,13 @@ function openDiff(filePath: string): void {
       <span class="broca-turn-card__tool-pulse" aria-hidden="true">⏳</span>
       <span class="broca-turn-card__tool-label">当前调用:</span>
       <strong class="broca-turn-card__tool-name">{{ currentToolText }}</strong>
+      <span
+        v-if="showCurrentFilePath"
+        class="broca-turn-card__tool-file"
+        data-testid="turn-current-file"
+        :title="turn.currentFilePath ?? ''"
+        >{{ turn.currentFilePath }}</span
+      >
     </div>
     <!-- Reasoning (when no current tool) -->
     <div v-else-if="turn.reasoningContent" class="broca-turn-card__reasoning">
@@ -610,7 +622,7 @@ function openDiff(filePath: string): void {
   /* 变更文件：长路径必须换行，且 native button 的 44px 触摸高度会把
    * 文件名下方的虚线撑成大横条（base.css 的全局 button 规则）。 */
   .broca-turn-card__summary-value,
-  .broca-turn-card__file-path {
+  .broca-turn-card__tool-file {
     overflow-wrap: anywhere;
   }
   .broca-turn-card__changed-files-summary {
@@ -805,9 +817,13 @@ function openDiff(filePath: string): void {
   word-break: break-word;
 }
 
-/* File path */
-.broca-turn-card__file-path {
+/* Current call target path（原本错放在「执行摘要」里） */
+.broca-turn-card__tool-file {
+  min-width: 0;
   font-family: var(--broca-font-mono, monospace);
+  color: var(--broca-color-fg-muted);
+  /* 长绝对路径换行而不是撑宽卡片（移动端横向滚动条的教训）*/
+  overflow-wrap: anywhere;
 }
 
 /* Changed files */
@@ -1003,6 +1019,27 @@ function openDiff(filePath: string): void {
     min-width: 11rem;
   }
 }
+/* 代码块自己横向滚动（与上面的表格同一套细滚动条）。
+ * 之前没有任何 `pre` 规则：`<pre>` 默认 `white-space: pre` + `overflow: visible`，
+ * 一个长行（长 URL、压缩后的 JSON、一长串 token）就把内容撑到 1000px+；由于
+ * `.broca-message-list` 是 `overflow-y: auto`（按规范 `overflow-x` 会被计算成
+ * `auto`），真正滚起来的是**整个会话列表**——移动端那条横向滚动条就是这么来的。
+ * 现在溢出留在代码块内部。Keep in sync with MessageItem. */
+.broca-turn-card__final-markdown :deep(pre) {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+}
+.broca-turn-card__final-markdown :deep(pre)::-webkit-scrollbar {
+  height: 6px;
+}
+.broca-turn-card__final-markdown :deep(pre)::-webkit-scrollbar-thumb {
+  background: var(--broca-color-border, #cbd5e1);
+  border-radius: 999px;
+}
 .broca-turn-card__final-markdown :deep(th) {
   background: var(--broca-color-surface-raised, #f6f8fa);
   color: var(--broca-color-fg);
@@ -1028,6 +1065,7 @@ function openDiff(filePath: string): void {
 .broca-turn-card__tool-call {
   display: flex;
   align-items: center;
+  flex-wrap: wrap; /* 目标路径太长时换到下一行，而不是挤压工具名 */
   gap: 4px;
   padding: 4px 8px;
   margin-top: 8px;
