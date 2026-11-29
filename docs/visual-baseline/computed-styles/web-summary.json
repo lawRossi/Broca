@@ -1,0 +1,738 @@
+{
+  "generatedBy": "playwright getComputedStyle",
+  "tokenNames": [
+    "--broca-color-bg",
+    "--broca-color-surface",
+    "--broca-color-fg",
+    "--broca-color-border",
+    "--broca-color-primary",
+    "--broca-color-focus"
+  ],
+  "results": [
+    {
+      "page": "chat",
+      "state": "empty",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "chat",
+      "state": "loading",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "chat",
+      "state": "messages",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "chat",
+      "state": "permission",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "chat",
+      "state": "dark",
+      "theme": "dark",
+      "before": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "switched": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "restored": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      }
+    },
+    {
+      "page": "config",
+      "state": "empty",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "config",
+      "state": "loading",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "config",
+      "state": "messages",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "config",
+      "state": "permission",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "config",
+      "state": "dark",
+      "theme": "dark",
+      "before": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "switched": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "restored": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      }
+    },
+    {
+      "page": "crew",
+      "state": "empty",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "crew",
+      "state": "loading",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "crew",
+      "state": "messages",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "crew",
+      "state": "permission",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "crew",
+      "state": "dark",
+      "theme": "dark",
+      "before": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "switched": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "restored": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      }
+    },
+    {
+      "page": "settings",
+      "state": "empty",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "settings",
+      "state": "loading",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "settings",
+      "state": "messages",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "settings",
+      "state": "permission",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "settings",
+      "state": "dark",
+      "theme": "dark",
+      "before": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "switched": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "restored": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      }
+    },
+    {
+      "page": "session-drawer",
+      "state": "empty",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "session-drawer",
+      "state": "loading",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "session-drawer",
+      "state": "messages",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "session-drawer",
+      "state": "permission",
+      "theme": "light",
+      "before": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "switched": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "restored": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      }
+    },
+    {
+      "page": "session-drawer",
+      "state": "dark",
+      "theme": "dark",
+      "before": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      },
+      "switched": {
+        "--broca-color-bg": "#f5f7fa",
+        "--broca-color-surface": "#ffffff",
+        "--broca-color-fg": "#303133",
+        "--broca-color-border": "#e4e7ed",
+        "--broca-color-primary": "#409eff",
+        "--broca-color-focus": "#409eff"
+      },
+      "restored": {
+        "--broca-color-bg": "#0f172a",
+        "--broca-color-surface": "#1e293b",
+        "--broca-color-fg": "#e2e8f0",
+        "--broca-color-border": "#475569",
+        "--broca-color-primary": "#38bdf8",
+        "--broca-color-focus": "#7dd3fc"
+      }
+    }
+  ]
+}

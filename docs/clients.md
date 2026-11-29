@@ -18,11 +18,29 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 
 `broca-web/frontend/` — Vue 3 + TypeScript 单页应用
 
-- **页面**：Auth（登录）、Home、Chat（对话）、Sessions（会话管理）、Crews（编排）、Files（文件浏览）、Jobs（任务）、Tasks（任务看板）、Settings（含 LLM / 运行参数配置）
-- **组件**：消息列表、TurnCard、输入框、Agent 侧边栏、权限对话框、文件预览、Agent 提问对话框等
-- **状态管理**：Pinia stores（chat、session、agent、socket、task、user）
+- **页面**：Auth（登录）、Chat（对话，会话以抽屉呈现）、Crews（编排）、Files（文件浏览）、Jobs、Tasks、Settings（含 LLM / 运行参数配置）
+- **组件**：Web 与 VS Code 共用一套协议表（`@broca/protocol`）+ 共享 UI（`@broca/ui`）+ 共享业务组件与屏幕（`@broca/features`）；app 只保留平台适配层与薄 view
+- **状态管理**：Pinia stores（由 `@broca/features` 统一导出，app 通过 re-export 使用）
 - **实时通信**：Socket.IO 客户端订阅 Agent 消息流
 - **特性**：Markdown 渲染、代码高亮、文件拖拽上传、主题切换、非阻塞追加消息提示、简洁模式过滤 `tool_injected` 消息、回到页面软刷新保留未发送草稿
+
+### 对话页截图（快捷键）
+
+Chat 页面（共享屏幕 `packages/features/src/screens/ChatWorkspace.vue`）内置截图组件：**`Ctrl + Shift + X`**（macOS 为 **`Cmd + Shift + X`**）。
+
+1. 快捷键唤起浏览器的屏幕/窗口/标签页选择器（Chromium 默认预选「当前标签页」）；
+2. 抓取一帧后全屏冻结画面，拖拽框选区域（不拖拽直接点击 = 整帧；`Enter` 复制、`Esc` 取消；画面上角实时显示裁剪后的源像素尺寸）；
+3. 确认后裁剪为 PNG **写入系统剪贴板**并 toast 提示，**不会自动插入输入框**；若运行环境禁止写图片剪贴板，则自动降级为下载 `broca-screenshot.png`。
+
+实现：`packages/features/src/components/screenshot/`
+| 文件 | 职责 |
+|------|------|
+| `useScreenshot.ts` | 状态机（`idle → preparing → selecting → copying`）、全局快捷键绑定、剪贴板/下载降级、toast |
+| `ScreenshotOverlay.vue` | 纯视图：冻结帧 letterbox 展示、拖拽选区、`Enter`/`Esc`、确认/取消按钮 |
+| `capture.ts` | `getDisplayMedia` 抓帧（用完即 `track.stop()`）、裁剪、`ClipboardItem` 写入、下载降级 |
+| `geometry.ts` | 无 DOM 的纯几何：选区归一化/裁剪、`contain` 适配、CSS px → 源像素映射 |
+
+约束：`getDisplayMedia` 需要安全上下文（HTTPS 或 `localhost`）。VS Code webview 等不支持捕获的宿主下 `isScreenshotSupported()` 为 `false`，组件既不渲染也不劫持 `Ctrl+Shift+X`（该组合在 VS Code 中是扩展视图）。宿主也可复用 `useScreenshot()` 自行挂触发按钮，产出物始终是剪贴板图片。
 
 ## Web 后端
 
@@ -36,6 +54,78 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 
 环境变量与端口配置见 [配置参考](configuration.md)。
 
+## 前端统一构建与回滚（Phase 4）
+
+Web 前端与 VS Code webview 共用三层包：`@broca/protocol` → `@broca/ui` → `@broca/features`，两端 app 只保留平台适配层（`platform/**`）与薄 view/shell。Element Plus 已完全移除；编译与架构守卫默认严格（`pnpm verify:all` 含全仓 error 门禁，`BROCA_STRICT_LINT=0` 仅作显式逃生舱）。
+
+### 三层架构图（Task 5.3）
+
+```text
+Web app: broca-web/frontend/src/{platform/**, views/**}        VS Code webview: broca-vscode/src/webview/src/{platform/**, *main.ts}
+        │  createBrocaPlugin({ platform, navigation })                    │  createWebviewApp() / bootstrap()
+        └──────────────────────┬───────────────────────────────────────────┘
+                               ▼
+                   @broca/features  stores/slices · screens · components · plugin · themes/useTheme
+                               ▼
+                   @broca/ui       Ui* primitives · tokens.css · registry(6 tokens) · slots · CapabilityGate
+                               ▼
+                   @broca/protocol types · operations(REST/events/signals) · ports · testing(generator)
+
+VS Code Extension Host: broca-vscode/src/extension/**  → 只依赖 @broca/protocol 的 bridge/envelope（不进 UI 层）
+```
+
+不变量：依赖只能向下；协议表是 REST/socket/channel 唯一事实源；app 不复制屏幕/store；扩展点选择规则见 [前端扩展开发指南](frontend-extension-development.md) §1（布局→slot、平台原生能力→注册表 token、能力有无→`CapabilityGate`、通用 UI→`Ui*`）。旧文件逐条去向见 [迁移对照表](frontend-migration-map.md)。
+
+### workspace / CI 命令（仓库根执行）
+
+| 目的 | 命令 |
+|---|---|
+| 安装后全量门禁（CI workflow 的 `verify:all`） | `pnpm verify:all` |
+| 静态门禁：typecheck + lint + 架构扫描 + 清单一致性 + 格式检查 | `pnpm verify:static` |
+| 一次运行两端全部 vitest（原生 `node:test` 已迁移） | `pnpm verify:test` |
+| 覆盖率阈值显式门禁 | `pnpm test:coverage` |
+| 仅架构守卫 / 仅协议清单一致性 | `pnpm verify:arch` / `pnpm verify:inventory` |
+| Web 视觉 + axe + console + 计算样式 | `pnpm verify:visual:web` |
+| 构建两端 / 打包 `.vsix`（打包本身会先构建，见下） | `pnpm build:all` / `pnpm package:vsix` |
+| 开发启动 | `pnpm dev:web` / `pnpm dev:vscode` |
+
+`pnpm package:vsix` 之前**必须先构建**——这一约束由 `broca-vscode/package.json` 的
+`vscode:prepublish`（`npm run build` = `tsc --noEmit` + esbuild 打包 extension host + vite 打包
+webview）保证：`vsce package` 会在打包前自动执行它，因此任何入口（`pnpm package:vsix`、
+`pnpm --filter broca-chat exec vsce package`、`scripts/install.sh` Step 5）拿到的都是当前源码的产物。
+回归背景：没有这个钩子时 `package:vsix` 只是把 `dist/` 里**已有**的文件塞进 `.vsix`，源码改了没重建
+就会装出一个行为是旧版本、但版本号相同的扩展（`ViewColumn.Beside` 分屏这类改动因此"看起来没生效"）。
+
+CI（`.github/workflows/frontend-unification.yml`）先在 base ref 用同一 Chromium/字体生成 Linux 视觉基线 artifact，再在被验证 ref 执行 `pnpm verify:all`；本机 darwin 快照不与 CI 混用。环境变量与回滚步骤由 Task 4.4 独占维护，见下面两节；本文只保留交叉引用。
+
+### 扩展指南（指针）
+
+新增 op/channel、组件与 token、主题、平台适配的逐步操作见 [前端扩展开发指南](frontend-extension-development.md)；被删组件/store/channel 与 C01–C14、I01–I16 的完整索引见 [迁移对照表](frontend-migration-map.md)。
+
+### 环境变量
+
+| 变量 | 用途 | 备注 |
+|---|---|---|
+| `VITE_API_BASE_URL` | Web app 的 REST 基址 | 默认 `/api`，见 `broca-web/frontend/src/platform/http.ts` |
+| `BROCA_WEB_DIST` | `scripts/install.sh` 使用的预构建 Web 产物目录 | 设置后安装脚本不再触发 Web 构建，产物复制到原 nginx 目录 |
+| `BROCA_VSIX` | 预构建的 `.vsix` 路径 | 设置后安装脚本不再触发 VS Code 打包 |
+| `BROCA_STRICT_LINT` | 架构守卫严格开关 | 默认严格；`0` 关闭严格计数（仅调试用，不用于提交） |
+
+### 回滚步骤（无 git tag 的 dry-run 口径）
+
+仓库工作树全程无 commit/tag，无法执行 `git checkout <tag>` 真回滚。回滚可行性通过临时目录可重建演练验证：
+
+```bash
+git tag pre-shared-ui-<date>                    # 切换前打 tag
+git checkout pre-shared-ui-<date>
+pnpm install --frozen-lockfile && pnpm build:all # 重建被回滚的那一版
+```
+
+> Phase 4.4 用过的临时目录演练脚本（`drill-rollback.mjs` / `drill-install.mjs`）已在收尾清理中退役；
+> 它们验证的结论（单一 lockfile、产物落位、偏好双写）现由 `pnpm verify:build` 与 C14 用例长期守住。
+
+偏好兼容由 `packages/features/src/stores/preferences.ts` 的**双写 + 旧键不删**保证：`broca_display_mode` / `broca_theme` 等新键与 `broca_display_mode_<sid>` / `theme` 等旧键同时写入，升级后新入口读新键优先、回滚后旧入口仍可读到原值。对应测试 `packages/features/src/stores/c14-preferences.test.ts`。差异登记见 [验收矩阵](visual-baseline/acceptance-matrix.md)。
+
 ## VS Code 扩展
 
 `broca-vscode/` — TypeScript 扩展
@@ -43,4 +133,84 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 - 自定义 Chat Webview
 - VS Code API 集成
 - Socket.IO 实时通信
-- 会话管理树视图
+
+### 主题持久化（`broca.theme`）
+
+主题的**唯一持久副本**是 IDE 设置 `broca.theme`（`vscode-follow` / `light` / `dark`）：
+
+- 设置页选择主题 → `ThemeBridge.set` → webview `setTheme` 上行 channel → `ConfigManager.setTheme()` 写 `broca.theme`；
+- 扩展监听 `workspace.onDidChangeConfiguration('broca.theme')`，用 `themeChanged` 下行广播给**所有**存活面板（chat / crew / settings / create-session），不依赖某个面板自己 post；
+- 首帧仍由 `extension/theme.ts` 把 `broca.theme` 注入 `<html data-broca-theme>`，所以 Reload Window / 重启后主题保留；
+- Webview 的 `setState` 快照是 per-panel 的（没有 `WebviewPanelSerializer`），不能再把主题只写在那里。
+
+回归测试：`broca-vscode/src/extension/errors.test.ts`（`setTheme` / 旧键不遮）、`bridge.test.ts`（`postThemeChanged`）、`broca-vscode/src/webview/src/platform/hostBridge.test.ts`（`theme.set` 上行 + `themeChanged` 载荷）、`packages/features/src/themes/{theme,theme-tristate}.test.ts`（reload 回填、跨面板同步）、`packages/ui/src/tokens/theme.test.ts` + `registry/registry.test.ts`（导入时不得抹掉宿主注入的首帧属性）。
+### 入口：点图标直接进 chat 页面
+
+activity bar 图标不再弹出「会话管理」树：`broca.sessionManager` 视图恒为空（`extension/launcherView.ts`，
+VS Code 的图标只能 reveal 视图、不能绑命令），图标被点开时宿主直接打开 / 聚焦 chat 面板，然后
+`workbench.action.closeSidebar` 收起侧边栏。会话的增删切换统一走 chat 页面内的会话抽屉。
+
+默认落点（`extension/sessionLanding.ts`，与 Web 端 `packages/features/src/stores/sessionLanding.ts` 对齐）：
+
+1. 「上次打开的会话」（`context.globalState` 的 `broca_last_session_id`，chat 抽屉切换会话也会更新）且仍然存在 → 进它；
+2. 否则进当前 workspace 下的第一个会话（按路径边界匹配，`/ws/project2` 不算 `/ws/project`）；
+3. 否则进会话列表第一个；
+4. 一个会话都没有 → 提示创建会话，创建成功后（普通会话）直接进新会话。
+
+回归测试：`broca-vscode/src/extension/{sessionLanding,launcherView,activation}.test.ts`。
+
+### 会话抽屉是「聊天页之上的一层」（VS Code 与 Web 一致）
+
+chat 头部 ☰ 进入的会话管理**不是独立页面**，而是浮在聊天页之上的抽屉（Web 端是
+`/chat/:session_id?drawer=sessions` 查询参数，chat 始终挂载）。VS Code 的 page adapter 里由
+`broca-vscode/src/webview/src/shell/screenLayout.ts` 决定：
+
+- `isChatMounted(screen)`：`chat` 与 `sessionDrawer` 都保持 `ChatWorkspace` 挂载 → 打开抽屉后消息、
+  滚动位置、草稿都还在（回归：曾把 `sessionDrawer` 当独立屏，点 ☰ 聊天内容整块消失）；
+- `isSessionDrawerOpen(screen)`：抽屉可见性**只**由当前屏幕推导，关闭一律 `navigation.back()`
+  （回归：本地 `drawerVisible = false` 会留下「抽屉关了、屏幕还停在 sessionDrawer」的整页空白，
+  只能重载 webview 恢复）。
+
+回归测试：`broca-vscode/src/webview/src/shell/{screenLayout.test.ts,navTargets.test.ts}`。
+
+### 抽屉里切会话 = 在同一列换面板（`extension/sessionSwitch.ts`）
+
+`ChatWebViewManager` 里**面板 ↔ 会话是 1:1** 的：`openChat()` 用创建时的 `sessionId` 建 socket、
+拉历史、解析 workspace/tools/skills，并把它闭包进 panel 的 message router。所以 webview 抽屉里
+切会话时宿主不做「原地改 id」（那需要重建 socket 并重挂 handlers，残留订阅会把旧会话的消息继续
+推进同一面板），而是：
+
+1. `planSessionSwitch(当前面板会话, payload.sessionId)`（纯函数，`sessionSwitch.test.ts`）判断动作：
+   载荷为空 / 面板归属未知 / 同一会话 → `noop`（只更新「上次打开的会话」记录）；
+2. 否则 `openChat(目标会话, 原列)`：目标会话已有面板就 reveal，没有就在同一列新开；
+3. 新面板拿到后 `reveal()` 并 **dispose 旧面板**（`disposeSession(旧会话)` 清掉它的 socket 与
+   runner 轮询）。打开失败时保留旧面板，不让用户两头空。
+
+webview 侧 `App.vue` 的 `selectSession()` 因此不再 `autoConnectAndSubscribe()`：新面板的
+`ready` 会用新会话 id 完整初始化，旧面板重连只会白跑一遍。
+
+### 双击会话卡片 = 在新 tab/面板打开（`SessionCard` → 宿主）
+
+抽屉里**单击**会话是「在当前 tab/面板打开」（Web 是当前路由跳转，VS Code 是同列换面板），
+**双击**则在新 tab/面板打开，两个会话可以并存：
+
+| 宿主 | 单击 | 双击 |
+|------|------|------|
+| VS Code | `sessionChanged` → 同列换面板（上面的 `planSessionSwitch`） | `openChat` + `newPanel: true` → `planOpenInNewPanel` 判定，在**当前列新开一个 tab**（`panel.viewColumn`，**不分屏**），当前面板与其会话都不动；webview 随后 `closeDrawer()` 收起抽屉 |
+| Web | `router.push('/chat/:id')` | `window.open(router.resolve('/chat/:id').href, '_blank')`，**浏览器新标签页**；当前标签页不跳转，但同样 `closeDrawer()` 收起抽屉 |
+
+两端共用 `packages/features/src/components/session/SessionCard.vue`，它必须先把单击延后一个
+**双击窗口**（250ms）再 emit `open`、双击到达时撤销它：否则第一击就把当前视图切走（VS Code
+里甚至直接销毁当前 webview），第二击的 `dblclick` 落在已销毁的视图上，双击会退化成单击。
+移动端（`mobile` → `doubleClickOpen=false`）关掉这层语义：触屏没有可靠的 `dblclick`，单击立即打开。
+
+两端双击后都**收起抽屉**：VS Code 的新 tab 一开就抢走焦点，Web 则是新标签页在后台打开 ——
+抽屉留着不开，用户切回来时看到抽屉还摊着，会以为双击没生效。收起只回退浮层、不切会话
+（VS Code `closeDrawer()` → `navigation.back()`；Web `closeDrawer()` → 去掉 `?drawer=sessions`），
+所以当前 tab 仍停在自己的会话上。
+
+回归测试：`packages/features/src/components/session/session.test.ts`（卡片/列表）、
+`packages/features/src/screens/screens.test.ts`（抽屉只上抛 `openInNew`，不 `select` 不导航）、
+`broca-vscode/src/extension/sessionSwitch.test.ts`（`planOpenInNewPanel`）、
+`broca-vscode/src/webview/src/app.wiring.test.ts`（两端接线守卫）、
+`broca-web/frontend/src/views/__tests__/chat.view.test.ts`（新标签页）。

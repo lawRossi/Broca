@@ -41,7 +41,7 @@ export class SocketClient {
 
   /** 获取事件对应的 Map（非空，因为初始化时已定义所有 key） */
   private _getHandlerMap<K extends keyof SocketEventHandler>(
-    event: K
+    event: K,
   ): Map<string, NonNullable<SocketEventHandler[K]>> {
     return this._handlers[event]!
   }
@@ -56,7 +56,7 @@ export class SocketClient {
   on<K extends keyof SocketEventHandler>(
     event: K,
     id: string,
-    handler: NonNullable<SocketEventHandler[K]>
+    handler: NonNullable<SocketEventHandler[K]>,
   ): () => void {
     this._getHandlerMap(event).set(id, handler)
     return () => {
@@ -277,7 +277,7 @@ export class SocketClient {
       subscription: params.subscription,
       data: {
         command: params.command,
-        arguments: params.arguments,
+        arguments: params.arguments as string | undefined,
       },
     }
 
@@ -325,7 +325,12 @@ export class SocketClient {
     })
   }
 
-  async sendUserAnswer(params: { answer: string; requestId?: string; receiverId?: string; subscription?: string }): Promise<void> {
+  async sendUserAnswer(params: {
+    answer: string
+    requestId?: string
+    receiverId?: string
+    subscription?: string
+  }): Promise<void> {
     if (!this.socket?.connected) throw new Error('Not connected')
 
     const message: Message = {

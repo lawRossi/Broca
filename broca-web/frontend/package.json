@@ -5,6 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "vitest run",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.app.json",
+    "typecheck:report": "pnpm run typecheck",
     "build:dev": "vue-tsc --noEmit && vite build --mode development",
     "preview:dev": "vite preview --mode development",
     "format": "prettier --write src/",
@@ -16,16 +19,17 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.995.0",
-    "@element-plus/icons-vue": "^2.3.2",
     "axios": "^1.13.5",
     "diff": "^9.0.0",
-    "element-plus": "^2.13.2",
     "js-sha256": "^0.11.0",
     "marked": "^17.0.5",
     "pinia": "^3.0.4",
     "socket.io-client": "^4.8.3",
     "vue": "^3.5.28",
-    "vue-router": "^4.6.4"
+    "vue-router": "^4.6.4",
+    "@broca/protocol": "workspace:*",
+    "@broca/ui": "workspace:*",
+    "@broca/features": "workspace:*"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.3",
@@ -53,7 +57,7 @@
     "typescript": "~5.9.3",
     "vite": "^7.3.1",
     "vitest": "^4.0.18",
-    "vue-eslint-parser": "^9.4.3",
+    "vue-eslint-parser": "^10.4.1",
     "vue-tsc": "^3.2.5"
   },
   "msw": {

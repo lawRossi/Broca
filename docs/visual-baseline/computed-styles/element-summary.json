@@ -1,0 +1,131 @@
+{
+  "generatedBy": "playwright getComputedStyle (element level)",
+  "measured": [
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-button",
+      "property": "backgroundColor",
+      "actual": "rgb(255, 255, 255)",
+      "expected": "rgb(255,255,255)"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-button",
+      "property": "color",
+      "actual": "rgb(48, 49, 51)",
+      "expected": "rgb(48,49,51)"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-button",
+      "property": "borderTopColor",
+      "actual": "rgb(228, 231, 237)",
+      "expected": "rgb(228,231,237)"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-button",
+      "property": "borderRadius",
+      "actual": "4px",
+      "expected": "4px"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-button",
+      "property": "minHeight",
+      "actual": "32px",
+      "expected": "32px"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "backgroundColor",
+      "actual": "rgb(255, 255, 255)",
+      "expected": "rgb(255,255,255)"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "borderTopColor",
+      "actual": "rgb(228, 231, 237)",
+      "expected": "rgb(228,231,237)"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "borderRadius",
+      "actual": "4px",
+      "expected": "4px"
+    },
+    {
+      "state": "messages",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "minHeight",
+      "actual": "32px",
+      "expected": "32px"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-button",
+      "property": "backgroundColor",
+      "actual": "rgb(30, 41, 59)",
+      "expected": "rgb(30,41,59)"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-button",
+      "property": "color",
+      "actual": "rgb(226, 232, 240)",
+      "expected": "rgb(226,232,240)"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-button",
+      "property": "borderTopColor",
+      "actual": "rgb(71, 85, 105)",
+      "expected": "rgb(71,85,105)"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-button",
+      "property": "borderRadius",
+      "actual": "4px",
+      "expected": "4px"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-button",
+      "property": "minHeight",
+      "actual": "32px",
+      "expected": "32px"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "backgroundColor",
+      "actual": "rgb(30, 41, 59)",
+      "expected": "rgb(30,41,59)"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "borderTopColor",
+      "actual": "rgb(71, 85, 105)",
+      "expected": "rgb(71,85,105)"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "borderRadius",
+      "actual": "4px",
+      "expected": "4px"
+    },
+    {
+      "state": "dark",
+      "element": ".harness-input-row .ui-input__control",
+      "property": "minHeight",
+      "actual": "32px",
+      "expected": "32px"
+    }
+  ]
+}

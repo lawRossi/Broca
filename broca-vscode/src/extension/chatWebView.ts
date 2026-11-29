@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import { createHash } from 'crypto'
 import { AuthManager } from './auth'
 import { ConfigManager } from './config'
 import { ApiClient } from './api'
@@ -8,6 +9,32 @@ import { resolveWorkspacePath } from './workspace'
 import { AudioCapture, audioCapture } from './audioCapture'
 import { asrClient } from './asrClient'
 import type { WebViewMessage, ExtensionToWebView } from './types'
+import { createHostMessageRouter, type HostMessageRouter, type HostOverrides } from './bridge'
+import { injectFirstFrameTheme, postThemeChanged } from './theme'
+import { crewEventDownlink, isCrewEventMessage } from './crewEvent'
+import { findSessionIdForPanel, planOpenInNewPanel, planSessionSwitch } from './sessionSwitch'
+
+/**
+ * 创建会话弹窗的回调载荷：新会话 id + 分类。
+ *
+ * 编排会话（`agent-orchestration`）落点是「编排管理」面板而不是 chat 页面，
+ * 所以调用方需要知道分类才能决定是否跳进 chat。
+ */
+export interface CreatedSession {
+  sessionId: string
+  category: string
+}
+
+/** `POST /api/files/upload` 的响应（后端本地落盘通道，无云存储时使用）。 */
+interface ApiUploadedFile {
+  name: string
+  url: string
+  path: string
+  local_path: string
+  size: number
+  type: string
+  sha256: string
+}
 
 export class ChatWebViewManager {
   private panels = new Map<string, vscode.WebviewPanel>()
@@ -18,12 +45,26 @@ export class ChatWebViewManager {
   private sessionExecutionIds = new Map<string, string>()
   private apiClient: ApiClient
   private createSessionPanel: vscode.WebviewPanel | null = null
+  /**
+   * Dedicated "Broca Settings" panels (`openConfigPage`). They live outside the
+   * `panels`/`crewPanels`/`createSessionPanel` maps, so the theme broadcast needs
+   * its own registry — otherwise a settings window opened beside the chat would
+   * keep the old theme after a switch in the chat panel.
+   */
+  private readonly settingsPanels = new Set<vscode.WebviewPanel>()
+  /**
+   * 「上次打开的会话」回调。宿主（`activation.ts`）把它接到
+   * `context.globalState`，这样点图标时能默认回到上次的会话。
+   */
+  onSessionOpened: ((sessionId: string) => void) | null = null
+  /** 最近一次打开 / 切到的会话 id：`focusMostRecentChatPanel()` 用它决定先聚焦谁。 */
+  private lastOpenedSessionId: string | null = null
 
   constructor(
     private context: vscode.ExtensionContext,
     private authManager: AuthManager,
     private configManager: ConfigManager,
-    onAuthError?: () => void
+    onAuthError?: () => void,
   ) {
     this.apiClient = new ApiClient(configManager, () => authManager.token)
     this.apiClient.onAuthError = onAuthError ?? null
@@ -37,10 +78,35 @@ export class ChatWebViewManager {
         this._onWindowBlur()
       }
     })
+
+    // 主题唯一持久副本是 `broca.theme`（webview 的 getState 快照随面板销毁）。
+    // 因此广播也挂在配置变化上：任何面板写 `broca.theme` → VS Code 触发这里 →
+    // 所有存活 webview 一起切换，不依赖某个面板自己 post 消息。
+    this._configDisposable = vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('broca.theme')) this.broadcastTheme()
+    })
   }
 
   private _windowStateDisposable: vscode.Disposable | null = null
+  private _configDisposable: vscode.Disposable | null = null
   private _onAuthError: (() => void) | null = null
+
+  /**
+   * Push the current theme preference to every live webview panel.
+   *
+   * Payload is the **preference** (`vscode-follow` / `light` / `dark`), never a
+   * resolved colour scheme: `vscode-follow` styles itself from `--vscode-*`, so
+   * the panel does not need to know what the IDE theme currently resolves to.
+   */
+  private broadcastTheme(): void {
+    const targets: vscode.WebviewPanel[] = [
+      ...this.panels.values(),
+      ...this.crewPanels.values(),
+      ...this.settingsPanels,
+    ]
+    if (this.createSessionPanel) targets.push(this.createSessionPanel)
+    postThemeChanged(targets, this.configManager.theme)
+  }
 
   /**
    * Close all panels (chat + crew) associated with a session.
@@ -66,6 +132,90 @@ export class ChatWebViewManager {
   }
 
   /**
+   * Record "this session is the one the user is looking at" — both for the
+   * launcher's most-recent-panel focus and for the durable `globalState` record
+   * used by the "默认进上次打开的会话" rule.
+   */
+  private markSessionOpened(sessionId: string): void {
+    this.lastOpenedSessionId = sessionId
+    this.onSessionOpened?.(sessionId)
+  }
+
+  /**
+   * The drawer inside the chat webview switched to another session.
+   *
+   * 面板 ↔ 会话是 1:1 的（socket / 历史 / workspace / tools 都在 `openChat()` 里按会话
+   * 建立，message router 也闭包了会话 id），所以切会话**不是**原地改 id，而是
+   * 「同一列新开目标会话的面板 → 关掉旧面板」：
+   *   - 新面板用 `to` 完整初始化（socket 订阅、编排 executionId、workspace 解析都正确）；
+   *   - 旧面板 dispose 时按 `from` 清掉 socket / 轮询，不留旧会话的后台订阅。
+   */
+  private async handleSessionChanged(
+    panel: vscode.WebviewPanel,
+    payload: { sessionId?: string } | undefined,
+  ): Promise<void> {
+    const plan = planSessionSwitch(this.findSessionIdForPanel(panel), payload)
+    if (plan.type === 'noop') {
+      if (plan.sessionId) this.markSessionOpened(plan.sessionId)
+      return
+    }
+
+    this.markSessionOpened(plan.to)
+    const column = panel.viewColumn ?? vscode.ViewColumn.Active
+    await this.openChat(plan.to, this.sessionExecutionIds.get(plan.to), column)
+    // 打开失败（`openChat` 已弹错误提示）时保留旧面板，别让用户既没新会话也没旧会话。
+    const opened = this.panels.get(plan.to)
+    if (!opened) return
+    try {
+      opened.reveal()
+      if (this.panels.get(plan.from) === panel) panel.dispose()
+    } catch {
+      // 旧面板已被关掉：无需再处理
+    }
+  }
+
+  /** 反查「这个面板当前承载哪个会话」（`panels` 是 `sessionId → panel`）。 */
+  private findSessionIdForPanel(panel: vscode.WebviewPanel): string | undefined {
+    return findSessionIdForPanel(this.panels, panel)
+  }
+
+  /**
+   * Whether any Broca panel is currently open (chat / crew / settings / create).
+   * Used by the activity-bar launcher so a second "open chat" does not spawn a
+   * second panel next to an already open settings window.
+   */
+  hasOpenPanels(): boolean {
+    return (
+      this.panels.size > 0 ||
+      this.crewPanels.size > 0 ||
+      this.settingsPanels.size > 0 ||
+      this.createSessionPanel !== null
+    )
+  }
+
+  /**
+   * Reveal the most recently used chat panel. Returns `false` when no chat panel
+   * is alive (crew/settings panels do not count as "the chat page").
+   */
+  focusMostRecentChatPanel(): boolean {
+    const candidates = [this.lastOpenedSessionId, ...this.panels.keys()]
+    for (const sessionId of candidates) {
+      if (!sessionId) continue
+      const panel = this.panels.get(sessionId)
+      if (!panel) continue
+      try {
+        panel.reveal()
+        this.lastOpenedSessionId = sessionId
+        return true
+      } catch {
+        // Panel was disposed without our handler running: drop it and try the next one
+        this.panels.delete(sessionId)
+      }
+    }
+    return false
+  }
+
+  /**
    * Safely post a message to a WebView panel. Silently ignore if panel is disposed.
    */
   private postToPanel(panel: vscode.WebviewPanel, message: ExtensionToWebView): void {
@@ -73,6 +223,244 @@ export class ChatWebViewManager {
       panel.webview.postMessage(message)
     } catch {
       // Panel was disposed, ignore
+    }
+  }
+
+  /**
+   * 上报 socket 连接状态（downlink `connected`）。
+   *
+   * webview 侧的 Realtime 适配器把它翻译成共享 store 认的 `connect` / `disconnect`
+   * 事件；漏发一次就会让 `chat.connecting` 永远为 true —— 输入框显示「停止」、
+   * Enter 变成 abort、消息发不出去（VS Code 与 Web 行为不一致的老 bug）。
+   */
+  private postConnectionState(panel: vscode.WebviewPanel, connected: boolean): void {
+    this.postToPanel(panel, { type: 'connected', payload: { connected } } as ExtensionToWebView)
+  }
+
+  /**
+   * deliver an envelope (call response / event push) to a panel.
+   * This is the `post` half of `ChannelBridge`; the webview settles its pending
+   * request by matching `id`, so no legacy `type` switch is involved.
+   */
+  private postEnvelope(panel: vscode.WebviewPanel, envelope: unknown): void {
+    try {
+      void panel.webview.postMessage(envelope)
+    } catch {
+      // Panel was disposed, ignore
+    }
+  }
+
+  /**
+   * build the per-panel host router.
+   *
+   * Every `onDidReceiveMessage` entry calls `router.handleMessage()` first:
+   * envelopes are answered by the bridge through the real `api.ts` HTTP client
+   * (or the panel overrides below), and legacy `{ type, payload }` messages fall
+   * back to the existing switch (`'legacy'`).
+   */
+  private createPanelRouter(panel: vscode.WebviewPanel, overrides: HostOverrides): HostMessageRouter {
+    return createHostMessageRouter({
+      api: this.apiClient,
+      overrides,
+      post: (envelope) => this.postEnvelope(panel, envelope),
+    })
+  }
+
+  /**
+   * Chat / crew panel channels that act on the panel or socket rather than on a
+   * REST op. Everything else (`fetchTasks`, `searchMessages`, `getSessions`, …) is
+   * routed to `api.ts` by the bridge from the protocol table.
+   *
+   * These overrides keep the legacy downlink (`tasks`, `fileDiffResult`, …) for
+   * the Vue components that still listen on `onMessage`; the envelope only
+   * acknowledges that the host dispatched the request.
+   */
+  private chatPanelOverrides(sessionId: string, panel: vscode.WebviewPanel): HostOverrides {
+    return {
+      ready: async () => {
+        await this.initializeSession(sessionId, panel)
+        return null
+      },
+      sendMessage: async (params) => {
+        await this.handleSendMessage(sessionId, panel, params as any)
+        return null
+      },
+      loadHistory: async (params) => {
+        await this.handleLoadHistory(sessionId, panel, params as any)
+        return null
+      },
+      respondPermission: async (params) => {
+        await this.handlePermissionResponse(sessionId, params as any)
+        return null
+      },
+      respondAgentQuery: async (params) => {
+        await this.handleAgentQueryResponse(sessionId, params as any)
+        return null
+      },
+      redo: async (params) => {
+        await this.sendCommand(sessionId, 'redo', params as any)
+        return null
+      },
+      undo: async (params) => {
+        await this.sendCommand(sessionId, 'undo', params as any)
+        return null
+      },
+      abort: async (params) => {
+        await this.sendCommand(sessionId, 'abort', params as any)
+        return null
+      },
+      runnerAction: async (params) => {
+        await this.handleRunnerAction(sessionId, panel, params as any)
+        return null
+      },
+      openFile: (params) => {
+        this.handleOpenFile(params as { path: string })
+        return null
+      },
+      openChat: (params) => {
+        const payload = params as { sessionId: string; executionId?: string; newPanel?: boolean }
+        void this.openChat(
+          payload.sessionId,
+          payload.executionId,
+          // `newPanel`：开成本列的新 tab（**不分屏**），当前面板与其会话都不动
+          planOpenInNewPanel(payload) ? (panel.viewColumn ?? vscode.ViewColumn.One) : undefined,
+        )
+        return null
+      },
+      openCrewPanel: () => {
+        void this.openCrewPanel(sessionId)
+        return null
+      },
+      refreshChat: async () => {
+        await this.handleRefreshChat(sessionId, panel)
+        return null
+      },
+      viewDiff: async (params) => {
+        await this.handleViewFileDiff(panel, sessionId, params as any)
+        return null
+      },
+      confirmAction: async (params) => {
+        await this.handleConfirmAction(panel, params as any)
+        return null
+      },
+      openCrewConfigFile: async (params) => {
+        await this.handleOpenCrewConfigFile(params as any)
+        return null
+      },
+      fetchAvailableTools: async () => {
+        await this.handleFetchAvailableTools(sessionId, panel)
+        return null
+      },
+      fetchAvailableSkills: async () => {
+        await this.handleFetchAvailableSkills(sessionId, panel)
+        return null
+      },
+      checkVoiceInput: async () => {
+        await this.handleCheckVoiceInput(panel)
+        return null
+      },
+      startVoiceInput: async () => {
+        await this.handleStartVoiceInput(panel)
+        return null
+      },
+      stopVoiceInput: () => {
+        this.handleStopVoiceInput(panel)
+        return null
+      },
+      // 抽屉里切换会话：面板与会话 1:1，宿主据此换面板并把「上次会话」写进 globalState。
+      sessionChanged: async (params) => {
+        await this.handleSessionChanged(panel, params as { sessionId?: string } | undefined)
+        return null
+      },
+      // The settings screen is also reachable inside the chat webview (screen === 'settings'),
+      // so it needs the same local-config channels as the dedicated config panel.
+      getConfig: () => this.configManager.getAll(),
+      saveConfig: async (params) => {
+        await this.configManager.setAll(params as Record<string, string>)
+        this.authManager.reconfigure()
+        vscode.window.showInformationMessage('Configuration saved')
+        return null
+      },
+      setTheme: async (params) => await this.handleSetTheme(params),
+    }
+  }
+
+  /**
+   * Persist the theme preference and echo the stored value back.
+   *
+   * The cross-panel broadcast is driven by `onDidChangeConfiguration` (see the
+   * constructor), so a no-op write (same value) simply produces no event.
+   */
+  private async handleSetTheme(params: unknown): Promise<{ theme: string }> {
+    const requested = (params as { theme?: unknown } | null | undefined)?.theme ?? params
+    const theme = await this.configManager.setTheme(requested)
+    return { theme }
+  }
+
+  /**
+   * settings panel channels reachable as envelopes.
+   * The server-side config ops (general/llm/tool-permission/mcp) are REST ops and
+   * are answered by the bridge itself; only the local settings file + LLM lookups
+   * need a host override here.
+   */
+  private configPanelOverrides(panel: vscode.WebviewPanel): HostOverrides {
+    return {
+      getConfig: () => this.configManager.getAll(),
+      saveConfig: async (params) => {
+        await this.configManager.setAll(params as Record<string, string>)
+        this.authManager.reconfigure()
+        vscode.window.showInformationMessage('Configuration saved')
+        this.postToPanel(panel, { type: 'saved' } as ExtensionToWebView)
+        return null
+      },
+      getProviders: () => this.apiClient.getLLMProviders(),
+      getModels: (params) => {
+        const provider = (params as { provider?: string } | undefined)?.provider
+        if (!provider) throw new Error('getModels requires a provider')
+        return this.apiClient.getLLMModels(provider)
+      },
+      setTheme: async (params) => await this.handleSetTheme(params),
+    }
+  }
+
+  /** inline create-session webview channels reachable as envelopes. */
+  private createSessionPanelOverrides(
+    panel: vscode.WebviewPanel,
+    workspacePath: string,
+    onSessionCreated?: (created: CreatedSession) => void,
+  ): HostOverrides {
+    return {
+      getProviders: () => this.apiClient.getLLMProviders(),
+      getModels: (params) => {
+        const provider = (params as { provider?: string } | undefined)?.provider
+        if (!provider) throw new Error('getModels requires a provider')
+        return this.apiClient.getLLMModels(provider)
+      },
+      createSession: async (params) => {
+        const result = await this.apiClient.createSession(params as any)
+        vscode.window.showInformationMessage('会话创建成功')
+        panel.dispose()
+        onSessionCreated?.({
+          sessionId: result.session_id,
+          category: (params as { category?: string } | undefined)?.category ?? 'normal',
+        })
+        return result
+      },
+      cancel: () => {
+        panel.dispose()
+        return null
+      },
+      browseWorkspace: async () => {
+        const defaultUri = workspacePath ? vscode.Uri.file(workspacePath) : undefined
+        const uris = await vscode.window.showOpenDialog({
+          canSelectFolders: true,
+          canSelectFiles: false,
+          canSelectMany: false,
+          defaultUri,
+          title: '选择工作空间目录',
+        })
+        return uris && uris.length > 0 ? uris[0].fsPath : null
+      },
     }
   }
 
@@ -90,6 +478,7 @@ export class ChatWebViewManager {
       if (existingPanel) {
         try {
           existingPanel.reveal()
+          this.markSessionOpened(sessionId)
           return
         } catch {
           // Panel was disposed, remove it and create a new one
@@ -120,6 +509,7 @@ export class ChatWebViewManager {
 
       // Store panel reference
       this.panels.set(sessionId, panel)
+      this.markSessionOpened(sessionId)
 
       // Handle panel disposal
       panel.onDidDispose(() => {
@@ -142,11 +532,13 @@ export class ChatWebViewManager {
       })
 
       // Handle messages from WebView
+      const router = this.createPanelRouter(panel, this.chatPanelOverrides(sessionId, panel))
       panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
+        if ((await router.handleMessage(message, { sessionId })) === 'envelope') return
         console.log(
           '[ChatWebView] received from WebView:',
           message.type,
-          message.payload ? Object.keys(message.payload) : ''
+          message.payload ? Object.keys(message.payload) : '',
         )
         await this.handleWebViewMessage(sessionId, panel, message)
       })
@@ -209,6 +601,8 @@ export class ChatWebViewManager {
     })
 
     panel.webview.html = this.getConfigWebviewContent(panel.webview)
+    this.settingsPanels.add(panel)
+    panel.onDidDispose(() => this.settingsPanels.delete(panel))
 
     // Helper: determine if an error represents a missing/corrupt config file (404/500)
     const isFileError = (e: any): boolean => e?.response?.status === 404 || e?.response?.status === 500
@@ -219,7 +613,11 @@ export class ChatWebViewManager {
       return {}
     }
 
+    // envelope path first (settings panels can call the config ops
+    // through the bridge); legacy `{ type, payload }` messages keep the switch below.
+    const configRouter = this.createPanelRouter(panel, this.configPanelOverrides(panel))
     panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
+      if ((await configRouter.handleMessage(message)) === 'envelope') return
       if (message.type === 'getConfig') {
         this.postToPanel(panel, {
           type: 'config',
@@ -406,7 +804,7 @@ export class ChatWebViewManager {
           enableScripts: true,
           retainContextWhenHidden: true,
           localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
-        }
+        },
       )
 
       panel.webview.html = this.getCrewWebviewContent(panel.webview, sessionId)
@@ -422,7 +820,9 @@ export class ChatWebViewManager {
         }
       })
 
+      const crewRouter = this.createPanelRouter(panel, this.chatPanelOverrides(sessionId, panel))
       panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
+        if ((await crewRouter.handleMessage(message, { sessionId })) === 'envelope') return
         console.log('[CrewPanel] received:', message.type)
         await this.handleWebViewMessage(sessionId, panel, message)
       })
@@ -451,10 +851,10 @@ export class ChatWebViewManager {
           console.log('[CrewSocket] disconnected for', sessionId)
         },
         onMessage: (msg) => {
-          // Only forward crew events to the crew panel
-          if (msg.message_type === 'system_message' && msg.data?.crew_event) {
-            this.postToPanel(panel, { type: 'crewEvent', payload: msg.data.payload } as ExtensionToWebView)
-          }
+          // Only forward crew events to the crew panel. The payload is the whole
+          // Message: the shared `crewSlice` parses `data.crew_event` /
+          // `data.payload` (the very shape Web dispatches on `crewEvent`).
+          if (isCrewEventMessage(msg)) this.postToPanel(panel, crewEventDownlink(msg))
         },
         onError: (error) => {
           console.error('[CrewSocket] error:', error.message)
@@ -471,7 +871,7 @@ export class ChatWebViewManager {
     }
   }
 
-  async openCreateSessionDialog(onSessionCreated?: () => void) {
+  async openCreateSessionDialog(onSessionCreated?: (created: CreatedSession) => void) {
     // Close existing panel if any
     if (this.createSessionPanel) {
       try {
@@ -488,7 +888,7 @@ export class ChatWebViewManager {
         enableScripts: true,
         retainContextWhenHidden: true,
         localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
-      }
+      },
     )
 
     this.createSessionPanel = panel
@@ -501,7 +901,14 @@ export class ChatWebViewManager {
 
     panel.webview.html = this.getCreateSessionHtml(workspacePath)
 
+    // envelope path first; the legacy switch below stays for the
+    // inline create-session webview that still posts `{ type, payload }`.
+    const createSessionRouter = this.createPanelRouter(
+      panel,
+      this.createSessionPanelOverrides(panel, workspacePath, onSessionCreated),
+    )
     panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
+      if ((await createSessionRouter.handleMessage(message)) === 'envelope') return
       switch (message.type) {
         case 'getProviders':
           try {
@@ -533,7 +940,10 @@ export class ChatWebViewManager {
             this.postToPanel(panel, { type: 'sessionCreated', payload: result } as ExtensionToWebView)
             vscode.window.showInformationMessage('会话创建成功')
             panel.dispose()
-            if (onSessionCreated) onSessionCreated()
+            onSessionCreated?.({
+              sessionId: result.session_id,
+              category: message.payload?.category ?? 'normal',
+            })
           } catch (error: any) {
             this.postToPanel(panel, {
               type: 'error',
@@ -892,7 +1302,18 @@ export class ChatWebViewManager {
         break
 
       case 'openChat':
-        this.openChat(message.payload.sessionId, message.payload.executionId)
+        // `newPanel`（会话管理里双击卡片）→ 本列新开一个 tab（VS Code 的 webview 面板
+        // 同列共存为 tab，不分屏）；否则沿用默认列。目标会话已有面板时 `openChat`
+        // 只 reveal，不会再开第二个。
+        await this.openChat(
+          message.payload.sessionId,
+          message.payload.executionId,
+          planOpenInNewPanel(message.payload) ? (panel.viewColumn ?? vscode.ViewColumn.One) : undefined,
+        )
+        break
+
+      case 'sessionChanged':
+        await this.handleSessionChanged(panel, message.payload)
         break
 
       case 'runnerAction':
@@ -1098,8 +1519,9 @@ export class ChatWebViewManager {
           this.postToPanel(panel, { type: 'connected', payload: { connected: false } } as ExtensionToWebView)
         })
         existingClient.on('onMessage', 'chat', (msg) => {
-          // Don't forward crew events to chat panel
-          if (msg.message_type === 'system_message' && msg.data?.crew_event) return
+          // Crew events belong to the `crew:<session_id>` subscription: they are
+          // delivered by the socket's default (crew) handler, never as chat messages.
+          if (isCrewEventMessage(msg)) return
           this.postToPanel(panel, { type: 'message', payload: msg } as ExtensionToWebView)
         })
         existingClient.on('onError', 'chat', (error) => {
@@ -1113,6 +1535,10 @@ export class ChatWebViewManager {
             },
           } as ExtensionToWebView)
         })
+        // `SocketClient.on()` 不重放已发生的事件：复用已有 socket 时（crew 面板先建、
+        // 或 panel reload），`onConnect` 早已触发过，必须显式补发当前状态，否则
+        // webview 的 Realtime store 永远停在「连接中」（输入框显示「停止」、发不出消息）。
+        this.postConnectionState(panel, existingClient.connected)
         // Still need to fetch agents and history for the chat panel
         await this.fetchAgentsAndHistory(sessionId, panel)
         return
@@ -1125,20 +1551,16 @@ export class ChatWebViewManager {
 
       // Set up socket event handlers
       socketClient.setEventHandlers({
-        onConnect: () => {
-          this.postToPanel(panel, { type: 'connected', payload: { connected: true } } as ExtensionToWebView)
-        },
-        onDisconnect: () => {
-          this.postToPanel(panel, { type: 'connected', payload: { connected: false } } as ExtensionToWebView)
-        },
+        onConnect: () => this.postConnectionState(panel, true),
+        onDisconnect: () => this.postConnectionState(panel, false),
         onMessage: (msg) => {
-          // Route crew events to crew panel if it exists
-          if (msg.message_type === 'system_message' && msg.data?.crew_event) {
+          // Crew events ride the `crew:<session_id>` subscription only (Web never
+          // routes them into the chat stream either). Forward them to the crew
+          // panel when it exists, and never let them into the chat message list.
+          if (isCrewEventMessage(msg)) {
             const crewPanel = this.crewPanels.get(sessionId)
-            if (crewPanel) {
-              this.postToPanel(crewPanel, { type: 'crewEvent', payload: msg.data.payload } as ExtensionToWebView)
-              return // Don't forward crew events to chat panel
-            }
+            if (crewPanel) this.postToPanel(crewPanel, crewEventDownlink(msg))
+            return
           }
           this.postToPanel(panel, { type: 'message', payload: msg } as ExtensionToWebView)
         },
@@ -1158,6 +1580,9 @@ export class ChatWebViewManager {
       // Connect and subscribe
       console.log('[ChatWebView] Connecting socket...')
       await socketClient.connect()
+      // 幂等补发一次状态：`connect()` 在 socket 已连接时会提前返回、不再触发
+      // `onConnect`，只靠回调会让 webview 停在「连接中」。
+      this.postConnectionState(panel, socketClient.connected)
       console.log('[ChatWebView] Socket connected, subscribing...')
       const unsub = await socketClient.subscribe(sessionId)
       this.socketUnsubs.set(sessionId, unsub)
@@ -1180,7 +1605,7 @@ export class ChatWebViewManager {
       const agents = await this.apiClient.getSessionAgents(sessionId)
       console.log(
         '[ChatWebView] Agents:',
-        JSON.stringify(agents.map((a: any) => ({ id: a.agent_id, role: a.role, name: a.name })))
+        JSON.stringify(agents.map((a: any) => ({ id: a.agent_id, role: a.role, name: a.name }))),
       )
       const defaultAgentId =
         agents.find((a: any) => a.role === 'main_agent' || a.role === 'main-agent')?.agent_id || agents[0]?.agent_id
@@ -1206,7 +1631,7 @@ export class ChatWebViewManager {
   private async handleSendMessage(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    payload: { content: string; receiverId?: string; subscription?: string; files?: any[]; messageId?: string }
+    payload: { content: string; receiverId?: string; subscription?: string; files?: any[]; messageId?: string },
   ) {
     const socketClient = this.socketClients.get(sessionId)
     console.log('[ChatWebView] handleSendMessage:', {
@@ -1248,14 +1673,14 @@ export class ChatWebViewManager {
   private async handleLoadHistory(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    payload: { skip: number; limit: number; executionId?: string }
+    payload: { skip: number; limit: number; executionId?: string },
   ) {
     try {
       const response = await this.apiClient.getSessionMessages(
         sessionId,
         payload.skip,
         payload.limit,
-        payload.executionId
+        payload.executionId,
       )
       this.postToPanel(panel, {
         type: 'historyLoaded',
@@ -1276,7 +1701,7 @@ export class ChatWebViewManager {
 
   private async handlePermissionResponse(
     sessionId: string,
-    payload: { granted: boolean; session_action?: string; requestId?: string; receiverId?: string }
+    payload: { granted: boolean; session_action?: string; requestId?: string; receiverId?: string },
   ) {
     const socketClient = this.socketClients.get(sessionId)
     if (!socketClient) return
@@ -1296,7 +1721,7 @@ export class ChatWebViewManager {
 
   private async handleAgentQueryResponse(
     sessionId: string,
-    payload: { answer: string; requestId?: string; receiverId?: string }
+    payload: { answer: string; requestId?: string; receiverId?: string },
   ) {
     const socketClient = this.socketClients.get(sessionId)
     if (!socketClient) return
@@ -1316,7 +1741,7 @@ export class ChatWebViewManager {
   private async sendCommand(
     sessionId: string,
     command: string,
-    payload?: { receiverId?: string; targetMessageId?: string; level?: string }
+    payload?: { receiverId?: string; targetMessageId?: string; level?: string },
   ) {
     const socketClient = this.socketClients.get(sessionId)
     if (!socketClient) return
@@ -1336,7 +1761,7 @@ export class ChatWebViewManager {
   private async handleRunnerAction(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    payload: { action: 'start' | 'stop' | 'restart'; sessionId: string }
+    payload: { action: 'start' | 'stop' | 'restart'; sessionId: string },
   ) {
     try {
       if (payload.action === 'stop') {
@@ -1352,7 +1777,9 @@ export class ChatWebViewManager {
             } else {
               break // runner 已完全移除
             }
-          } catch { break }
+          } catch {
+            break
+          }
         }
       } else {
         await this.apiClient.restartRunner(sessionId)
@@ -1425,7 +1852,7 @@ export class ChatWebViewManager {
 
   private async handleFetchTurns(
     panel: vscode.WebviewPanel,
-    payload: { sessionId: string; skip: number; limit: number; executionId?: string }
+    payload: { sessionId: string; skip: number; limit: number; executionId?: string },
   ) {
     try {
       const { sessionId, skip, limit, executionId } = payload
@@ -1450,7 +1877,7 @@ export class ChatWebViewManager {
 
   private async handleUploadFile(
     panel: vscode.WebviewPanel,
-    payload: { fileName: string; fileType: string; base64Data: string; fileSize: number }
+    payload: { fileName: string; fileType: string; base64Data: string; fileSize: number },
   ) {
     try {
       // 生成唯一文件名和路径（不依赖 userId，使用 uploads/日期 路径）
@@ -1493,8 +1920,7 @@ export class ChatWebViewManager {
           accessKeyId: storage.cloudflare_access_key_id,
           secretAccessKey: storage.cloudflare_secret_access_key,
         }
-        publicUrlBase =
-          storage.cloudflare_public_url || `https://${s3Bucket}.${accountId}.r2.dev`
+        publicUrlBase = storage.cloudflare_public_url || `https://${s3Bucket}.${accountId}.r2.dev`
       } else if (
         storage?.backend === 'supabase' &&
         storage.supabase_url &&
@@ -1511,7 +1937,10 @@ export class ChatWebViewManager {
         }
         publicUrlBase = `${supabaseUrl}/storage/v1/object/public/${s3Bucket}`
       } else {
-        throw new Error('存储未配置，请在设置页「基础配置」中配置文件上传存储')
+        // 未配置云存储 → 与 Web 端一致，走后端本地落盘通道（`POST /api/files/upload`）。
+        // 这样「无云存储」环境下 VS Code 的 📎 / 粘贴上传也不再整体失败。
+        await this.uploadFileToBackend(panel, payload)
+        return
       }
 
       // 统一使用 S3 兼容 API 上传
@@ -1529,11 +1958,12 @@ export class ChatWebViewManager {
           Key: path,
           Body: buffer,
           ContentType: payload.fileType,
-        })
+        }),
       )
 
       const url = `${publicUrlBase}/${path}`
 
+      const sha = createHash('sha256').update(buffer).digest('hex')
       this.postToPanel(panel, {
         type: 'fileUploaded',
         payload: {
@@ -1542,6 +1972,8 @@ export class ChatWebViewManager {
           path,
           size: payload.fileSize,
           type: payload.fileType,
+          storageKey: path,
+          sha256: sha,
         },
       } as ExtensionToWebView)
     } catch (error: any) {
@@ -1551,6 +1983,40 @@ export class ChatWebViewManager {
         payload: { message: extractErrorMessage(error, 'Upload failed'), fileName: payload.fileName },
       } as ExtensionToWebView)
     }
+  }
+
+  /**
+   * 无云存储时的兜底通道：`POST /api/files/upload`（后端本地落盘）。
+   *
+   * 返回的 `url` 是后端产出的 API 相对地址（`/api/files/raw?path=…`），webview 侧
+   * 用 `mediaBaseUrl`（`${serverUrl}/api`）解析成绝对地址后渲染缩略图；`local_path`
+   * + `sha256` 让后端能构造 `local` media ref（LLM 侧按需读盘物化）。
+   */
+  private async uploadFileToBackend(
+    panel: vscode.WebviewPanel,
+    payload: { fileName: string; fileType: string; base64Data: string; fileSize: number },
+  ): Promise<void> {
+    const form = new FormData()
+    const mime = payload.fileType || 'application/octet-stream'
+    form.append('file', new Blob([Buffer.from(payload.base64Data, 'base64')], { type: mime }), payload.fileName)
+
+    const response = await this.apiClient.client.post<ApiUploadedFile>('/files/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 120_000,
+    })
+    const data = response.data
+    this.postToPanel(panel, {
+      type: 'fileUploaded',
+      payload: {
+        name: payload.fileName,
+        url: data.url,
+        path: data.path,
+        size: data.size ?? payload.fileSize,
+        type: data.type || mime,
+        localPath: data.local_path,
+        sha256: data.sha256,
+      },
+    } as ExtensionToWebView)
   }
 
   private async handleRefreshChat(sessionId: string, panel: vscode.WebviewPanel) {
@@ -1572,7 +2038,7 @@ export class ChatWebViewManager {
       priority?: string
       keyword?: string
       session_id?: string
-    }
+    },
   ) {
     try {
       const response = await this.apiClient.client.get('/task/tasks', {
@@ -1632,7 +2098,7 @@ export class ChatWebViewManager {
 
   private async handleAddTaskComment(
     panel: vscode.WebviewPanel,
-    payload: { taskId: string; author: string; content: string }
+    payload: { taskId: string; author: string; content: string },
   ) {
     try {
       const response = await this.apiClient.client.post(`/task/${payload.taskId}/comments`, {
@@ -1654,7 +2120,7 @@ export class ChatWebViewManager {
       job_type?: string
       keyword?: string
       session_id?: string
-    }
+    },
   ) {
     try {
       const response = await this.apiClient.client.get('/job/jobs', {
@@ -1725,7 +2191,7 @@ export class ChatWebViewManager {
 
   private async handleFetchCrewExecutions(
     panel: vscode.WebviewPanel,
-    payload?: { session_id?: string; status?: string }
+    payload?: { session_id?: string; status?: string },
   ) {
     try {
       const result = await this.apiClient.getCrews(payload)
@@ -1746,7 +2212,7 @@ export class ChatWebViewManager {
 
   private async handleSubmitCrew(
     panel: vscode.WebviewPanel,
-    payload: { yaml_content?: string; yaml_path?: string; session_id: string }
+    payload: { yaml_content?: string; yaml_path?: string; session_id: string },
   ) {
     try {
       await this.apiClient.submitCrew(payload)
@@ -1761,10 +2227,9 @@ export class ChatWebViewManager {
   private async handleAbortCrew(panel: vscode.WebviewPanel, payload: { executionId: string }) {
     try {
       await this.apiClient.abortCrew(payload.executionId)
-      this.postToPanel(panel, {
-        type: 'crewEvent',
-        payload: { event: 'aborted', execution_id: payload.executionId, status: 'aborted' },
-      } as ExtensionToWebView)
+      // No local `crewEvent` here: the store refreshes itself after the REST call,
+      // and a hand-made partial execution would replace the row with a field-less
+      // record. The real event arrives as a whole Message on `crew:<session_id>`.
       vscode.window.showInformationMessage('编排已中止')
     } catch (error: any) {
       showErrorNotification(error, '中止失败')
@@ -1775,10 +2240,7 @@ export class ChatWebViewManager {
   private async handleDeleteCrew(panel: vscode.WebviewPanel, payload: { executionId: string }) {
     try {
       await this.apiClient.deleteCrew(payload.executionId)
-      this.postToPanel(panel, {
-        type: 'crewEvent',
-        payload: { event: 'deleted', execution_id: payload.executionId },
-      } as ExtensionToWebView)
+      // Same as abort: the panel drops the row itself (`crewSlice.deleteExecution`).
       vscode.window.showInformationMessage('编排已删除')
     } catch (error: any) {
       showErrorNotification(error, '删除失败')
@@ -1788,7 +2250,7 @@ export class ChatWebViewManager {
 
   private async handleFetchCrewConfigs(
     panel: vscode.WebviewPanel,
-    payload: { workspace?: string; session_id?: string }
+    payload: { workspace?: string; session_id?: string },
   ) {
     try {
       // Resolve workspace from session_id if not provided directly
@@ -1810,7 +2272,7 @@ export class ChatWebViewManager {
 
   private async handleFetchCrewConfigDetail(
     panel: vscode.WebviewPanel,
-    payload: { filename: string; workspace: string }
+    payload: { filename: string; workspace: string },
   ) {
     try {
       const result = await this.apiClient.getCrewConfig(payload.filename, payload.workspace)
@@ -1822,7 +2284,7 @@ export class ChatWebViewManager {
 
   private async handleSaveCrewConfig(
     panel: vscode.WebviewPanel,
-    payload: { filename: string; workspace: string; content: string }
+    payload: { filename: string; workspace: string; content: string },
   ) {
     try {
       const result = await this.apiClient.saveCrewConfig(payload.filename, payload.workspace, payload.content)
@@ -1860,7 +2322,7 @@ export class ChatWebViewManager {
 
   private async handleConfirmAction(
     panel: vscode.WebviewPanel,
-    payload: { action: string; executionId: string; message: string }
+    payload: { action: string; executionId: string; message: string },
   ) {
     const confirmed = await vscode.window.showWarningMessage(payload.message, { modal: true }, '确定')
     if (confirmed !== '确定') return
@@ -1898,7 +2360,7 @@ export class ChatWebViewManager {
         const status = await this.apiClient.getRunnerStatus(sessionId)
         if (status) {
           this.postToPanel(panel, { type: 'runnerStatus', payload: status } as ExtensionToWebView)
-          const delay = (status.status === 'starting' || status.status === 'none') ? 1500 : 10000
+          const delay = status.status === 'starting' || status.status === 'none' ? 1500 : 10000
           setTimeout(poll, delay)
         } else {
           setTimeout(poll, 5000)
@@ -1909,7 +2371,12 @@ export class ChatWebViewManager {
       }
     }
     const initialTimer = setTimeout(poll, 500)
-    this.runnerPollTimers.set(sessionId, { clear: () => { stopped = true; clearTimeout(initialTimer) } })
+    this.runnerPollTimers.set(sessionId, {
+      clear: () => {
+        stopped = true
+        clearTimeout(initialTimer)
+      },
+    })
   }
 
   private stopRunnerPolling(sessionId: string) {
@@ -1941,7 +2408,7 @@ export class ChatWebViewManager {
     webview: vscode.Webview,
     sessionId: string,
     category?: string,
-    executionId?: string
+    executionId?: string,
   ): string {
     const webviewDist = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview')
     const htmlPath = vscode.Uri.joinPath(webviewDist, 'index.html')
@@ -1977,6 +2444,7 @@ export class ChatWebViewManager {
     const initTag = `<script type="application/json" id="init-data">${JSON.stringify(initData)}</script>`
 
     html = html.replace('</head>', initTag + '</head>')
+    html = injectFirstFrameTheme(html, this.configManager.theme)
     html = this.addCSP(webview, html)
 
     return html
@@ -1997,9 +2465,14 @@ export class ChatWebViewManager {
     // Transform resource paths to webview URIs
     html = this.transformResourcePaths(webview, webviewDist, html)
 
-    // Inject empty data for config page (no session-specific data needed)
-    const initTag = `<script type="application/json" id="init-data">{}</script>`
+    // The settings page edits the local connection settings, so inject them (no session data).
+    const initData = {
+      serverUrl: this.configManager.serverUrl,
+      wsUrl: this.configManager.wsUrl,
+    }
+    const initTag = `<script type="application/json" id="init-data">${JSON.stringify(initData)}</script>`
     html = html.replace('</head>', initTag + '</head>')
+    html = injectFirstFrameTheme(html, this.configManager.theme)
     html = this.addCSP(webview, html)
 
     return html
@@ -2030,6 +2503,7 @@ export class ChatWebViewManager {
     }
     const initTag = `<script type="application/json" id="init-data">${JSON.stringify(initData)}</script>`
     html = html.replace('</head>', initTag + '</head>')
+    html = injectFirstFrameTheme(html, this.configManager.theme)
     html = this.addCSP(webview, html)
 
     return html
@@ -2045,7 +2519,10 @@ export class ChatWebViewManager {
   }
 
   private addCSP(webview: vscode.Webview, html: string): string {
-    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'unsafe-eval'; img-src ${webview.cspSource} https: data:; connect-src ${webview.cspSource} https: http://localhost ws://localhost;">`
+    // `img-src` must allow the backend origin for local-disk attachments
+    // (`<serverUrl>/api/files/raw?path=…`, plain http on a dev machine) as well as
+    // cloud-storage public URLs (https).
+    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'unsafe-eval'; img-src ${webview.cspSource} https: http://localhost:* http://127.0.0.1:* data:; connect-src ${webview.cspSource} https: http://localhost ws://localhost;">`
     return html.replace('<head>', `<head>${csp}`)
   }
 
@@ -2079,7 +2556,7 @@ export class ChatWebViewManager {
   private async handleUpdateAgentConfig(
     sessionId: string,
     panel: vscode.WebviewPanel,
-    payload: { agentId: string; config_content: Record<string, any> }
+    payload: { agentId: string; config_content: Record<string, any> },
   ) {
     try {
       const config = await this.apiClient.updateAgentConfig(sessionId, payload.agentId, payload.config_content)
@@ -2229,7 +2706,7 @@ export class ChatWebViewManager {
       order?: string
       skip?: number
       limit?: number
-    }
+    },
   ) {
     try {
       const result = await this.apiClient.searchSessionMessages(sessionId, {
@@ -2271,7 +2748,7 @@ export class ChatWebViewManager {
   private async handleViewFileDiff(
     panel: vscode.WebviewPanel,
     sessionId: string,
-    payload: { turnId: string; filePath: string }
+    payload: { turnId: string; filePath: string },
   ) {
     const { turnId, filePath } = payload
     try {
@@ -2373,5 +2850,11 @@ export class ChatWebViewManager {
       this._windowStateDisposable.dispose()
       this._windowStateDisposable = null
     }
+    // Cleanup the theme-broadcast listener
+    if (this._configDisposable) {
+      this._configDisposable.dispose()
+      this._configDisposable = null
+    }
+    this.settingsPanels.clear()
   }
 }

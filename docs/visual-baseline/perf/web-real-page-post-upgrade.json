@@ -1,0 +1,35 @@
+{
+  "generatedBy": "Playwright + browser Performance API on the real production bundle (NOT Lighthouse)",
+  "target": "http://127.0.0.1:4179/chat (vite build → vite preview, mocked /api + socket)",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "runs": [
+    {
+      "fcpMs": 124,
+      "lcpMs": 124,
+      "cls": 0.0021294845853159295,
+      "domContentLoadedMs": 37.30000001192093,
+      "transferSizeKb": 1,
+      "resourceCount": 21
+    },
+    {
+      "fcpMs": 48,
+      "lcpMs": 48,
+      "cls": 0.005455173068576389,
+      "domContentLoadedMs": 26.5,
+      "transferSizeKb": 1,
+      "resourceCount": 21
+    },
+    {
+      "fcpMs": 44,
+      "lcpMs": 44,
+      "cls": 0.005455173068576389,
+      "domContentLoadedMs": 23.899999976158142,
+      "transferSizeKb": 1,
+      "resourceCount": 21
+    }
+  ],
+  "caveat": "No upgrade-before snapshot exists; these numbers are post-upgrade evidence only, not a comparison baseline against pre-upgrade code. Not a Lighthouse audit."
+}

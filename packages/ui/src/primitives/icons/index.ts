@@ -1,0 +1,5 @@
+export { default as UiIcon } from './UiIcon.vue'
+export { ICON_NAMES, ICON_NAME_SET } from './names.ts'
+export type { IconName } from './names.ts'
+export { ICON_PATHS, ICON_PATHS as ICON_PATH_MAP, ICON_VIEW_BOX } from './paths.ts'
+export type { IconPath } from './paths.ts'

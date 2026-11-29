@@ -1,0 +1,145 @@
+// TurnCard user-message attribution: human-authored input and agent-authored input are
+// rendered in separate panes, and every long message folds independently.
+import { describe, expect, it } from 'vitest'
+import { mount } from '@vue/test-utils'
+import TurnCard from './TurnCard.vue'
+import type { TurnSummary } from '../../stores/turnsSlice.ts'
+import { agentMessageSource } from './messageModel.ts'
+
+function turn(overrides: Partial<TurnSummary> = {}): TurnSummary {
+  return {
+    turnId: 't-1',
+    sequenceNumber: 1,
+    agentId: 'a-1',
+    agentName: 'Main',
+    userMessage: 'hi',
+    userMessages: ['hi'],
+    userMessageFromAgent: [false],
+    status: 'completed',
+    currentTool: null,
+    currentFilePath: null,
+    currentTodoList: [],
+    totalDuration: 1,
+    totalSteps: 2,
+    toolCallStats: [],
+    finalResponse: 'done',
+    reasoningContent: '',
+    isActive: false,
+    startedAt: 0,
+    createdAt: '2025-01-01T00:00:00Z',
+    lastMessageId: null,
+    changedFiles: null,
+    errorMessage: null,
+    errorSeverity: null,
+    recoveryHint: null,
+    userFiles: null,
+    ...overrides,
+  }
+}
+
+describe('TurnCard user message attribution', () => {
+  it('renders human and agent messages in separate panes', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessage: 'human hi',
+          userMessages: ['human hi', '[Request from scout]: ping'],
+          userMessageFromAgent: [false, true],
+        }),
+      },
+    })
+
+    const panes = wrapper.findAll('.broca-turn-card__user-pane')
+    expect(panes).toHaveLength(2)
+    expect(panes[0]!.classes()).not.toContain('broca-turn-card__user-pane--agent')
+    expect(panes[0]!.text()).toContain('human hi')
+    expect(panes[0]!.text()).not.toContain('ping')
+    expect(panes[1]!.classes()).toContain('broca-turn-card__user-pane--agent')
+    expect(panes[1]!.text()).toContain('来自 Agent · scout')
+    expect(panes[1]!.text()).toContain('[Request from scout]: ping')
+  })
+
+  it('labels delegate messages with their source agent', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({ userMessages: ['[Delegate task t-9 from reviewer]: check'], userMessageFromAgent: [true] }),
+      },
+    })
+    expect(wrapper.find('.broca-turn-card__user-pane--agent').text()).toContain('来自 Agent · reviewer')
+    expect(wrapper.findAll('.broca-turn-card__user-pane')).toHaveLength(1)
+  })
+
+  it('keeps agent-only turns free of the human pane', () => {
+    const wrapper = mount(TurnCard, {
+      props: { turn: turn({ userMessages: ['[Request from scout]: ping'], userMessageFromAgent: [true] }) },
+    })
+    expect(wrapper.find('.broca-turn-card__user-pane--agent').exists()).toBe(true)
+    expect(wrapper.findAll('.broca-turn-card__user-pane:not(.broca-turn-card__user-pane--agent)')).toHaveLength(0)
+  })
+
+  it('treats messages without source flags as human-authored (legacy payload)', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessages: ['one', '[Request from scout]: two'],
+          userMessageFromAgent: [],
+        }),
+      },
+    })
+    expect(wrapper.find('.broca-turn-card__user-pane--agent').exists()).toBe(false)
+    expect(wrapper.text()).toContain('one')
+    expect(wrapper.text()).toContain('[Request from scout]: two')
+  })
+
+  it('folds every long user message independently', async () => {
+    const first = `first-${'a'.repeat(400)}`
+    const second = `second-${'b'.repeat(400)}`
+    const wrapper = mount(TurnCard, {
+      props: { turn: turn({ userMessages: [first, second], userMessageFromAgent: [false, false] }) },
+    })
+
+    const texts = wrapper.findAll('.broca-turn-card__user-text')
+    expect(texts).toHaveLength(2)
+    expect(texts[0]!.classes()).toContain('broca-turn-card__user-text--clamped')
+    expect(texts[1]!.classes()).toContain('broca-turn-card__user-text--clamped')
+
+    const toggles = wrapper.findAll('[data-testid="expand-turn-user"]')
+    expect(toggles).toHaveLength(2)
+    await toggles[0]!.trigger('click')
+
+    expect(wrapper.findAll('.broca-turn-card__user-text')[0]!.classes()).not.toContain(
+      'broca-turn-card__user-text--clamped',
+    )
+    expect(wrapper.findAll('.broca-turn-card__user-text')[1]!.classes()).toContain(
+      'broca-turn-card__user-text--clamped',
+    )
+    expect(wrapper.findAll('[data-testid="expand-turn-user"]')[0]!.text()).toContain('收起')
+  })
+
+  it('folds long agent messages with their own toggle', async () => {
+    const longAgent = `[Request from scout]: ${'c'.repeat(400)}`
+    const wrapper = mount(TurnCard, {
+      props: { turn: turn({ userMessages: [longAgent], userMessageFromAgent: [true] }) },
+    })
+
+    expect(wrapper.find('[data-testid="expand-turn-user"]').exists()).toBe(false)
+    const toggle = wrapper.find('[data-testid="expand-turn-agent-user"]')
+    expect(toggle.exists()).toBe(true)
+    expect(wrapper.find('.broca-turn-card__user-text').classes()).toContain('broca-turn-card__user-text--clamped')
+    await toggle.trigger('click')
+    expect(wrapper.find('.broca-turn-card__user-text').classes()).not.toContain('broca-turn-card__user-text--clamped')
+  })
+})
+
+describe('agentMessageSource', () => {
+  it('extracts the source agent from request / delegate prefixes', () => {
+    expect(agentMessageSource('[Request from scout]: ping')).toBe('scout')
+    expect(agentMessageSource('[Delegate task t-9 from reviewer]: check')).toBe('reviewer')
+    expect(agentMessageSource('  [Request from @alice]: hi')).toBe('@alice')
+  })
+
+  it('returns null when there is no routing prefix', () => {
+    expect(agentMessageSource('plain human text')).toBeNull()
+    expect(agentMessageSource('[Untagged] text')).toBeNull()
+  })
+})

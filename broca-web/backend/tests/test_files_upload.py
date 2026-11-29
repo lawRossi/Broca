@@ -52,10 +52,13 @@ def test_upload_image_roundtrip(client):
     assert len(data["sha256"]) == 64
     assert data["local_path"] == data["path"]
     assert Path(data["local_path"]).exists()
-    assert data["url"].startswith("/files/raw?path=")
+    # Regression: the display URL must be directly usable in `<img src>` — the router
+    # is mounted under `/api`, so a bare `/files/raw` 404s in both dev and production.
+    assert data["url"].startswith("/api/files/raw?path=")
+    assert Path(data["url"].split("path=", 1)[1]).exists()
 
-    # URL must be servable by /files/raw and return the same bytes.
-    raw = client.get(data["url"].replace("/files/raw", "/api/files/raw"))
+    # URL must be servable as-is and return the same bytes (no prefix patching).
+    raw = client.get(data["url"])
     assert raw.status_code == 200
     assert raw.headers["content-type"].startswith("image/")
     assert raw.content == payload
@@ -91,7 +94,7 @@ def test_chinese_filename_roundtrip(client):
     assert Path(data["local_path"]).exists()
     assert Path(data["local_path"]).name.isascii()
 
-    raw = client.get(data["url"].replace("/files/raw", "/api/files/raw"))
+    raw = client.get(data["url"])
     assert raw.status_code == 200
     assert raw.content == payload
 

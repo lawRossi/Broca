@@ -1,0 +1,313 @@
+/**
+ * VS Code webview 宿主能力接线守卫（I04 / I15 / I16）。
+ *
+ * 回归背景：`App.vue` 重构时只把 `messages/busy/...` 传给了 `ChatWorkspace`，
+ * 忘了 `asr` / `attachmentAdapter` / `draftStorage` 三个端口 —— 共享 `ChatInput`
+ * 于是永远拿不到宿主桥，麦克风与 📎 在 VS Code 里是死按钮（Web 端当时是接了线的，
+ * 所以两端行为不一致，也没有任何用例发现）。
+ *
+ * `broca-vscode` 的 vitest project 没有 Vue 插件（无法挂载 SFC），所以这里做源码级
+ * 契约断言：只要模板里少传一个端口、或退回 `@send`（会与 `@send-with-files` 重复发送），
+ * 用例就红。
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+function read(relative: string): string {
+  const root = process.cwd().endsWith('broca-vscode') ? process.cwd() : resolve(process.cwd(), 'broca-vscode')
+  return readFileSync(resolve(root, relative), 'utf8')
+}
+
+/**
+ * 源码契约断言必须对格式化免疫：`prettier` 会把一行函数体展开成多行、
+ * 也会重排属性换行。先压掉所有空白再匹配，断言的语义只剩「这段代码在」。
+ */
+const flat = (source: string) => source.replace(/\s+/g, ' ')
+
+/**
+ * 聊天屏的接线已收口到共享绑定层 `useChatShell`（对齐 crew 的 `useCrewWorkspace`）。
+ * 两端 App.vue / Chat.vue 只负责 `v-bind="shell.props"` + `v-on="shell.handlers"`
+ * 以及两三个宿主回调，所以「端口有没有接上」的守卫落在绑定层上。
+ *
+ * 这份共享绑定层位于 `packages/features`，由 features project 的
+ * `useChatShell.test.ts`（真实 store + 内存 platform）做行为覆盖；这里做源码级
+ * 契约守卫，确保两端外壳不会绕过它各自再写一份。
+ */
+describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
+  const app = read('src/webview/src/App.vue')
+  const shell = readRepo('packages/features/src/screens/useChatShell.ts')
+  const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
+
+  it('binds every prop/handler from useChatShell instead of hard-coding them', () => {
+    expect(app).toMatch(/<ChatWorkspace v-if="chatMounted" v-bind="shell\.props" v-on="shell\.handlers">/)
+    // 外壳里不应再出现手写的 props/handlers（两侧会各自漂移）。
+    expect(app).not.toMatch(/@send-with-files=/)
+    expect(app).not.toMatch(/:asr="asrAdapter"/)
+    expect(app).not.toMatch(/:attachment-adapter="attachmentAdapter"/)
+    expect(app).toMatch(/const shell = useChatShell\(\{/)
+  })
+
+  it('Web 外壳用同一份绑定层（唯一事实源）', () => {
+    expect(webChat).toMatch(/<ChatWorkspace v-bind="shell\.props" v-on="shell\.handlers">/)
+    expect(webChat).toMatch(/const shell = useChatShell\(\{/)
+    expect(webChat).not.toMatch(/@send-with-files=/)
+  })
+
+  it('derives the ASR / attachment / draft ports from the platform host bridge', () => {
+    expect(shell).toMatch(/const asrAdapter = platform\.hostBridge\?\.asr/)
+    expect(shell).toMatch(/const draftStorage = platform\.storage/)
+    expect(shell).toMatch(/const attachmentAdapter: AttachmentAdapter \| undefined = platform\.hostBridge/)
+    expect(shell).toMatch(/await platform\.hostBridge!\.uploadFile\(\{ content: file, name: file\.name \}\)/)
+    expect(shell).toMatch(/const completionSources = useChatCompletionSources\(/)
+  })
+
+  it('sends through sendWithFiles only (binding @send too would double-send)', () => {
+    expect(shell).toMatch(/sendWithFiles: \(payload\) =>/)
+    // handlers 契约里故意没有 `send`：ChatInput 会同时 emit 两者。
+    expect(shell).not.toMatch(/^  send:/m)
+    // files-only 消息必须也被放行（store 侧允许空文本 + 附件）。
+    expect(shell).toMatch(/void chat\.sendUserMessage\(text, undefined, files\)/)
+  })
+
+  it('routes /redo as a client-side command and previews attachments via the host', () => {
+    expect(shell).toMatch(/if \(text === '\/redo'\)/)
+    expect(shell).toMatch(/platform\.realtime\.emit\('redo'/)
+    // 平台差异只经回调注入：VS Code 用 HostBridge.openFile，Web 用 window.open。
+    expect(shell).toMatch(/options\.onPreviewFile\?\.\(file\)/)
+    expect(app).toMatch(/onPreviewFile: \(file\) => \{/)
+    expect(app).toMatch(/platform\.hostBridge\?\.openFile\(file\.path\)/)
+  })
+
+  it('busy 直接来自连接状态（漏桥接就会永久显示「停止」）', () => {
+    // 源码守卫要对格式化免疫：prettier 会把 `get busy() { return x }` 展开成多行。
+    expect(flat(shell)).toContain('get busy() { return chat.connecting }')
+    expect(flat(shell)).toContain('get connected() { return chat.connected }')
+  })
+})
+
+describe('VS Code entry wiring for attachment display URLs', () => {
+  const main = read('src/webview/src/main.ts')
+
+  it('resolves backend-relative attachment URLs against the injected backend origin', () => {
+    // webview 的 origin 是 `vscode-webview://`：没有 mediaBaseUrl 时
+    // `/api/files/raw?path=…` 会被当成 webview 内部资源，缩略图必然破图。
+    expect(main).toMatch(/mediaBaseUrl: serverUrl \? `\$\{serverUrl\}\/api` : '\/api'/)
+    expect(main).toMatch(/getInitialData\(\)\?\.serverUrl/)
+  })
+})
+
+describe('VS Code extension upload fallback (no cloud storage)', () => {
+  const chatWebView = read('src/extension/chatWebView.ts')
+
+  it('falls back to the backend local-disk channel instead of failing the upload', () => {
+    expect(chatWebView).toMatch(/private async uploadFileToBackend\(/)
+    expect(chatWebView).toMatch(/client\.post<ApiUploadedFile>\('\/files\/upload'/)
+  })
+
+  it('reports localPath / sha256 so the backend can build a local media ref', () => {
+    expect(chatWebView).toMatch(/localPath: data\.local_path/)
+    expect(chatWebView).toMatch(/sha256: data\.sha256/)
+  })
+})
+
+describe('VS Code webview host bridge upload path', () => {
+  const hostBridge = read('src/webview/src/platform/hostBridge.ts')
+
+  it('uploads through the base64 legacy uplink (File cannot cross postMessage)', () => {
+    expect(hostBridge).toMatch(/import \{ uploadFileViaHost \} from '\.\/upload'/)
+    expect(hostBridge).toMatch(/return await uploadFileViaHost\(messenger, request\)/)
+  })
+
+  it('forwards host voice lifecycle messages through the ASR port', () => {
+    expect(hostBridge).toMatch(/voiceInputStopped/)
+    expect(hostBridge).toMatch(/voiceInputSupported/)
+    expect(hostBridge).toMatch(/error: payload\.error \?\? payload\.message/)
+  })
+})
+
+describe('VS Code theme persistence (survives Reload Window)', () => {
+  const chatWebView = read('src/extension/chatWebView.ts')
+  const config = read('src/extension/config.ts')
+  const hostBridge = read('src/webview/src/platform/hostBridge.ts')
+
+  it('persists the preference in the host config and broadcasts it to every panel', () => {
+    // 主题此前只写进 webview 的 `setState` 快照（per-panel、无 serializer 恢复），
+    // Reload Window 后快照消失 → 首帧回落到 `vscode-follow`，看着像"改回原来的"。
+    expect(config).toMatch(/async setTheme\(theme: unknown\)/)
+    expect(config).toMatch(/await this\.set\('theme', value\)/)
+    expect(hostBridge).toMatch(/webViewToExtensionChannels\.setTheme\.name/)
+    expect(chatWebView).toMatch(/onDidChangeConfiguration\(/)
+    expect(chatWebView).toMatch(/affectsConfiguration\('broca\.theme'\)/)
+    expect(chatWebView).toMatch(/postThemeChanged\(targets, this\.configManager\.theme\)/)
+    expect(chatWebView).toMatch(/setTheme: async \(params\) => await this\.handleSetTheme\(params\)/)
+  })
+
+  it('declares broca.theme so the setting is visible/validated in the IDE', () => {
+    const pkg = read('package.json')
+    expect(pkg).toMatch(/"broca\.theme"/)
+    expect(pkg).toMatch(/"vscode-follow",\s*"light",\s*"dark"/)
+  })
+
+  it('keeps the broadcast listener disposable (no leak after deactivate)', () => {
+    expect(chatWebView).toMatch(/this\._configDisposable = vscode\.workspace\.onDidChangeConfiguration/)
+    expect(chatWebView).toMatch(/_configDisposable\.dispose\(\)/)
+  })
+})
+
+/** 读取仓库内任意文件（跨包对齐断言用，例如比对 Web 与 VS Code 的外壳）。 */
+function readRepo(relative: string): string {
+  const root = process.cwd().endsWith('broca-vscode') ? resolve(process.cwd(), '..') : process.cwd()
+  return readFileSync(resolve(root, relative), 'utf8')
+}
+
+describe('VS Code / Web 聊天外壳对齐（右栏不得有宿主私有入口）', () => {
+  const app = read('src/webview/src/App.vue')
+  const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
+
+  it('does not inject host-private content into the shared ChatInfoSidebar', () => {
+    // 回归背景：VS Code 曾在 `#right` 里给共享 `ChatInfoSidebar` 传一个 `#actions`
+    // slot（「Open crew」按钮），Web 端没有 → 同一个共享组件在两个宿主长得不一样。
+    // 编排入口走的是 banner（与 Web 的「返回编排管理」同语义），不塞进右栏。
+    expect(app).not.toMatch(/<template #actions>/)
+    expect(app).not.toMatch(/data-testid="info-open-crew"/)
+    expect(webChat).not.toMatch(/<template #actions>/)
+  })
+
+  it('keeps the orchestration banner as the crew entry (same intent as Web)', () => {
+    expect(app).toMatch(/v-if="chat\.isAgentOrchestration"/)
+    expect(app).toMatch(/@click="openCrewPanel"/)
+    expect(webChat).toMatch(/返回编排管理/)
+  })
+})
+
+describe('VS Code 连接状态上报（busy 派生自 connected，漏发即无法发送）', () => {
+  const chatWebView = read('src/extension/chatWebView.ts')
+  const realtime = read('src/webview/src/platform/realtime.ts')
+
+  it('reports the current socket state even when the socket is reused', () => {
+    // 复用已有 socket 时 `onConnect` 早已触发过，必须补发一次当前状态。
+    expect(chatWebView).toMatch(/this\.postConnectionState\(panel, existingClient\.connected\)/)
+    expect(chatWebView).toMatch(/this\.postConnectionState\(panel, socketClient\.connected\)/)
+  })
+
+  it('routes every connection notification through the shared helper', () => {
+    expect(chatWebView).toMatch(/private postConnectionState\(panel: vscode\.WebviewPanel, connected: boolean\)/)
+    expect(chatWebView).toMatch(/onConnect: \(\) => this\.postConnectionState\(panel, true\)/)
+    expect(chatWebView).toMatch(/onDisconnect: \(\) => this\.postConnectionState\(panel, false\)/)
+  })
+
+  it('bridges the host `connected` downlink into the shared lifecycle events', () => {
+    expect(realtime).toMatch(/extensionToWebViewChannels\.connected\.name/)
+    expect(realtime).toMatch(/socketLifecycleEvents\.connect\.name/)
+    expect(realtime).toMatch(/socketLifecycleEvents\.disconnect\.name/)
+  })
+})
+
+/**
+ * 「双击会话卡片 → 在新面板打开」（Web 端对应浏览器新标签页）。
+ *
+ * 回归背景：抽屉里单击会话是「同列换面板」（`sessionChanged` → `planSessionSwitch`），
+ * 双击若也走这条路，第一击就会把当前 webview 换掉，第二击的 `dblclick` 落在已销毁的
+ * 视图上 —— 双击永远等于单击，功能看起来"没实现"。所以两端各有一处必须成立：
+ *   - 共享卡片 `SessionCard` 延迟单击并撤销它（`packages/features` 的
+ *     `session.test.ts` 行为覆盖）；
+ *   - webview 双击上行 `openChat.newPanel`，宿主在本列新开一个 tab（`panel.viewColumn`，不分屏）。
+ */
+describe('双击会话卡片在新面板打开（VS Code）', () => {
+  const app = read('src/webview/src/App.vue')
+  const chatWebView = read('src/extension/chatWebView.ts')
+  const card = readRepo('packages/features/src/components/session/SessionCard.vue')
+
+  it('webview 把双击转成 openChat.newPanel 上行（不改本地会话，但收起抽屉）', () => {
+    expect(app).toMatch(/@open-in-new="openSessionInNewPanel"/)
+    expect(app).toMatch(/type: 'openChat', payload: \{ sessionId: next, newPanel: true \}/)
+    // 双击不是「切会话」：不更新 activeSessionId（否则当前面板会被换走）
+    const handler = /function openSessionInNewPanel[\s\S]*?\n}/.exec(app)?.[0] ?? ''
+    expect(handler).not.toMatch(/setActiveSession|goBack/)
+    // 回归：新 tab 抢走焦点后本面板抽屉还开着，切回本 tab 像「双击没生效」。
+    // 宿主动作之后必须收起抽屉（走 `closeDrawer()` → `navigation.back()`，
+    // 不能本地置 `drawerVisible=false`，那会留下空白中间态）。
+    expect(handler).toMatch(/closeDrawer\(\)/)
+    expect(handler.indexOf('closeDrawer()')).toBeGreaterThan(handler.indexOf('postMessage('))
+    expect(handler).not.toMatch(/drawerVisible\.value\s*=\s*false/)
+  })
+
+  it('宿主据 newPanel 在本列新开 tab（不分屏），不传时行为不变', () => {
+    // 双击开的是 `panel.viewColumn`（同列新 tab）。写成 `ViewColumn.Beside` 会变成分屏，
+    // 分屏是明确不要的行为，这里一起守住。
+    // 正则对换行/括号不敏感：表达式被 prettier 折行或补括号都不该让守卫变红。
+    expect(chatWebView).toMatch(
+      /planOpenInNewPanel\(message\.payload\)\s*\?\s*\(?panel\.viewColumn\s*\?\?\s*vscode\.ViewColumn\.One\)?\s*:\s*undefined/,
+    )
+    expect(chatWebView).toMatch(
+      /planOpenInNewPanel\(payload\)\s*\?\s*\(?panel\.viewColumn\s*\?\?\s*vscode\.ViewColumn\.One\)?\s*:\s*undefined/,
+    )
+    expect(chatWebView).not.toMatch(/ViewColumn\.Beside/)
+  })
+
+  it('共享卡片区分单击/双击（双击撤销挂起的单击，移动端关掉双击语义）', () => {
+    expect(card).toMatch(/@dblclick="openInNew"/)
+    expect(card).toMatch(/cancelPendingOpen\(\)\n  emit\('openInNew'/)
+    expect(card).toMatch(/if \(!props\.doubleClickOpen\)/)
+  })
+})
+
+/**
+ * 回归：会话管理页没有 runner 状态轮询 → 状态经常不对、点「启动」后一直显示启动中。
+ *
+ * 逻辑只有一份，全在共享层：
+ *   - 节奏：`SessionDrawerScreen`（`packages/features`），过渡态 1.5s / 稳定 5s，抽屉关闭即停；
+ *   - 拉取：共享 store 的 `pollRunnerStatuses()`，静默 + 吞异常（轮询失败不弹提示）。
+ * 宿主只做一行声明式接线 —— 两端各写一份 `fetchSessions(undefined, true).catch()` 会再次漂移。
+ */
+describe('会话抽屉的 runner 状态轮询接线（VS Code）', () => {
+  const app = read('src/webview/src/App.vue')
+
+  it('poll / refresh 都接到共享 store 动作，宿主不再自己写拉取逻辑', () => {
+    expect(app).toMatch(/@poll="\(\) => void sessions\.pollRunnerStatuses\(\)"/)
+    expect(app).toMatch(/@refresh="\(\) => void sessions\.refresh\(\)"/)
+    // 宿主侧不能有自己的一份「静默重拉」实现
+    expect(app).not.toMatch(/function pollSessions/)
+    expect(app).not.toMatch(/fetchSessions\(undefined, true\)/)
+  })
+})
+
+/**
+ * 多面板并存 = **每会话一条独立 socket**（双击卡片能同时开出多个聊天面板之后的隔离契约）。
+ *
+ * 隔离点全在 `ChatWebViewManager` 里按 `sessionId` 分键的几份 Map 上：串一个键，
+ * 两个会话就会互相收到对方的消息 / 一起停轮询 / 关一个面板连带断另一条 socket。
+ * 这里把它们钉住（`vscode` 项目没有 Vue/Webview 运行时，做源码级契约断言）。
+ */
+describe('多面板并存时的会话隔离', () => {
+  const chatWebView = read('src/extension/chatWebView.ts')
+
+  it('socket / 订阅 / 轮询 / executionId 全部按 sessionId 分键', () => {
+    expect(chatWebView).toMatch(/private panels = new Map<string, vscode\.WebviewPanel>\(\)/)
+    expect(chatWebView).toMatch(/private socketClients = new Map<string, SocketClient>\(\)/)
+    expect(chatWebView).toMatch(/private socketUnsubs = new Map<string, \(\) => Promise<void>>\(\)/)
+    expect(chatWebView).toMatch(/private runnerPollTimers = new Map<string, \{ clear: \(\) => void \}>\(\)/)
+    expect(chatWebView).toMatch(/private sessionExecutionIds = new Map<string, string>\(\)/)
+  })
+
+  it('同一会话只开一个面板（不会给同一会话建第二条 socket）', () => {
+    expect(chatWebView).toMatch(
+      /const existingPanel = this\.panels\.get\(sessionId\)\s*\n\s*if \(existingPanel\) \{[\s\S]{0,200}?existingPanel\.reveal\(\)/,
+    )
+  })
+
+  it('关一个面板只清理它自己的会话（订阅引用计数 / socket / 轮询按 sessionId 取）', () => {
+    const body = /private disposeSession\(sessionId: string\) \{[\s\S]*?\n  \}/.exec(chatWebView)?.[0] ?? ''
+    expect(body).toMatch(/this\.stopRunnerPolling\(sessionId\)/)
+    expect(body).toMatch(/this\.socketUnsubs\.get\(sessionId\)/)
+    expect(body).toMatch(/this\.socketClients\.get\(sessionId\)/)
+    // 不允许出现「按别的会话推理」的写法（比如遍历 panels 一起 dispose）
+    expect(body).not.toMatch(/for \(const|\.forEach\(/)
+  })
+
+  it('每条 socket 只订阅自己的 sessionId（+ 同会话的 crew 频道）', () => {
+    const socket = read('src/extension/socket.ts')
+    expect(socket).toMatch(/const channels = \[sessionId, `crew:\$\{sessionId\}`\]/)
+  })
+})

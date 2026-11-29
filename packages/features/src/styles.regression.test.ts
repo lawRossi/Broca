@@ -1,0 +1,428 @@
+/**
+ * 聊天 / 侧栏样式回归总表。
+ *
+ * 合并自原 `chatFocusRing.test.ts`、`chatMessageTypography.test.ts`、
+ * `chatTableTheme.test.ts`、`components/session/agentSidebar.styles.test.ts`
+ * 四个文件（收尾清理：同一类「源码级 CSS 断言」收在一处，避免 4 份重复的
+ * `BASE` / `readFileSync` 脚手架）。
+ *
+ * 这些断言锁住的都是**真实修过的视觉缺陷**：
+ *   1. 内联按钮点击后残留 focus ring（点「展开/收起」突然多一个框）；
+ *   2. 简洁模式 12px / 明细模式 16px 的字号漂移，及聊天内 h1–h6 未重定标；
+ *   3. 深色主题下 markdown 表头变成浅色白带（用了只给浅色的 `--color-gray-*`）；
+ *   4. Agent 卡片 abort 按钮被 base.css 的 `min-height: 32px` 撑高、11 位计数被截断。
+ *
+ * 共享组件用 scoped CSS，jsdom 不计算样式，所以断言落在规则文本上。
+ * 改动这些规则时请同步更新对应断言（或改用 `docs/visual-baseline/computed-styles/`
+ * 里的 Playwright 计算样式断言）。
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+/** The `features` project runs with cwd = repo root (or the package root under `pnpm --filter`). */
+const BASE = process.cwd().endsWith('packages/features') ? process.cwd() : resolve(process.cwd(), 'packages/features')
+const REPO = resolve(BASE, '../..')
+
+const source = (relative: string) => readFileSync(resolve(BASE, relative), 'utf8')
+const read = (relative: string) => readFileSync(resolve(REPO, relative), 'utf8')
+
+const TURN_CARD = source('src/components/message/TurnCard.vue')
+const MESSAGE_ITEM = source('src/components/message/MessageItem.vue')
+const MESSAGE_LIST = source('src/components/message/MessageList.vue')
+const CHAT_WORKSPACE = source('src/screens/ChatWorkspace.vue')
+const AGENT_SIDEBAR = source('src/components/session/AgentSidebar.vue')
+const UI_BUTTON = read('packages/ui/src/primitives/form/UiButton.vue')
+const WEB_BASE_CSS = read('broca-web/frontend/src/styles/index.css')
+const WEB_THEME_CSS = read('broca-web/frontend/src/styles/theme.css')
+const DARK_THEME_CSS = read('packages/ui/src/themes/dark.css')
+
+const stripComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, '')
+
+// ---------------------------------------------------------------------------
+// 1. 内联按钮不画 focus ring
+// ---------------------------------------------------------------------------
+const SUPPRESSION = /:deep\(\.ui-button--focus\)\s*\{[^}]*box-shadow:\s*none/
+
+describe('chat toggles: no focus box after click', () => {
+  it('MessageItem suppresses the focus ring for its inline buttons (展开/参数/结果/思考/diff)', () => {
+    expect(MESSAGE_ITEM).toMatch(/\.broca-message\b[^{]*:deep\(\.ui-button--focus\)\s*\{[^}]*box-shadow:\s*none/)
+  })
+
+  it('TurnCard suppresses the focus ring for its inline buttons (展开/收起/思考/变更文件)', () => {
+    expect(TURN_CARD).toMatch(/\.broca-turn-card\b[^{]*:deep\(\.ui-button--focus\)\s*\{[^}]*box-shadow:\s*none/)
+  })
+
+  it('ChatWorkspace header suppresses the focus ring for 明细/🔍/设置', () => {
+    expect(CHAT_WORKSPACE).toMatch(
+      /\.broca-chat-workspace__header[^{]*:deep\(\.ui-button--focus\)\s*\{[^}]*box-shadow:\s*none/,
+    )
+  })
+
+  it('does not weaken the shared focus ring itself (UiButton keeps a keyboard-visible ring)', () => {
+    expect(SUPPRESSION.test(UI_BUTTON)).toBe(false)
+    expect(UI_BUTTON).toMatch(
+      /\.ui-button--focus:not\(\.ui-button--disabled\)\s*\{[^}]*box-shadow:\s*var\(--broca-focus-ring\)/,
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. 两种模式的字号对齐
+// ---------------------------------------------------------------------------
+function fontSize(container: string, selector: string, tag = ''): string | null {
+  // `[^{]*` lets `:deep(h5)` match the grouped `:deep(h5), … :deep(h6) { font-size }` rule.
+  const re = new RegExp(
+    `${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:deep\\(${tag}\\)[^{]*\\{[^}]*font-size:\\s*([^;}]+)`,
+  )
+  return re.exec(container)?.[1].trim() ?? null
+}
+
+function headingScale(container: string, selector: string): Record<string, string | null> {
+  const scale: Record<string, string | null> = {}
+  for (const tag of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) scale[tag] = fontSize(container, selector, tag)
+  return scale
+}
+
+describe('chat typography: 简洁 vs 明细', () => {
+  it('简洁 mode renders the final markdown at the 14px body token', () => {
+    expect(TURN_CARD).toMatch(/\.broca-turn-card__final-markdown\s*\{[^}]*font-size:\s*var\(--broca-text-sm/)
+    expect(TURN_CARD).not.toMatch(/\.broca-turn-card__final-markdown\s*\{[^}]*font-size:\s*var\(--broca-text-xs/)
+  })
+
+  it('明细 mode sets the same 14px body size instead of inheriting the 16px page base', () => {
+    expect(MESSAGE_ITEM).toMatch(/\.broca-message__body\s*\{[^}]*font-size:\s*var\(--broca-text-sm/)
+  })
+
+  it('both modes re-scale markdown headings for chat (20/18/16/15/14/14px)', () => {
+    const concise = headingScale(TURN_CARD, '.broca-turn-card__final-markdown')
+    const detail = headingScale(MESSAGE_ITEM, '.broca-message__body')
+
+    for (const scale of [concise, detail]) {
+      expect(scale).toEqual({
+        h1: '1.25rem',
+        h2: '1.125rem',
+        h3: '1rem',
+        h4: '0.9375rem',
+        h5: '0.875rem',
+        h6: '0.875rem',
+      })
+    }
+  })
+
+  it('keeps the chat heading/paragraph rhythm tight in both modes', () => {
+    for (const [container, selector] of [
+      [TURN_CARD, '\\.broca-turn-card__final-markdown'],
+      [MESSAGE_ITEM, '\\.broca-message__body'],
+    ] as const) {
+      expect(container).toMatch(new RegExp(`${selector}\\s+:deep\\(p\\)\\s*\\{[^}]*margin:\\s*0 0 0\\.6em`))
+      expect(container).toMatch(new RegExp(`${selector}\\s+:deep\\(> :first-child\\)\\s*\\{[^}]*margin-top:\\s*0`))
+    }
+  })
+})
+
+describe('turn card typography: one body size', () => {
+  it('TurnCard declares a 14px base on the card', () => {
+    expect(stripComments(TURN_CARD)).toMatch(/\.broca-turn-card\s*\{[^}]*font-size:\s*var\(--broca-text-sm/)
+  })
+
+  it('TurnCard no longer uses the 12px token anywhere', () => {
+    expect(stripComments(TURN_CARD)).not.toMatch(/--broca-text-xs/)
+  })
+
+  it('summary/user/todo blocks inherit the card size instead of overriding it', () => {
+    const css = stripComments(TURN_CARD)
+    for (const block of [
+      '__user-row',
+      '__summary-title',
+      '__summary-body',
+      '__summary-label',
+      '__summary-value',
+      '__todo-name',
+      '__file-chip',
+      '__tool-call',
+    ]) {
+      const rule = new RegExp(`\\.broca-turn-card${block}\\s*\\{([^}]*)\\}`).exec(css)?.[1] ?? ''
+      expect(rule, `${block} should not set its own font-size`).not.toMatch(/font-size/)
+    }
+  })
+
+  it('明细 mode keeps user messages and error text at the same 14px body size', () => {
+    expect(MESSAGE_ITEM).toMatch(/\.broca-message__user-text\s*\{[^}]*font-size:\s*var\(--broca-text-sm/)
+    expect(MESSAGE_ITEM).toMatch(/\.broca-message__error-text\s*\{[^}]*font-size:\s*var\(--broca-text-sm/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. 深色主题表格表头 / 浅色专用调色板清场
+// ---------------------------------------------------------------------------
+/** WCAG relative luminance; used to prove a header background is actually dark. */
+function luminance(hex: string): number {
+  const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255
+  const linear = (value: number) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+  return 0.2126 * linear(channel(1)) + 0.7152 * linear(channel(3)) + 0.0722 * linear(channel(5))
+}
+
+function tokenValue(css: string, token: string): string {
+  const match = new RegExp(`${token}:\\s*(#[0-9a-fA-F]{6})`).exec(css)
+  if (!match) throw new Error(`token ${token} not found`)
+  return match[1]
+}
+
+describe('dark theme: markdown table headers', () => {
+  it('web base layer paints th/td with theme tokens, not the light-only gray scale', () => {
+    const cells = /\n\s*th,\s*\n\s*td\s*\{([^}]*)\}/.exec(WEB_BASE_CSS)?.[1] ?? ''
+    const header = /\n\s*th\s*\{([^}]*)\}/.exec(WEB_BASE_CSS)?.[1] ?? ''
+
+    expect(cells).toMatch(/border-bottom:\s*1px solid var\(--broca-color-border\)/)
+    expect(header).toMatch(/background-color:\s*var\(--broca-color-surface-raised\)/)
+    expect(header).toMatch(/color:\s*var\(--broca-color-fg\)/)
+    // `--color-gray-*` is light-only; using it again would bring the white bar back.
+    // (Strip comments first: the rule is documented with the very tokens it avoids.)
+    expect((cells + header).replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/--color-gray-\d/)
+  })
+
+  it('the dark theme really darkens surface-raised and border', () => {
+    expect(luminance(tokenValue(DARK_THEME_CSS, '--broca-color-surface-raised'))).toBeLessThan(0.2)
+    expect(luminance(tokenValue(DARK_THEME_CSS, '--broca-color-border'))).toBeLessThan(0.35)
+  })
+
+  it.each([
+    ['简洁 mode (TurnCard)', TURN_CARD, '.broca-turn-card__final-markdown'],
+    ['明细 mode (MessageItem)', MESSAGE_ITEM, '.broca-message__body'],
+  ])('%s themes its own markdown table (works in the VS Code webview too)', (_label, source, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    expect(source).toMatch(
+      new RegExp(`${escaped}\\s*:deep\\(th\\)[^{]*\\{[^}]*background:\\s*var\\(--broca-color-surface-raised`),
+    )
+    expect(source).toMatch(
+      new RegExp(`${escaped}\\s*:deep\\(td\\)[^{]*\\{[^}]*border-bottom:\\s*1px solid var\\(--broca-color-border`),
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3.1 超长 markdown 表格不撑破消息卡片
+// ---------------------------------------------------------------------------
+/** 取出 `:deep(...)` 规则的所有声明块（同一 target 可能有多条，如 th 的表头主题规则）。 */
+function deepRules(source: string, selector: string, target: string): string[] {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  // `,\\s*<next selector>` handles grouped rules like `:deep(th), ... :deep(td) { ... }`.
+  const re = new RegExp(`${escaped}\\s*:deep\\(${target}\\)\\s*(?:,[^}]*)?\\{([^}]*)\\}`, 'g')
+  return [...source.matchAll(re)].map((match) => match[1] ?? '')
+}
+
+describe('markdown tables: long content stays inside the message card', () => {
+  it.each([
+    ['简洁 mode (TurnCard)', TURN_CARD, '.broca-turn-card__final-markdown'],
+    ['明细 mode (MessageItem)', MESSAGE_ITEM, '.broca-message__body'],
+  ])('%s caps the table width and wraps long cells/code (Web + VS Code webview)', (_label, source, selector) => {
+    const table = deepRules(source, selector, 'table').join('\n')
+    expect(table, 'table must be capped to the card').toMatch(/(^|\s)width:\s*100%/)
+    expect(table).toMatch(/max-width:\s*100%/)
+
+    // Inline code is where the long unbreakable tokens live (e.g. actionsMode='menu').
+    for (const target of ['th', 'td', 'td code', 'th code']) {
+      const cells = deepRules(source, selector, target).join('\n')
+      expect(cells, `${target} must be able to wrap`).toMatch(/overflow-wrap:\s*anywhere/)
+      expect(cells).toMatch(/word-break:\s*break-word/)
+    }
+  })
+
+  it('web base layer caps tables and wraps cells too (not just chat cards)', () => {
+    const table = /\n\s*table\s*\{([^}]*)\}/.exec(WEB_BASE_CSS)?.[1] ?? ''
+    const cells = /\n\s*th,\s*\n\s*td\s*\{([^}]*)\}/.exec(WEB_BASE_CSS)?.[1] ?? ''
+    expect(table).toMatch(/(^|\s)width:\s*100%/)
+    expect(table).toMatch(/max-width:\s*100%/)
+    expect(cells).toMatch(/overflow-wrap:\s*anywhere/)
+    expect(cells).toMatch(/word-break:\s*break-word/)
+  })
+})
+
+/** 提取所有指定 @media 块的 CSS 文本（按大括号配平；一个组件可能有多段窄屏规则）。 */
+function mediaBlocks(source: string, query: string): string[] {
+  const blocks: string[] = []
+  let from = 0
+  while (from < source.length) {
+    const start = source.indexOf(`@media ${query}`, from)
+    if (start < 0) break
+    const open = source.indexOf('{', start)
+    let depth = 0
+    let end = open
+    for (; end < source.length; end++) {
+      if (source.charAt(end) === '{') depth++
+      else if (source.charAt(end) === '}' && --depth === 0) break
+    }
+    if (end >= source.length) break
+    blocks.push(source.slice(open + 1, end))
+    from = end + 1
+  }
+  return blocks
+}
+
+describe('markdown tables on mobile: scroll instead of one-letter columns', () => {
+  it.each([
+    ['简洁 mode (TurnCard)', TURN_CARD, '.broca-turn-card__final-markdown'],
+    ['明细 mode (MessageItem)', MESSAGE_ITEM, '.broca-message__body'],
+  ])('%s keeps mobile table columns readable in a horizontal scroller', (_label, source, selector) => {
+    const mobile = mediaBlocks(stripComments(source), '(max-width: 640px)').join('\n')
+    const table = deepRules(mobile, selector, 'table').join('\n')
+    expect(table, 'mobile table must scroll inside the card').toMatch(/display:\s*block/)
+    expect(table).toMatch(/overflow-x:\s*auto/)
+    const cells = deepRules(mobile, selector, 'td').join('\n')
+    expect(cells, 'columns must not collapse to single characters').toMatch(/min-width:\s*11rem/)
+  })
+})
+
+describe('mobile typography: chat body is slightly smaller', () => {
+  it.each([
+    ['简洁 mode (TurnCard)', TURN_CARD, '.broca-turn-card__final-markdown'],
+    ['明细 mode (MessageItem)', MESSAGE_ITEM, '.broca-message__body'],
+  ])('%s scales the markdown body and headings down on narrow screens', (_label, source, selector) => {
+    const mobile = mediaBlocks(stripComments(source), '(max-width: 640px)').join('\n')
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const body = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(mobile)?.[1] ?? ''
+    expect(body).toMatch(/font-size:\s*0\.8125rem/) // 13px, down from the 14px desktop body
+    for (const [tag, size] of [
+      ['h1', '1.125rem'],
+      ['h4', '0.875rem'],
+      ['h6', '0.8125rem'],
+    ]) {
+      expect(mobile).toMatch(
+        new RegExp(`${escaped}\\s*:deep\\(${tag}\\)\\s*\\{[^}]*font-size:\\s*${size.replace('.', '\\.')}`),
+      )
+    }
+  })
+})
+
+describe('message cards: width follows the viewport, never the table', () => {
+  it.each([
+    ['简洁 mode (TurnCard)', TURN_CARD, '.broca-turn-card'],
+    ['明细 mode (MessageItem)', MESSAGE_ITEM, '.broca-message'],
+  ])('%s caps its own width so a wide table scrolls inside it', (_label, source, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const card = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(source)?.[1] ?? ''
+    expect(card).toMatch(/box-sizing:\s*border-box/)
+    expect(card).toMatch(/min-width:\s*0/)
+    expect(card).toMatch(/max-width:\s*100%/)
+  })
+
+  it('the message list does not let a wide child stretch it past the viewport', () => {
+    expect(MESSAGE_LIST).toMatch(/\.broca-message-list\s*\{[^}]*min-width:\s*0/)
+    expect(MESSAGE_LIST).toMatch(/\.broca-message-list__items\s*\{[^}]*min-width:\s*0/)
+  })
+})
+
+describe('web styles: light-only palette stays out', () => {
+  it('index.css references no `--color-*` palette var (only `--broca-color-*`)', () => {
+    expect(stripComments(WEB_BASE_CSS)).not.toMatch(/var\(--color-/)
+  })
+
+  it('theme.css defines no `--color-*` custom properties and no class helpers', () => {
+    const css = stripComments(WEB_THEME_CSS)
+    expect(css).not.toMatch(/--color-[\w-]+\s*:/)
+    // `.bg-primary { … }` / `.text-success { … }` style helpers are gone; only
+    // `:root { … }` custom-property declarations remain.
+    expect(css).not.toMatch(/(^|\n)\s*\.[a-z][\w-]*\s*\{/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. Agent 侧栏几何（abort 按钮等高 + 长计数器不被截断）
+// ---------------------------------------------------------------------------
+/** 取出单个 CSS 规则块的内容（第一个匹配）。 */
+function rule(selector: string): string {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = AGENT_SIDEBAR.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+  expect(match, `missing rule: ${selector}`).not.toBeNull()
+  return match![1]!
+}
+
+describe('AgentSidebar abort 按钮几何', () => {
+  it('清掉 base.css 强加的 min-height: 32px', () => {
+    expect(rule('.broca-agent-sidebar__abort')).toMatch(/min-height:\s*0/)
+  })
+
+  it('高度跟随同一行的「运行中」胶囊（align-self: stretch），不写死像素', () => {
+    const abort = rule('.broca-agent-sidebar__abort')
+    expect(abort).toMatch(/align-self:\s*stretch/)
+    expect(abort).not.toMatch(/(^|[\s;])height:\s*\d+px/)
+  })
+
+  it('外框是圆角矩形（不是圆形）', () => {
+    expect(rule('.broca-agent-sidebar__abort')).toMatch(/border-radius:\s*4px/)
+  })
+})
+
+describe('AgentSidebar 长计数器布局', () => {
+  it('卡片左右内边距保持紧凑（10px）', () => {
+    expect(rule('.broca-agent-sidebar__card')).toMatch(/padding:\s*\d+px 10px/)
+  })
+
+  it('统计面板左右内边距保持紧凑（5px）', () => {
+    expect(rule('.broca-agent-sidebar__stats')).toMatch(/padding:\s*\d+px 5px/)
+  })
+
+  it('数值用等宽 + tabular-nums，保证 11 位计数在窄栏下排得下', () => {
+    const value = rule('.broca-agent-sidebar__stat-value')
+    expect(value).toMatch(/font-family:\s*var\(--broca-font-mono/)
+    expect(value).toMatch(/font-variant-numeric:\s*tabular-nums/)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 5. 顶栏「简洁/明细」切换不过高
+// ---------------------------------------------------------------------------
+const MODE_TOGGLE_RULE =
+  /\.broca-chat-workspace__header[^{]*:deep\(\.ui-button\.broca-chat-workspace__mode-toggle\)\s*\{([^}]*)\}/
+
+describe('ChatWorkspace 顶栏模式切换按钮高度', () => {
+  it('用独立 class 只压低切换按钮，不影响其它 UiButton--small', () => {
+    expect(CHAT_WORKSPACE).toMatch(/class="broca-chat-workspace__mode-toggle"/)
+    expect(MODE_TOGGLE_RULE.test(CHAT_WORKSPACE)).toBe(true)
+  })
+
+  it('显式 min-height 压过 UiButton--small 的 28px 与全局 --broca-touch-min 下限', () => {
+    const declarations = MODE_TOGGLE_RULE.exec(CHAT_WORKSPACE)?.[1] ?? ''
+    expect(declarations).toMatch(/min-height:\s*24px/)
+    expect(declarations).toMatch(/padding:\s*0\s+var\(--broca-space-2\)/)
+
+    // 两处共享默认仍保持原样：紧凑高度只属于顶栏这一个按钮。
+    expect(UI_BUTTON).toMatch(/\.ui-button--small\s*\{\s*min-height:\s*28px/)
+    expect(read('packages/ui/src/styles/base.css')).toMatch(
+      /:where\(\[data-broca-ui\]\) button[\s\S]*?min-height:\s*var\(--broca-touch-min/,
+    )
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 6. iOS 输入聚焦不缩放：所有文本输入控件字号下限 16px
+// ---------------------------------------------------------------------------
+describe('Web 输入控件字号下限', () => {
+  const webCss = read('broca-web/frontend/src/styles/index.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  const guard = webCss.match(/:is\(input[\s\S]*?\{([^}]*)\}/)?.[0] ?? ''
+  const declarations = webCss.match(/:is\(input[\s\S]*?\{([^}]*)\}/)?.[1] ?? ''
+
+  it('用 !important 兜底组件 scoped CSS 的 12/14px 小字号', () => {
+    expect(declarations).toMatch(/font-size:\s*16px\s*!important/)
+  })
+
+  it('覆盖 input / textarea / select / contenteditable，但不改非文本控件', () => {
+    expect(guard).toMatch(/:is\(input,\s*textarea,\s*select\):not\(/)
+    expect(guard).toMatch(/\[contenteditable\]:not\(\[contenteditable='false'\]\)/)
+    for (const type of [
+      'checkbox',
+      'radio',
+      'file',
+      'range',
+      'button',
+      'submit',
+      'reset',
+      'color',
+      'image',
+      'hidden',
+    ]) {
+      expect(guard).toContain(`[type='${type}']`)
+    }
+  })
+})

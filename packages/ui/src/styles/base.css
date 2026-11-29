@@ -1,0 +1,66 @@
+/*
+ * Shared style base (Task 2.5). Reset + viewport/safe-area/touch affordances.
+ * Every rule is gated on [data-broca-ui] (set by createUIPlugin or the visual
+ * harness) so Phase 2 Web still running Element Plus is not restyled.
+ * Legal `box-sizing: border-box` reset lives here; the webview CSS guard must
+ * not treat reset selectors as Tailwind evidence (see verify-webview-css.mjs).
+ */
+:where([data-broca-ui]) *,
+:where([data-broca-ui]) *::before,
+:where([data-broca-ui]) *::after {
+  box-sizing: border-box;
+}
+
+:where([data-broca-ui]) body,
+:where([data-broca-ui]) #app {
+  min-height: 100%;
+  margin: 0;
+}
+
+html:where([data-broca-ui]) {
+  font-size: 16px;
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  min-height: 100dvh;
+}
+
+:where([data-broca-ui]) body {
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  font-family: var(--broca-font-sans, sans-serif);
+  color: var(--broca-color-fg, #334155);
+  background: var(--broca-color-bg, #f8fafc);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+:where([data-broca-ui]) button,
+:where([data-broca-ui]) input,
+:where([data-broca-ui]) select,
+:where([data-broca-ui]) textarea {
+  font: inherit;
+  /* iOS Safari zooms inputs whose font-size is below 16px. */
+  font-size: max(16px, 1rem);
+  min-height: var(--broca-touch-min, 44px);
+}
+
+:where([data-broca-ui]) button {
+  cursor: pointer;
+}
+
+:where([data-broca-ui]) button:disabled,
+:where([data-broca-ui]) [aria-disabled='true'] {
+  cursor: not-allowed;
+}
+
+:where([data-broca-ui]) a {
+  color: var(--broca-color-primary-strong, #0369a1);
+}
+
+:where([data-broca-ui]) :focus-visible {
+  outline: var(--broca-focus-ring, 0 0 0 2px var(--broca-color-surface), 0 0 0 4px var(--broca-color-focus));
+}
+
+:where([data-broca-ui]) [hidden] {
+  display: none !important;
+}

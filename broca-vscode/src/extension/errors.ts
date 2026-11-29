@@ -73,7 +73,7 @@ export function extractErrorMessage(error: ErrorLike | null | undefined, fallbac
 export function showErrorNotification(
   error: ErrorLike | null | undefined,
   contextLabel: string,
-  fallback?: string
+  fallback?: string,
 ): void {
   const message = extractErrorMessage(error, fallback)
   console.error(`[${contextLabel}]`, error)

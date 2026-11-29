@@ -1,0 +1,33 @@
+/*
+ * VS Code webview 的「文档层」重置 —— chat / config / crew 三个前端入口共用
+ * （由 `platform/index.ts` 统一 import，`createWebviewApp` 是三个入口的共同装配点）。
+ *
+ * 为什么必须有这份文件（2026-11 回归：chat 页面两侧黑边）：
+ *
+ *   1. VS Code 会往 webview 文档里注入 `_defaultStyles`（`@layer vscode-default`），其中
+ *        body { padding: 0 20px; background-color: transparent; }
+ *      我们此前只重置了 `margin`，于是 `#app` 被左右各推 20px 内缩；这两条 20px 竖缝里
+ *      只剩「透明 body」，透出的是 webview 背后宿主的 `--vscode-editor-background`。
+ *      当 Broca 主题是浅色（`broca.theme = light`）而 IDE 主题是深色时，
+ *      这两条缝就是用户看到的「两侧黑边」（垂直方向 VS Code 不注入 padding，所以只在左右）。
+ *
+ *   2. webview 里的 `body` 底色在 VS Code 默认样式下是 `transparent`，主题底色必须由
+ *      我们自己刷。否则任何留白（首帧渲染、滚动条槽、容器居中留白）都会透出 IDE 颜色，
+ *      与 Broca 页面割裂。
+ *
+ * 底色/字色优先取 Broca token（`applyTheme` 与首帧注入都写在 `<html data-broca-theme>` 上），
+ * 取不到时退回 VS Code 编辑器色，保证首帧也不会出现深浅割裂。
+ *
+ * 注意：`packages/ui/src/styles/base.css` 只被 Web 端 `src/styles/index.css` import，
+ * VS Code webview 构建里**没有**这段 CSS，所以这里不能指望它来兜 body 的 padding/背景。
+ */
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  /* 抵消 VS Code 注入的 `body { padding: 0 20px }`（黑边的直接成因）。 */
+  padding: 0;
+  background: var(--broca-color-bg, var(--vscode-editor-background, #f9fafb));
+  color: var(--broca-color-fg, var(--vscode-editor-foreground, #334155));
+}

@@ -3,18 +3,15 @@
  * 否则 workspace 下 `.agents/skills` 等会话级 skill 会搜不到（Web 版可以搜到）。
  *
  * 运行：
- *   node --test src/extension/workspace.test.ts
+ *   pnpm verify:test（根 vitest 配置，project `vscode`）
  */
-import { test } from 'node:test'
+import { it as test } from 'vitest'
 import assert from 'node:assert/strict'
 
 import { resolveWorkspacePath } from './workspace.ts'
 
 test('优先使用 session 的 workspace（与 Web 版一致）', () => {
-  assert.equal(
-    resolveWorkspacePath('/repo/session-workspace', '/repo/opened-in-vscode'),
-    '/repo/session-workspace'
-  )
+  assert.equal(resolveWorkspacePath('/repo/session-workspace', '/repo/opened-in-vscode'), '/repo/session-workspace')
 })
 
 test('session workspace 缺失时回退到 VSCode 打开的文件夹', () => {

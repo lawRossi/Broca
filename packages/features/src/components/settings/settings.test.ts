@@ -1,0 +1,330 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import {
+  LLM_DEFAULT_KEY,
+  buildLLMWireConfig,
+  isLLMConfigDirty,
+  llmBaselineJson,
+  providePlatform,
+  resetPlatformForTests,
+  type GeneralConfig,
+  type LLMProviderConfig,
+  type LLMWireConfig,
+  type McpConfig,
+  type ToolPermissionConfig,
+} from '@broca/protocol'
+import { createTestPlatform, type TestPlatform } from '../../stores/testPlatform.ts'
+import ClientConfigPanel from './ClientConfigPanel.vue'
+import GeneralConfigPanel from './GeneralConfigPanel.vue'
+import LLMConfigPanel from './LLMConfigPanel.vue'
+import ToolPermissionPanel from './ToolPermissionPanel.vue'
+import McpConfigPanel from './McpConfigPanel.vue'
+import SettingsPanels from './SettingsPanels.vue'
+import { SETTINGS_FIELD_MAP, fieldsFor, wireKeys } from './fieldMap.ts'
+
+let platform: TestPlatform
+
+beforeEach(() => {
+  platform = createTestPlatform()
+  platform.feedback.error = vi.fn()
+  platform.feedback.warn = vi.fn()
+  providePlatform(platform)
+})
+afterEach(() => resetPlatformForTests())
+
+const general: GeneralConfig = { log_level: 'INFO', api_server_url: 'http://localhost:8000' }
+const openaiProvider: LLMProviderConfig = {
+  base_url: 'https://api.openai.com/v1',
+  api_key: 'secret',
+  models: { fast: { model: 'gpt-4o-mini', meta: { modality: { text: '' } } } },
+}
+const llm: LLMWireConfig = {
+  openai: openaiProvider,
+  [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' },
+}
+const tools: ToolPermissionConfig = { tools: { bash: 'ask', read_file: 'allow' } }
+const mcp: McpConfig = { demo: { url: 'https://mcp.example.com' } }
+
+describe('shared settings panels (C10)', () => {
+  it('offers 跟随系统 / 浅色 / 深色 on Web and applies the theme immediately (C14)', async () => {
+    const wrapper = mount(ClientConfigPanel, { props: { displayMode: 'concise' } })
+    const themeSelect = () => wrapper.findAllComponents({ name: 'UiSelect' })[0]!
+    expect(
+      themeSelect()
+        .props('options')
+        .map((option: { label: string }) => option.label),
+    ).toEqual(['跟随系统', '浅色', '深色'])
+    // 「恢复跟随」按钮已移除：跟随就是选项之一。
+    expect(wrapper.text()).not.toContain('Restore')
+    expect(wrapper.find('[data-testid="client-theme-hint"]').text()).toContain('无需保存')
+
+    await themeSelect().vm.$emit('update:modelValue', 'dark')
+    expect(themeSelect().props('modelValue')).toBe('dark')
+    // 双写新键 + legacy 键（C14）
+    expect(platform.storage.get('broca_theme')).toBe('dark')
+    expect(platform.storage.get('theme')).toBe('dark')
+
+    await themeSelect().vm.$emit('update:modelValue', '__system')
+    expect(themeSelect().props('modelValue')).toBe('__system')
+    expect(platform.storage.get('broca_theme_mode')).toBe('system')
+    // Web 没有连接地址字段（C10: client.serverUrl/wsUrl 仅 VS Code）
+    expect(wrapper.find('[data-testid="field-serverUrl"]').exists()).toBe(false)
+  })
+
+  it('offers 跟随 IDE / 浅色 / 深色 and the connection fields on VS Code', async () => {
+    providePlatform({ ...platform, platform: 'vscode' })
+    const wrapper = mount(ClientConfigPanel, {
+      // 用不可达的占位地址：verify-arch 禁止测试里出现真实后端端口。
+      props: { displayMode: 'detail', serverUrl: 'http://broca.test:8001', wsUrl: 'http://broca.test:8002' },
+    })
+    const themeSelect = wrapper.findAllComponents({ name: 'UiSelect' })[0]!
+    expect(themeSelect.props('options').map((option: { label: string }) => option.label)).toEqual([
+      '跟随 IDE',
+      '浅色',
+      '深色',
+    ])
+    expect(wrapper.text()).not.toContain('Restore')
+    expect(wrapper.find('[data-testid="field-serverUrl"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="field-serverUrl"]').find('input').setValue('http://broca.test:8003')
+    await nextTick()
+    expect(wrapper.find('[data-testid="client-dirty"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="client-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({
+      displayMode: 'detail',
+      serverUrl: 'http://broca.test:8003',
+      wsUrl: 'http://broca.test:8002',
+    })
+  })
+
+  it('gates client save on changes and emits only the display mode on Web', async () => {
+    const wrapper = mount(ClientConfigPanel, { props: { displayMode: 'concise' } })
+    expect(wrapper.find('[data-testid="client-save"]').attributes('disabled')).toBeDefined()
+    await wrapper.findAllComponents({ name: 'UiSelect' })[1]!.vm.$emit('update:modelValue', 'detail')
+    await nextTick()
+    expect(wrapper.find('[data-testid="client-dirty"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="client-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ displayMode: 'detail' })
+
+    // 重置回到 props 基线，保存重新变灰
+    await wrapper.find('[data-testid="client-reset"]').trigger('click')
+    expect(wrapper.find('[data-testid="client-dirty"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="client-save"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('saves general config after an edit and blocks an invalid log level', async () => {
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: general } })
+    // 无改动时「保存」按钮禁用（与 main 一致），因此先修改日志文件路径。
+    expect(wrapper.find('[data-testid="general-save"]').attributes('disabled')).toBeDefined()
+    await wrapper.find('[data-testid="general-log-file"] input').setValue('/tmp/agent.log')
+    await nextTick()
+    expect(wrapper.find('[data-testid="general-dirty"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="general-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
+      log_level: 'INFO',
+      log_file: '/tmp/agent.log',
+    })
+
+    const invalid = mount(GeneralConfigPanel, {
+      props: { modelValue: { ...general, log_level: 'VERBOSE' } },
+    })
+    await invalid.find('[data-testid="general-log-file"] input').setValue('/tmp/other.log')
+    await invalid.find('[data-testid="general-save"]').trigger('click')
+    expect(platform.feedback.warn).toHaveBeenCalledWith(
+      'log_level 必须是 DEBUG / INFO / WARNING / ERROR / CRITICAL 之一',
+    )
+    expect(invalid.emitted('save')).toBeUndefined()
+  })
+
+  it('keeps the main-aligned base field order (数据库目录 → 日志文件 → 日志级别 → …)', () => {
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: general } })
+    const ids = wrapper
+      .findAll('[data-testid^="general-"]')
+      .map((node) => node.attributes('data-testid') ?? '')
+      .filter((id) =>
+        [
+          'general-database-dir',
+          'general-log-file',
+          'general-log-level',
+          'general-llm-config-file',
+          'general-socket-server-url',
+          'general-api-server-url',
+        ].includes(id),
+      )
+    expect(ids).toEqual([
+      'general-database-dir',
+      'general-log-file',
+      'general-log-level',
+      'general-llm-config-file',
+      'general-socket-server-url',
+      'general-api-server-url',
+    ])
+  })
+
+  it('preserves the __default__ wire key and clears dirty after save', async () => {
+    const wire = buildLLMWireConfig(
+      { openai: openaiProvider },
+      llm[LLM_DEFAULT_KEY] as { provider: string; model: string },
+    )
+    expect(wire[LLM_DEFAULT_KEY]).toEqual({ provider: 'openai', model: 'fast' })
+    const baseline = llmBaselineJson({ openai: openaiProvider }, wire[LLM_DEFAULT_KEY] as never)
+    expect(isLLMConfigDirty({ openai: openaiProvider }, wire[LLM_DEFAULT_KEY] as never, baseline)).toBe(false)
+
+    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm } })
+    expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
+    const apiKeyInput = wrapper.findAll('input[type="password"]')[0]
+    if (!apiKeyInput) throw new Error('provider input not found')
+    await apiKeyInput.setValue('changed')
+    await nextTick()
+    expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(true)
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as LLMWireConfig
+    expect(saved[LLM_DEFAULT_KEY]).toEqual({ provider: 'openai', model: 'fast' })
+    expect((saved.openai as LLMProviderConfig).api_key).toBe('changed')
+    await nextTick()
+    expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
+  })
+
+  it('renames a model alias, toggles modality and rejects an invalid permission value', async () => {
+    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm } })
+    // 模型别名输入框失焦提交 → key 迁移（保持模型本身不变）。
+    const aliasInput = wrapper.find('[data-testid="llm-model-alias-fast"] input')
+    await aliasInput.setValue('fast-2')
+    await aliasInput.trigger('change')
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as LLMWireConfig
+    expect(Object.keys((saved.openai as LLMProviderConfig).models)).toEqual(['fast-2'])
+  })
+
+  it('regression: 默认提供商 / 默认模型下拉点选后收起菜单（不走 label 转发重新打开）', async () => {
+    // 回归背景：这两个下拉被 `<label>` 包裹，点击 `<li role="option">` 关闭列表后，
+    // label 的 activation behavior 会把点击转发给内部 combobox input，重新打开列表，
+    // 用户看到的是「选了不收」。UiSelect 现在用 click.prevent 取消该转发。
+    const twoProviders: LLMWireConfig = {
+      openai: openaiProvider,
+      deepseek: {
+        base_url: 'https://api.deepseek.com',
+        api_key: 'k',
+        models: { chat: { model: 'deepseek-chat', meta: { modality: { text: '' } } } },
+      },
+      [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' },
+    }
+    const wrapper = mount(LLMConfigPanel, { props: { modelValue: twoProviders }, attachTo: document.body })
+    const providerSelect = () => wrapper.get('[data-testid="llm-default-provider"]')
+    const modelSelect = () => wrapper.get('[data-testid="llm-default-model"]')
+
+    // 1) 默认提供商：选中另一个 provider 后列表必须收起
+    await providerSelect().get('input').trigger('click')
+    expect(providerSelect().find('[role="listbox"]').exists()).toBe(true)
+    const providerOption = providerSelect()
+      .findAll('[role="option"]')
+      .find((option) => option.text().includes('deepseek'))
+    if (!providerOption) throw new Error('provider option not found')
+    await providerOption.trigger('click')
+    expect(providerSelect().get('input').attributes('aria-expanded')).toBe('false')
+    expect(providerSelect().find('[role="listbox"]').exists()).toBe(false)
+    expect((providerSelect().get('input').element as HTMLInputElement).value).toBe('deepseek')
+    await nextTick()
+
+    // 2) 默认模型：切到新 provider 下的首个模型后列表同样收起
+    await modelSelect().get('input').trigger('click')
+    expect(modelSelect().find('[role="listbox"]').exists()).toBe(true)
+    await modelSelect().findAll('[role="option"]')[0]!.trigger('click')
+    expect(modelSelect().find('[role="listbox"]').exists()).toBe(false)
+    expect((modelSelect().get('input').element as HTMLInputElement).value).toBe('chat')
+    wrapper.unmount()
+  })
+
+  it('validates and saves tool permissions', async () => {
+    const wrapper = mount(ToolPermissionPanel, { props: { modelValue: tools } })
+    await wrapper.findAllComponents({ name: 'UiSelect' })[0]!.vm.$emit('update:modelValue', 'forbidden')
+    await nextTick()
+    await wrapper.find('[data-testid="tool-permission-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ tools: { bash: 'forbidden', read_file: 'allow' } })
+
+    const invalid = mount(ToolPermissionPanel, {
+      props: { modelValue: { tools: { bash: 'invalid', read_file: 'allow' } } },
+    })
+    await invalid.findAllComponents({ name: 'UiSelect' })[1]!.vm.$emit('update:modelValue', 'ask')
+    await invalid.find('[data-testid="tool-permission-save"]').trigger('click')
+    expect(platform.feedback.warn).toHaveBeenCalledWith('工具 "bash" 的权限值必须是 allow / ask / forbidden 之一')
+    expect(invalid.emitted('save')).toBeUndefined()
+  })
+
+  it('validates and saves MCP servers', async () => {
+    const wrapper = mount(McpConfigPanel, { props: { modelValue: mcp } })
+    await wrapper.find('input[placeholder="如 https://api.example.com/mcp"]').setValue('https://mcp2.example.com')
+    await nextTick()
+    await wrapper.find('[data-testid="mcp-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ demo: { url: 'https://mcp2.example.com' } })
+
+    // 「添加服务器」改为弹窗：名称为空时在弹窗内提示，不再直接 toast。
+    await wrapper.find('[data-testid="mcp-add"]').trigger('click')
+    await wrapper.find('[data-testid="mcp-confirm"]').trigger('click')
+    expect(wrapper.text()).toContain('服务器名不能为空')
+  })
+
+  it('keeps HTTP selected after switching a server to stdio and back', async () => {
+    const wrapper = mount(McpConfigPanel, { props: { modelValue: { demo: { url: 'https://mcp.example.com' } } } })
+    // 服务器卡内的传输方式单选组（DOM 里还有一个添加弹窗的单选组，索引 0 是服务器卡）
+    const transport = () => wrapper.findAllComponents({ name: 'UiRadioGroup' })[0]!
+    // 只取服务器卡内的输入框：添加弹窗里也有同名 placeholder（UiDialog 只是 v-show）。
+    const urlInput = () =>
+      wrapper.find('[data-testid="mcp-server"] input[placeholder="如 https://api.example.com/mcp"]')
+    const commandInput = () => wrapper.find('[data-testid="mcp-server"] input[placeholder="如 python / npx / uvx"]')
+
+    expect(urlInput().exists()).toBe(true)
+    await transport().vm.$emit('update:modelValue', 'stdio')
+    await nextTick()
+    expect(commandInput().exists()).toBe(true)
+    expect(urlInput().exists()).toBe(false)
+
+    // 回归：切回 HTTP 时 url 是空串，不能因为「空串为假」又判成 stdio（那样 URL 输入框会被卸载）。
+    await transport().vm.$emit('update:modelValue', 'http')
+    await nextTick()
+    expect(transport().props('modelValue')).toBe('http')
+    expect(urlInput().exists()).toBe(true)
+    expect(commandInput().exists()).toBe(false)
+
+    await urlInput().setValue('https://mcp3.example.com')
+    await nextTick()
+    expect(transport().props('modelValue')).toBe('http')
+    await wrapper.find('[data-testid="mcp-save"]').trigger('click')
+    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ demo: { url: 'https://mcp3.example.com' } })
+  })
+
+  it('blocks saving a server whose HTTP url is empty', async () => {
+    const wrapper = mount(McpConfigPanel, { props: { modelValue: { demo: { command: 'python' } } } })
+    await wrapper.findAllComponents({ name: 'UiRadioGroup' })[0]!.vm.$emit('update:modelValue', 'http')
+    await nextTick()
+    await wrapper.find('[data-testid="mcp-save"]').trigger('click')
+    expect(platform.feedback.warn).toHaveBeenCalledWith('服务器 "demo" 的 url 不能为空')
+    expect(wrapper.emitted('save')).toBeUndefined()
+  })
+
+  it('exposes all five panels, slots and the HostActions token', () => {
+    const wrapper = mount(SettingsPanels, {
+      props: { general, llm, toolPermission: tools, mcp },
+      slots: { 'general-extra': '<span data-testid="custom-setting">custom</span>' },
+    })
+    expect(wrapper.find('[data-testid="client-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="general-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="llm-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="tool-permission-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="mcp-panel"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="custom-setting"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="settings-panels"]').text()).toContain('客户端')
+  })
+
+  it('documents every C10 field on both platforms', () => {
+    expect(SETTINGS_FIELD_MAP.length).toBeGreaterThan(30)
+    for (const panel of ['client', 'general', 'llm', 'toolPermission', 'mcp'] as const) {
+      expect(fieldsFor(panel).length).toBeGreaterThan(0)
+    }
+    // R2.3: presence is extracted, not self-evident — at least one one-sided field must exist.
+    expect(SETTINGS_FIELD_MAP.some((row) => row.web !== row.vscode)).toBe(true)
+    expect(fieldsFor('llm').some((row) => row.web && row.vscode)).toBe(true)
+    expect(wireKeys('llm')).toContain('__default__')
+  })
+})

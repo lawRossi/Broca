@@ -1,0 +1,56 @@
+{
+  "name": "broca-frontend-workspace",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "pnpm": {
+    "overrides": {
+      "@types/node": "^24.19.4"
+    }
+  },
+  "scripts": {
+    "build:all": "pnpm build:web && pnpm build:vscode",
+    "build:vscode": "pnpm --filter broca-chat build",
+    "build:web": "pnpm --filter frontend exec vite build",
+    "dev:extension": "node scripts/frontend/bundle-extension.mjs --watch",
+    "dev:vscode": "pnpm --filter broca-chat dev",
+    "dev:web": "pnpm --filter frontend dev",
+    "format:all": "pnpm -r --if-present format:check",
+    "inventory:gen": "node scripts/frontend/gen-protocol-inventory.mjs",
+    "lint:all": "eslint packages && node scripts/frontend/verify-lint-apps.mjs",
+    "package:vsix": "pnpm --filter broca-chat exec vsce package --no-dependencies",
+    "test:all": "vitest run --config vitest.config.ts",
+    "test:packages": "vitest run --config vitest.config.ts --project protocol --project ui --project features --project guards",
+    "typecheck:all": "pnpm -r --if-present typecheck",
+    "verify:all": "pnpm verify:static && pnpm verify:test && pnpm verify:build && pnpm verify:visual:web",
+    "verify:arch": "node scripts/frontend/verify-arch.mjs && node scripts/frontend/verify-typecheck-apps.mjs && node scripts/frontend/verify-ui-tokens.mjs",
+    "verify:build": "pnpm build:all && pnpm package:vsix && pnpm verify:webview-css",
+    "verify:inventory": "node scripts/frontend/gen-protocol-inventory.mjs --check && node scripts/frontend/gen-settings-field-map.mjs --check",
+    "verify:static": "pnpm typecheck:all && pnpm lint:all && pnpm verify:arch && pnpm verify:inventory && pnpm format:all",
+    "verify:test": "pnpm test:all",
+    "verify:typecheck:apps": "node scripts/frontend/verify-typecheck-apps.mjs",
+    "verify:visual:web": "node scripts/frontend/verify-visual-web.mjs",
+    "verify:webview-css": "node scripts/frontend/verify-webview-css.mjs",
+    "test:coverage": "vitest run --config vitest.config.ts --coverage",
+    "verify:coverage": "pnpm test:coverage"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
+    "@eslint/js": "^9.39.3",
+    "@typescript-eslint/eslint-plugin": "^8.56.0",
+    "@typescript-eslint/parser": "^8.56.0",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "@vitest/coverage-v8": "^4.1.12",
+    "esbuild": "^0.25.12",
+    "eslint": "^9.39.3",
+    "playwright": "^1.65.1",
+    "prettier": "^3.10.1",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.18",
+    "vue-eslint-parser": "^10.4.1"
+  }
+}

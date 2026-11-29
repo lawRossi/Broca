@@ -1,0 +1,10 @@
+{
+  "project": "mobile",
+  "page": "settings",
+  "state": "empty",
+  "viewport": {
+    "width": 375,
+    "height": 812
+  },
+  "errors": []
+}

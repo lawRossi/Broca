@@ -1,0 +1,32 @@
+# UI 扩展点清单（Task 2.3 初稿）
+
+## 注册令牌（完整且仅含六项）
+
+`DiffViewer` / `AudioInput` / `FilePicker` / `Feedback` / `SessionPanel` / `HostActions`
+
+```ts
+registry.register('DiffViewer', implementation)
+const component = useComponent('DiffViewer') // 未注册 → 默认实现 + dev 警告
+```
+
+令牌联合类型不接受通用 `Ui*` 或业务组件；`ComponentToken` 由 `COMPONENT_TOKENS` 单一来源推导。
+
+## Provide Key（供 Task 3.7 复用的严格子集）
+
+| Key                            | 类型                 | 说明                                                           |
+| ------------------------------ | -------------------- | -------------------------------------------------------------- |
+| `BrocaThemeKey`                | `ThemeApi`           | `register/apply/list/get` + `attribute === 'data-broca-theme'` |
+| `BrocaRegistryKey`             | `ComponentRegistry`  | `register/resolve/has/unregister`                              |
+| `BrocaCapabilitiesKey`（可选） | `CapabilityProvider` | `has(name)`；由宿主注入，`CapabilityGate` 只读                 |
+
+`createUIPlugin({ themes?, components?, capabilities? })` 仅提供上述能力；`createBrocaPlugin`（Task 3.7）是它的超集，可追加 stores/屏幕/导航，但不得改写这些 key 的语义。
+
+**Registry 生命周期**：每个 app 在 install 时获得一份独立 `ComponentRegistry`（不复用模块级 `defaultRegistry`），所以 `useComponent` 的未注册回退/dev 警告按 app 各自生效；不要跨 app 共享 registry 实例。`createUIPlugin` install 时会在根元素写 `data-broca-ui`，用于激活 `packages/ui/src/styles/base.css`（该样式基座所有规则均以此属性为前置条件，避免影响存量 Element Plus）。
+
+## Slot 协议
+
+`<SlotHost :name="...">` 转发：`header` / `banner` / `left` / `right` / `dialogs` / `message-actions` / `turn-footer` / `diff-viewer` / `tool-${string}`。未提供的命名 slot 回退到默认 slot。
+
+## 主题
+
+主题切换只写根元素 `data-broca-theme`，不注入 inline style CSS 变量；`vscode-follow` 主题映射 `--vscode-*` 变量，可在 webview CSP 下工作。

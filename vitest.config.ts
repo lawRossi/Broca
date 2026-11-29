@@ -1,0 +1,261 @@
+import { fileURLToPath } from 'node:url'
+import vue from '@vitejs/plugin-vue'
+import { defineConfig } from 'vitest/config'
+
+/**
+ * Single CI test entry for both clients (Task 5.1).
+ *
+ * Every project shares the same isolation setup file; no test opens a real
+ * port or reads the developer's real `~/.broca/`. Package-level configs stay
+ * in place for developer ergonomics, but `pnpm verify:test` runs only this
+ * config so the whole monorepo is covered by one invocation.
+ */
+const setupFiles = [fileURLToPath(new URL('./scripts/frontend/vitest-setup.mjs', import.meta.url))]
+const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+
+/**
+ * R3.4 — virtual `vscode` module for the extension-host unit tests.
+ *
+ * `broca-vscode/src/extension/*` imports the real `vscode` API, which only exists
+ * inside a running extension host. Rather than adding a stub file to the repo, the
+ * module is provided by this Vite plugin so the `vscode` project can test the
+ * extension modules under plain Node. Every notification/dialog call is recorded on
+ * `globalThis.__vscodeHostCalls` so tests can assert user-visible behaviour.
+ */
+const VSCODE_STUB_ID = '\0broca-virtual:vscode'
+const vscodeStubPlugin = {
+  name: 'broca-vscode-stub',
+  enforce: 'pre' as const,
+  resolveId(id: string) {
+    return id === 'vscode' ? VSCODE_STUB_ID : undefined
+  },
+  load(id: string) {
+    if (id !== VSCODE_STUB_ID) return undefined
+    return `
+const calls = (globalThis.__vscodeHostCalls = globalThis.__vscodeHostCalls || [])
+const state = (globalThis.__vscodeHostState = globalThis.__vscodeHostState || { config: {}, quickPick: undefined, input: [], commands: {}, warningAnswer: undefined, openDialog: [], treeViewVisible: false, treeVisibilityListeners: [], infoAnswer: undefined })
+const record = (name, args) => { calls.push([name, ...args]) }
+export const __reset = () => { calls.length = 0; state.config = {}; state.input = []; state.quickPick = undefined; state.commands = {}; state.warningAnswer = undefined; state.openDialog = []; state.treeViewVisible = false; state.treeVisibilityListeners = []; state.infoAnswer = undefined }
+export const __state = state
+export const __calls = calls
+export class EventEmitter {
+  constructor() { this.listeners = new Set() }
+  get event() { return (listener) => { this.listeners.add(listener); return { dispose: () => this.listeners.delete(listener) } } }
+  fire(value) { for (const listener of [...this.listeners]) listener(value) }
+  dispose() { this.listeners.clear() }
+}
+export const Disposable = { from: (...items) => ({ dispose: () => items.forEach((i) => i && i.dispose && i.dispose()) }) }
+export class TreeItem {
+  constructor(label, collapsibleState) { this.label = label; this.collapsibleState = collapsibleState }
+}
+export class ThemeIcon { constructor(id, color) { this.id = id; this.color = color } }
+export class ThemeColor { constructor(id) { this.id = id } }
+export class MarkdownString {
+  constructor(value = '') { this.value = value }
+  appendMarkdown(value) { this.value += value; return this }
+  appendText(value) { this.value += value; return this }
+}
+export class RelativePattern { constructor(base, pattern) { this.base = base; this.pattern = pattern } }
+export class CancellationTokenSource {
+  constructor() { this.token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose() {} }) } }
+  cancel() { this.token.isCancellationRequested = true }
+  dispose() {}
+}
+export const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 }
+export const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 }
+export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 }
+export const ViewColumn = { Active: -1, One: 1, Two: 2, Beside: -2 }
+export const StatusBarAlignment = { Left: 1, Right: 2 }
+export const ExtensionMode = { Production: 1, Development: 2, Test: 3 }
+export const env = {
+  language: 'zh-CN',
+  appName: 'Visual Studio Code',
+  openExternal: async (uri) => { record('openExternal', [uri]); return true },
+  clipboard: { writeText: async (text) => record('clipboard.writeText', [text]), readText: async () => '' },
+}
+export const version = '1.90.0-test'
+export const Uri = {
+  file: (fsPath) => ({ fsPath, path: fsPath, scheme: 'file', fsPathOf: undefined, toString: () => fsPath }),
+  joinPath: (base, ...parts) => Uri.file([base.fsPath ?? base, ...parts].join('/')),
+  parse: (value) => ({ fsPath: value, path: value, scheme: '', toString: () => value }),
+}
+const disposable = () => ({ dispose() {} })
+export const window = {
+  showErrorMessage: (message, ...rest) => { record('showErrorMessage', [message, ...rest]); return Promise.resolve(undefined) },
+  showInformationMessage: (message, ...rest) => { record('showInformationMessage', [message, ...rest]); return Promise.resolve(state.infoAnswer) },
+  showWarningMessage: (message, ...rest) => { record('showWarningMessage', [message, ...rest]); return Promise.resolve(state.warningAnswer) },
+  showInputBox: (options) => { record('showInputBox', [options]); return Promise.resolve(state.input.shift()) },
+  showQuickPick: (items) => { record('showQuickPick', [items]); return Promise.resolve(state.quickPick) },
+  showOpenDialog: (options) => { record('showOpenDialog', [options]); return Promise.resolve(state.openDialog) },
+  withProgress: async (options, task) => { record('withProgress', [options]); return await task({ report: () => {} }, { isCancellationRequested: false, onCancellationRequested: () => disposable() }) },
+  createOutputChannel: (name) => { record('createOutputChannel', [name]); return { append: () => {}, appendLine: () => {}, show: () => {}, dispose: () => {} } },
+  createStatusBarItem: (alignment, priority) => { record('createStatusBarItem', [alignment, priority]); return { text: '', tooltip: '', command: undefined, show: () => {}, hide: () => {}, dispose: () => {} } },
+  createTreeView: (id, options) => {
+    record('createTreeView', [id, options])
+    // 树视图的可见性契约：宿主靠它判断「用户点了 activity bar 图标」。
+    return {
+      id,
+      visible: state.treeViewVisible,
+      onDidChangeVisibility: (listener) => { state.treeVisibilityListeners.push(listener); return { dispose: () => { state.treeVisibilityListeners = state.treeVisibilityListeners.filter((l) => l !== listener) } } },
+      dispose: () => {},
+    }
+  },
+  /** Test helper: simulate the user clicking the activity bar icon. */
+  __showTreeView: () => { state.treeViewVisible = true; for (const listener of [...state.treeVisibilityListeners]) listener({ visible: true }) },
+  createTextEditorDecorationType: () => disposable(),
+  registerWebviewViewProvider: (id, provider) => { record('registerWebviewViewProvider', [id, provider]); return disposable() },
+  registerTreeDataProvider: (id, provider) => { record('registerTreeDataProvider', [id, provider]); return disposable() },
+  activeTextEditor: undefined,
+  visibleTextEditors: [],
+  terminals: [],
+  createTerminal: () => ({ sendText: () => {}, show: () => {}, dispose: () => {} }),
+}
+export const workspace = {
+  workspaceFolders: [{ uri: Uri.file('/ws'), name: 'ws', index: 0 }],
+  getConfiguration: (section) => ({
+    get: (key, fallback) => { const value = state.config[section + '.' + key] ?? state.config[key]; return value === undefined ? fallback : value },
+    has: (key) => key in state.config,
+    inspect: (key) => ({ key: section + '.' + key, globalValue: state.config[section + '.' + key], workspaceValue: undefined, workspaceFolderValue: undefined, defaultValue: undefined }),
+    update: async (key, value) => { state.config[key] = value; state.config[section + '.' + key] = value; record('config.update', [key, value]) },
+  }),
+  onDidChangeConfiguration: () => disposable(),
+  onDidChangeWorkspaceFolders: () => disposable(),
+  onDidSaveTextDocument: () => disposable(),
+  openTextDocument: async (uri) => ({ uri, getText: () => '', fileName: uri.fsPath ?? String(uri) }),
+  findFiles: async (include) => { record('findFiles', [include]); return [] },
+  fs: {
+    readFile: async () => new Uint8Array(),
+    writeFile: async (uri) => record('fs.writeFile', [uri]),
+    createDirectory: async () => {},
+    stat: async () => ({ isDirectory: () => true }),
+  },
+  asRelativePath: (value) => String(value),
+  createFileSystemWatcher: () => ({ onDidChange: () => disposable(), onDidCreate: () => disposable(), onDidDelete: () => disposable(), dispose: () => {} }),
+}
+export const commands = {
+  registerCommand: (id, handler) => { record('registerCommand', [id]); state.commands[id] = handler; return disposable() },
+  registerTextEditorCommand: (id) => { record('registerCommand', [id]); return disposable() },
+  executeCommand: async (id, ...args) => { record('executeCommand', [id, ...args]); return undefined },
+}
+export const languages = { registerHoverProvider: () => disposable() }
+export const extensions = { getExtension: () => undefined, all: [] }
+export const tasks = { registerTaskProvider: () => disposable() }
+`
+  },
+}
+/** Legacy assertions resolve fixtures from `process.cwd()`; keep per-project cwd. */
+const cwdEnv = (path: string) => ({ BROCA_TEST_PROJECT_ROOT: fromHere(path) })
+
+export default defineConfig({
+  test: {
+    setupFiles,
+    projects: [
+      {
+        test: {
+          name: 'protocol',
+          root: fromHere('./packages/protocol/'),
+          include: ['src/**/*.test.ts'],
+          environment: 'node',
+          setupFiles,
+          env: cwdEnv('./packages/protocol/'),
+          clearMocks: true,
+        },
+      },
+      {
+        plugins: [vue()],
+        test: {
+          name: 'ui',
+          root: fromHere('./packages/ui/'),
+          include: ['src/**/*.test.ts'],
+          environment: 'jsdom',
+          css: true,
+          setupFiles,
+          env: cwdEnv('./packages/ui/'),
+          clearMocks: true,
+        },
+      },
+      {
+        plugins: [vue()],
+        test: {
+          name: 'features',
+          root: fromHere('./packages/features/'),
+          include: ['src/**/*.test.ts'],
+          environment: 'jsdom',
+          css: true,
+          setupFiles,
+          env: cwdEnv('./packages/features/'),
+          clearMocks: true,
+        },
+      },
+      {
+        plugins: [vue()],
+        resolve: {
+          alias: { '@': fromHere('./broca-web/frontend/src') },
+        },
+        test: {
+          name: 'web',
+          root: fromHere('./broca-web/frontend/'),
+          include: ['src/**/*.test.ts'],
+          exclude: ['e2e/visual/**', '**/node_modules/**', '**/dist/**'],
+          environment: 'jsdom',
+          globals: true,
+          setupFiles,
+          env: cwdEnv('./broca-web/frontend/'),
+          deps: { inline: ['msw'] },
+          clearMocks: true,
+        },
+      },
+      {
+        // `vue()` is needed by `dialogs.wiring.test.ts`, which wires the *real*
+        // shared store (`@broca/features`) to the VS Code Realtime adapter — that
+        // import graph pulls `.vue` SFCs. SFC mounting is still not done here.
+        plugins: [vscodeStubPlugin, vue()],
+        test: {
+          name: 'vscode',
+          root: fromHere('./broca-vscode/'),
+          include: ['src/**/*.test.ts'],
+          environment: 'jsdom',
+          setupFiles,
+          env: cwdEnv('./broca-vscode/'),
+          clearMocks: true,
+        },
+      },
+      {
+        test: {
+          name: 'guards',
+          root: fromHere('./'),
+          include: ['scripts/frontend/__tests__/**/*.test.mjs'],
+          environment: 'node',
+          setupFiles,
+          env: cwdEnv('./'),
+          clearMocks: true,
+        },
+      },
+    ],
+    coverage: {
+      provider: 'v8',
+      reporter: ['text', 'json-summary', 'html'],
+      reportsDirectory: './coverage',
+      include: [
+        'packages/protocol/src/**/*.ts',
+        'packages/ui/src/**/*.{ts,vue}',
+        'packages/features/src/**/*.{ts,vue}',
+        'broca-web/frontend/src/**/*.{ts,vue}',
+        'broca-vscode/src/**/*.{ts,vue}',
+      ],
+      exclude: ['**/*.test.ts', '**/*.spec.ts', '**/*.d.ts', '**/node_modules/**', '**/dist/**'],
+      // Task 5.1 AC. `pnpm verify:coverage` enforces these. Review R3.4 (Phase 5
+      // Critical#2): the user chose the "add tests" route, so the backfill in
+      // R3.4 made every package pass with the ORIGINAL thresholds -- they were
+      // never lowered, and `verify:all` still runs without coverage (CI reports
+      // it as a non-blocking artifact instead).
+      thresholds: {
+        'packages/protocol/src/**': { lines: 70, statements: 70, functions: 70, branches: 70 },
+        'packages/ui/src/**': { lines: 70, statements: 70, functions: 70, branches: 70 },
+        'packages/features/src/**': { lines: 70, statements: 70, functions: 70, branches: 70 },
+        'broca-web/frontend/src/**': { lines: 50, statements: 50, functions: 50, branches: 50 },
+        'broca-vscode/src/**': { lines: 50, statements: 50, functions: 50, branches: 50 },
+      },
+    },
+  },
+})

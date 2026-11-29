@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["src/webview/src/**/*.ts", "src/webview/src/**/*.vue", "src/webview/src/**/*.d.ts"],
+  "exclude": ["src/webview/src/**/*.test.ts"]
+}

@@ -1,279 +1,461 @@
 <script setup lang="ts">
-import { ref, nextTick, onMounted, onUnmounted } from 'vue'
-import { useChatStore } from './stores/chat'
-import AgentSidebar from './components/AgentSidebar.vue'
-import ChatMessageList from './components/ChatMessageList.vue'
-import ChatInput from './components/ChatInput.vue'
-import ChatInfoSidebar from './components/ChatInfoSidebar.vue'
-import PermissionDialog from './components/PermissionDialog.vue'
-import AgentQueryDialog from './components/AgentQueryDialog.vue'
-import RunnerStatusBar from './components/RunnerStatusBar.vue'
-import LoadingOverlay from './components/LoadingOverlay.vue'
-import ErrorToast from './components/ErrorToast.vue'
-import TaskPage from './components/TaskPage.vue'
-import JobPage from './components/JobPage.vue'
-import ChatSearchDialog from './components/ChatSearchDialog.vue'
-import { postMessage } from './api/vscode'
+/**
+ * Task 4.2 — thin VS Code chat shell.
+ * All domain state and UI come from @broca/features; only host actions
+ * (diff/editor/undo/crew panel) are injected through slots and events.
+ */
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { UiButton, UiConfirmHost, UiToastHost } from '@broca/ui'
+import type { CreateSessionParams, Message, SessionStats } from '@broca/protocol'
+import {
+  AgentConfigDialog,
+  AgentQueryDialog,
+  AgentSidebar,
+  BrocaNavigationKey,
+  ChatInfoSidebar,
+  ChatSearchDialog,
+  ChatWorkspace,
+  CreateTaskDialog,
+  DiffDialog,
+  JobDetailScreen,
+  JobListScreen,
+  PermissionDialog,
+  SessionDrawerScreen,
+  SettingsWorkspace,
+  TaskDetailScreen,
+  TaskListScreen,
+  resetNavigationHooks,
+  setNavigationHooks,
+  useAgentStore,
+  useChatShell,
+  useChatStore,
+  useJobWorkspace,
+  usePlatform,
+  useSessionStore,
+  useSettingsWorkspace,
+  useTaskWorkspace,
+  type NavigationPort,
+} from '@broca/features'
+import { saveConnectionConfig } from './platform/localConfig'
+import { getInitialData, postMessage } from './platform/vscodeApi'
+import { isWebviewScreen } from './platform/navigation'
+import type { WebviewScreen } from './platform/navigation'
+import { goToShellScreen } from './shell/navTargets'
+import { isChatMounted, isSessionDrawerOpen } from './shell/screenLayout'
 
-const chatStore = useChatStore()
+const platform = usePlatform()
+const chat = useChatStore()
+const agents = useAgentStore()
+const sessions = useSessionStore()
+const navigation = inject<NavigationPort | null>(BrocaNavigationKey, null)
 
-// 页面管理: 'chat' | 'tasks' | 'jobs'
-const currentPage = ref('chat')
-
-function navigate(page: string) {
-  currentPage.value = page
+const initial = getInitialData()
+const activeSessionId = ref(initial?.sessionId ?? '')
+/**
+ * 切换「当前会话」并上行通知宿主。
+ *
+ * 宿主需要知道用户在看哪个会话：它据此把「上次打开的会话」写进 globalState
+ * （点 activity bar 图标时默认回到这里），并同步面板标题。抽屉里切会话只改
+ * webview 本地状态，因此必须显式上行一次。
+ */
+function setActiveSession(sessionId: string): void {
+  const next = sessionId.trim()
+  if (!next || next === activeSessionId.value) return
+  activeSessionId.value = next
+  postMessage({ type: 'sessionChanged', payload: { sessionId: next } })
 }
 
-function goBack() {
-  currentPage.value = 'chat'
-}
+setNavigationHooks({
+  sessionId: () => activeSessionId.value,
+  navigate: (path) => {
+    const matched = /[?&]session_id=([^&]+)/.exec(path)
+    if (matched) setActiveSession(decodeURIComponent(matched[1]))
+  },
+  viewportWidth: () => window.innerWidth,
+  onResize: (handler) => {
+    window.addEventListener('resize', handler)
+    return () => window.removeEventListener('resize', handler)
+  },
+})
 
-// ==================== Search dialog ====================
-const searchDialogVisible = ref(false)
-const searchDialogRef = ref<InstanceType<typeof ChatSearchDialog>>()
+/**
+ * 当前屏幕（`WebviewScreen`）。
+ *
+ * 用 `isWebviewScreen` 收窄而不是裸断言：导航端口的 `screen` 是 `string`
+ * （协议层不知道这个 webview 能渲染哪些屏），未知值退化成 `chat`，同时让
+ * `isChatMounted` / `isSessionDrawerOpen` 拿到的是枚举类型而不是 `string`
+ * （`*.vue` 此前不在 webview 的 tsc 里，这两处类型错误一直没被检查到）。
+ */
+const screen = computed<WebviewScreen>(() => {
+  const current = navigation?.current.screen ?? 'chat'
+  return isWebviewScreen(current) ? current : 'chat'
+})
+/**
+ * 会话管理抽屉是「聊天页之上的一层」（对齐 Web 的 `/chat/:id?drawer=sessions`）。
+ *
+ * 两个派生量都只从 `screen` 推导，避免出现「抽屉关了但屏幕还停在 sessionDrawer」
+ * 这类中间态（那会让聊天页整块空白）：
+ *   - `chatMounted`：抽屉打开时 chat **保持挂载**（内容/滚动/草稿都在）；
+ *   - `drawerVisible`：屏幕是 `sessionDrawer` 即抽屉可见。
+ */
+const chatMounted = computed(() => isChatMounted(screen.value))
+const drawerVisible = computed(() => isSessionDrawerOpen(screen.value))
+const currentSession = computed(() => sessions.sessions.find((item) => item.session_id === chat.sessionId) ?? null)
+/** 消息统计（VS Code 目前不统计，保持 null 与 Web 的 `undefined` 同义）。 */
+const sessionStats = computed<SessionStats | null>(() => null)
+/**
+ * 聊天屏的绑定层（与 Web 共用，对齐 crew 的 `useCrewWorkspace`）。
+ *
+ * 附件上传 / ASR / 草稿存储 / `@`#`/` 补全 / 发送 / 撤销 / 侧栏 / 各对话框状态
+ * 全部由它派生 —— 此前两端各写一份，出过「漏传 asr/attachmentAdapter/draftStorage」
+ * 与「连接状态没接上导致输入框永远显示停止」这类只有一端正确的偏差。
+ * 平台差异只剩 `onNavigate`（shell 屏幕）与 `onPreviewFile`（宿主打开文件）。
+ */
+const shell = useChatShell({
+  session: currentSession,
+  stats: sessionStats,
+  flush: true,
+  // 整个 `NavigationRef` 原样交给导航端口：只取 `screen` 会丢掉 `params`
+  // （共享屏幕的「切换会话」会带 `{ source, session_id }`）。
+  onNavigate: (ref) => {
+    navigation?.navigate(ref)
+  },
+  onPreviewFile: (file) => {
+    if (file.path) {
+      void platform.hostBridge?.openFile(file.path)
+      return
+    }
+    if (file.url) void platform.hostBridge?.openFile(file.url)
+  },
+})
+/** 需要 `v-model` 的对话框可见性：解构出来才是可写的顶层 ref（Vue 只解包顶层 ref）。 */
+const { searchVisible, diffVisible, agentConfigVisible } = shell
 
-function handleOpenSearch() {
-  searchDialogVisible.value = true
-  nextTick(() => {
-    searchDialogRef.value?.open()
-  })
-}
-
-function handleCloseSearch() {
-  searchDialogVisible.value = false
-}
+/**
+ * 设置屏的绑定层（与 Web `views/Settings.vue`、独立设置面板 `ConfigApp.vue` 共用）。
+ *
+ * 面板/字段映射/保存分支全在 `useSettingsWorkspace` 里；这里只注入平台差异：
+ *   - `active`：面板长驻，切进设置屏时补拉一次配置（此前只在面板启动时拉过一次，
+ *     在别处改过配置后回来看到的是旧值）；
+ *   - `displayMode` / `onDisplayModeChange`：显示模式的权威状态在 chat store
+ *     （它决定拉「明细消息」还是「精简 turn」），设置页只做代理；
+ *   - `onClientPreferences`：连接地址写进扩展的 `broca.*` 设置。
+ */
+const settingsWorkspace = useSettingsWorkspace({
+  active: () => screen.value === 'settings',
+  displayMode: () => chat.displayMode,
+  sessionId: () => chat.sessionId,
+  serverUrl: () => initial?.serverUrl ?? '',
+  wsUrl: () => initial?.wsUrl ?? '',
+  onDisplayModeChange: (mode) => chat.setDisplayMode(mode),
+  onClientPreferences: async (prefs) => {
+    if (prefs.serverUrl === undefined && prefs.wsUrl === undefined) return
+    try {
+      await saveConnectionConfig({ serverUrl: prefs.serverUrl ?? '', wsUrl: prefs.wsUrl ?? '' })
+    } catch (error) {
+      // 文案由宿主给（写 IDE 配置失败 ≠ 显示模式保存失败），本层负责「失败不报成功」。
+      throw new Error(`连接地址保存失败：${error instanceof Error ? error.message : String(error)}`)
+    }
+  },
+  onNavigate: () => {
+    navigation?.back()
+  },
+})
 
 onMounted(() => {
-  chatStore.init()
+  chat.init()
+  if (activeSessionId.value) void chat.autoConnectAndSubscribe(initial?.executionId)
+  void sessions.fetchSessions()
 })
 
-onUnmounted(() => {
-  // cleanup
+onBeforeUnmount(() => {
+  chat.cleanup()
+  resetNavigationHooks()
 })
+
+function goBack(): void {
+  navigation?.back()
+}
+
+/** 关闭会话抽屉：屏幕回退一层（`drawerVisible` 由屏幕推导，不能本地置 false）。 */
+function closeDrawer(): void {
+  navigation?.back()
+}
+
+async function selectSession(sessionId: string): Promise<void> {
+  setActiveSession(sessionId)
+  goBack()
+  // 不在这里 `chat.autoConnectAndSubscribe()`：宿主收到 `sessionChanged` 后会在同一列
+  // **新开该会话的面板并关掉本面板**（面板 ↔ 会话 1:1，见 extension/sessionSwitch.ts），
+  // 新面板会用新会话 id 完整初始化（socket / 历史 / workspace）。在这里重连只会对着
+  // 即将销毁的旧面板白跑一遍（还会把旧会话的历史拉回来）。
+}
+
+/**
+ * 双击会话卡片：在**当前编辑器的同一列新开一个 tab**承载该会话（不分屏）。
+ *
+ * 与 `selectSession` 的区别只在宿主动作，所以这里不改 `activeSessionId`（本面板仍然
+ * 属于当前会话，新 tab 用目标会话 id 自己完整初始化，也不会被 `sessionChanged` 换掉）。
+ *
+ * 但抽屉必须收起：新 tab 一开就抢走焦点，用户已经离开抽屉；若本面板的抽屉留着，
+ * 关掉新 tab / 切回本 tab 时看到的是「抽屉还开着」，像是双击没生效（回归：
+ * 「双击打开新 session，管理页抽屉没收起来」）。紧随宿主动作收起抽屉，本面板回到
+ * 自己的会话聊天页。Web 端不同：新标签页在后台打开、当前标签页仍是抽屉，可继续挑。
+ *
+ * 注意：真正让「抽屉关不掉」的根因**不在**这一行 —— 打开抽屉时端口曾被两条接线
+ * 路径各调一次（`navigate` 事件 + 注入端口），历史栈里留下两份 `sessionDrawer`，
+ * 于是这里的单次 `back()` 只弹掉重复项。修复见
+ * `platform/navigation.ts` 的 `navigate()` 幂等（回归测试：
+ * `platform/navigation.test.ts`）。改动这里之前先确认那次 `back()` 真的能退屏。
+ */
+function openSessionInNewPanel(sessionId: string): void {
+  const next = sessionId.trim()
+  if (!next) return
+  postMessage({ type: 'openChat', payload: { sessionId: next, newPanel: true } })
+  closeDrawer()
+}
+
+/**
+ * 「创建」弹窗提交：走共享 slice 真实创建会话。普通会话直接切到新会话，
+ * Agent 编排会话留在会话管理页（对齐 main 分支 web 的创建行为）。
+ */
+async function createFromDrawer(params: CreateSessionParams): Promise<void> {
+  const created = await sessions.createSession(params)
+  const id =
+    created && typeof created === 'object' && 'session_id' in created
+      ? String((created as { session_id: string }).session_id)
+      : ''
+  if (id && (params.category ?? 'normal') === 'normal') await selectSession(id)
+  else await sessions.fetchSessions()
+}
+
+const taskCreateOpen = ref(false)
+
+/**
+ * 任务 / Job 屏的绑定层（与 Web 同一份 `useTaskWorkspace` / `useJobWorkspace`）。
+ *
+ * 宿主只提供「屏幕参数从哪来」（`navigation.current.params`）和「离开详情去哪」
+ * （`goBack()`）；筛选后重拉、会话筛选、进屏刷新都在 composable 里 —— 此前这里
+ * 少了「筛选变化 → 重新请求」的 watch，状态筛选点了列表不动，侧栏入口也不带
+ * `session_id`，与 Web 端行为不一致。
+ */
+const taskWorkspace = useTaskWorkspace({
+  params: () => navigation?.current.params ?? {},
+  active: () => screen.value === 'tasks' || screen.value === 'taskDetail',
+  commentAuthor: 'vscode-user',
+  onClosed: () => goBack(),
+  onDeleted: () => goBack(),
+})
+
+const jobWorkspace = useJobWorkspace({
+  params: () => navigation?.current.params ?? {},
+  active: () => screen.value === 'jobs' || screen.value === 'jobDetail',
+  onClosed: () => goBack(),
+  onDeleted: () => goBack(),
+})
+
+/** Critical#4: the list row emits `open`; load the detail the drawer renders. */
+function openTaskDetail(taskId: string): void {
+  void taskWorkspace.openTask(taskId)
+}
+
+function openJobDetail(jobId: string): void {
+  void jobWorkspace.openJob(jobId)
+}
+
+async function createTask(payload: { name: string; description: string }): Promise<void> {
+  await taskWorkspace.createTask(payload)
+  taskCreateOpen.value = false
+}
+
+/**
+ * 编排管理在 VS Code 是独立面板（`crew.html`，与 Web `/crews` 同一套共享实现），
+ * 聊天面板不再内嵌一份 crew 屏幕 —— 避免两处 UI 各自演进（Phase 4.3）。
+ */
+function openCrewPanel(): void {
+  postMessage({ type: 'openCrewPanel', payload: { sessionId: chat.sessionId } })
+}
 </script>
 
 <template>
-  <div class="app-container">
-    <!-- Chat View -->
-    <div v-if="currentPage === 'chat'" class="chat-container">
-      <!-- Loading Overlay -->
-      <LoadingOverlay :visible="chatStore.loading" />
-
-      <!-- Runner Status Bar -->
-      <RunnerStatusBar @open-search="handleOpenSearch" />
-
-      <!-- Search Dialog -->
-      <ChatSearchDialog ref="searchDialogRef" v-model:visible="searchDialogVisible" @close="handleCloseSearch" />
-
-      <!-- Main Content Area: Three-Column Layout -->
-      <div class="chat-body">
-        <!-- Left Sidebar: Agents -->
-        <AgentSidebar v-if="chatStore.showLeftSidebar" />
-
-        <!-- Center: Messages + Input -->
-        <div class="chat-center">
-          <div class="chat-messages-area">
-            <ChatMessageList />
-          </div>
-          <!-- Agent orchestration: read-only banner instead of ChatInput -->
-          <div v-if="chatStore.isAgentOrchestration" class="orchestration-readonly-bar">
-            <div class="orchestration-readonly-content">
-              <span class="orchestration-readonly-icon">⚡</span>
-              <div class="orchestration-readonly-text">
-                <div class="orchestration-readonly-title">Agent 编排会话</div>
-                <div class="orchestration-readonly-desc">此会话为只读模式，聊天仅用于查看执行日志</div>
-              </div>
-              <button class="orchestration-readonly-btn" @click="postMessage({ type: 'openCrewPanel' })">
-                查看编排
-              </button>
-            </div>
-          </div>
-          <ChatInput v-else />
+  <div class="broca-vscode-chat">
+    <!-- 所有 props/事件都来自共享绑定层 `useChatShell`（与 Web 同一份） -->
+    <ChatWorkspace v-if="chatMounted" v-bind="shell.props" v-on="shell.handlers">
+      <template #banner>
+        <div v-if="chat.isAgentOrchestration" class="vscode-readonly-banner">
+          <span>⚡ Agent 编排会话（只读）</span>
+          <button type="button" @click="openCrewPanel">查看编排</button>
         </div>
+      </template>
 
-        <!-- Right Sidebar: Info -->
-        <ChatInfoSidebar v-if="chatStore.showRightSidebar" @navigate="navigate" />
-      </div>
+      <template #left>
+        <AgentSidebar
+          :agents="agents.agents"
+          :visible-ids="agents.visibleAgentIds"
+          :current-agent-id="agents.currentAgentId"
+          :mobile="shell.isMobile"
+          @toggle="agents.toggleAgentVisibility"
+          @stop="(id) => chat.sendAbort(id)"
+          @close="shell.handlers.toggleLeftSidebar()"
+          @configure="(agent) => shell.openAgentConfig(agent.agent_id)"
+        />
+      </template>
 
-      <!-- Error Toast -->
-      <ErrorToast />
+      <template #right>
+        <ChatInfoSidebar
+          :session="currentSession ?? undefined"
+          :stats="sessionStats"
+          :mobile="shell.isMobile"
+          @navigate="(target) => goToShellScreen(navigation, target, { session_id: chat.sessionId })"
+        />
+      </template>
 
-      <!-- Dialogs -->
-      <PermissionDialog />
-      <AgentQueryDialog />
+      <template #dialogs>
+        <PermissionDialog
+          :visible="chat.permissionDialog.visible"
+          :message="chat.permissionDialog.message"
+          :request-type="chat.permissionDialog.requestType"
+          :request-id="chat.permissionDialog.requestId"
+          :sender-id="chat.permissionDialog.senderId"
+          :mobile="shell.isMobile"
+          @update:visible="chat.permissionDialog.visible = $event"
+          @respond="shell.respondPermission"
+        />
+        <AgentQueryDialog
+          :visible="chat.agentQueryDialog.visible"
+          :question="chat.agentQueryDialog.question"
+          :options="chat.agentQueryDialog.options"
+          :request-id="chat.agentQueryDialog.requestId"
+          :mobile="shell.isMobile"
+          @update:visible="chat.agentQueryDialog.visible = $event"
+          @answer="shell.respondUserAnswer"
+        />
+        <ChatSearchDialog
+          v-model:visible="searchVisible"
+          :session-id="chat.sessionId"
+          :agents="agents.agents"
+          :mobile="shell.isMobile"
+        />
+        <DiffDialog
+          v-model="diffVisible"
+          :session-id="chat.sessionId"
+          :turn-id="shell.diffTurnId"
+          :file-path="shell.diffFilePath"
+        />
+      </template>
+    </ChatWorkspace>
+
+    <div v-else-if="screen === 'settings'" class="broca-vscode-pane">
+      <SettingsWorkspace
+        v-bind="settingsWorkspace.workspaceProps"
+        v-on="settingsWorkspace.workspaceHandlers"
+      ></SettingsWorkspace>
     </div>
 
-    <!-- Task Management Page -->
-    <div v-else-if="currentPage === 'tasks'" class="sub-page">
-      <div class="sub-page-bar">
-        <button class="back-btn" @click="goBack">← 返回聊天</button>
-      </div>
-      <TaskPage :session-id="chatStore.sessionId" />
+    <div v-if="screen === 'tasks' || screen === 'taskDetail'" class="broca-vscode-pane">
+      <TaskListScreen
+        v-bind="taskWorkspace.listProps"
+        v-on="taskWorkspace.listHandlers"
+        @open="openTaskDetail"
+        @edit="openTaskDetail"
+        @create="taskCreateOpen = true"
+      >
+        <template #header-actions>
+          <UiButton size="small" data-testid="tasks-back" @click="goBack()">← 聊天</UiButton>
+        </template>
+      </TaskListScreen>
+      <TaskDetailScreen
+        :visible="screen === 'taskDetail'"
+        :detail="taskWorkspace.detailProps.detail"
+        :loading="taskWorkspace.detailProps.loading"
+        v-on="taskWorkspace.detailHandlers"
+        @open-child="openTaskDetail"
+      />
     </div>
+    <div v-if="screen === 'jobs' || screen === 'jobDetail'" class="broca-vscode-pane">
+      <JobListScreen v-bind="jobWorkspace.listProps" v-on="jobWorkspace.listHandlers" @open="openJobDetail">
+        <template #header-actions>
+          <UiButton size="small" data-testid="jobs-back" @click="goBack()">← 聊天</UiButton>
+        </template>
+      </JobListScreen>
+      <JobDetailScreen
+        :visible="screen === 'jobDetail'"
+        :detail="jobWorkspace.detailProps.detail"
+        :loading="jobWorkspace.detailProps.loading"
+        :executing="jobWorkspace.store.isExecuting(jobWorkspace.store.selectedJobId ?? '')"
+        v-on="jobWorkspace.detailHandlers"
+      />
+    </div>
+    <CreateTaskDialog v-model:visible="taskCreateOpen" @create="createTask" />
 
-    <!-- Job Management Page -->
-    <div v-else-if="currentPage === 'jobs'" class="sub-page">
-      <div class="sub-page-bar">
-        <button class="back-btn" @click="goBack">← 返回聊天</button>
-      </div>
-      <JobPage :session-id="chatStore.sessionId" />
-    </div>
+    <!-- 会话管理抽屉：始终挂载（对齐 Web 的 `<SessionDrawerScreen :visible="drawerOpen">`），
+         只由 `drawerVisible`（← `screen`）控制显隐，关闭时才有过渡动画。 -->
+    <SessionDrawerScreen
+      :visible="drawerVisible"
+      :sessions="sessions.sessions"
+      :selected-ids="sessions.selectedSessions"
+      :keyword="sessions.searchKeyword"
+      :creating="sessions.creating"
+      @update:keyword="sessions.setSearchKeyword"
+      @create="createFromDrawer"
+      @refresh="() => void sessions.refresh()"
+      @poll="() => void sessions.pollRunnerStatuses()"
+      @select="selectSession"
+      @open-in-new="openSessionInNewPanel"
+      @remove="sessions.deleteSession"
+      @close="closeDrawer"
+    />
+
+    <AgentConfigDialog
+      v-if="agentConfigVisible"
+      :visible="agentConfigVisible"
+      :session-id="chat.sessionId"
+      :agent-id="shell.agentConfigId"
+      :agent-name="shell.agentConfigName"
+      @update:visible="agentConfigVisible = $event"
+      @save="shell.saveAgentConfig"
+    />
+
+    <!-- Shared overlay hosts: toasts (HTTP/feedback errors) and confirm dialogs (undo). -->
+    <UiToastHost />
+    <UiConfirmHost />
   </div>
 </template>
 
 <style>
-* {
-  margin: 0;
-  padding: 0;
-  box-sizing: border-box;
-}
+/* 文档层（html/body/#app 的 margin/padding/底色）见 `shell/documentShell.css`：
+ * 必须与 config / crew 两个入口共用同一份，否则各自漂移又会长出「两侧黑边」。 */
 
-html,
-body {
-  height: 100%;
-  overflow: hidden;
-  font-family: var(--font-family);
-  font-size: var(--font-size);
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-}
-
-#app {
-  height: 100%;
-}
-
-.app-container {
-  height: 100%;
+/* 宿主容器必须撑满 webview 视口（对齐 Web 版 `h-[100dvh] flex flex-col overflow-hidden`）。
+ * 原先只有 `min-height: 100%`：容器高度由内容决定 → 聊天屏拿不到确定高度，
+ * `.broca-message-list` 的 `overflow-y: auto` 永远不生效（整页滚动），
+ * 结果是输入框被顶到折叠线以外看不见、上拉翻页（scrollTop 触发的 `loadMore`）也打不开。 */
+.broca-vscode-chat {
   display: flex;
   flex-direction: column;
-}
-
-.chat-container {
-  display: flex;
-  flex-direction: column;
-  height: 100vh;
+  height: 100%;
   overflow: hidden;
+  background: var(--broca-color-bg, #f9fafb);
 }
-
-.chat-body {
-  display: flex;
-  flex: 1;
-  overflow: hidden;
+/* 聊天屏自己内部滚动（三栏 + 底部输入框固定），其余屏交给下面的一层滚动容器。
+ * 页面留白（padding）必须自己给：Web 端各页由 `.broca-view` 负责 `--broca-space-3`，
+ * 而 VS Code 这边以前是「VS Code 注入的 `body { padding: 0 20px }` 顺手给的」——
+ * 文档层为了修两侧黑边把 body padding 清零了，这里必须补回来，否则任务/Job/设置页
+ * 的标题会贴到面板边缘。 */
+.broca-vscode-chat > .broca-chat-workspace {
+  flex: 1 1 auto;
   min-height: 0;
 }
-
-.chat-center {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  min-width: 0;
-}
-
-.chat-messages-area {
-  flex: 1;
+.broca-vscode-pane {
+  flex: 1 1 auto;
   min-height: 0;
+  overflow-y: auto;
+  padding: var(--broca-space-3);
 }
-
-/* Agent orchestration read-only banner */
-.orchestration-readonly-bar {
-  flex-shrink: 0;
-  padding: 12px 16px;
-  border-top: 1px solid var(--border-color, #333);
-  background: var(--vscode-editor-background, #1e1e1e);
-}
-
-.orchestration-readonly-content {
+.vscode-readonly-banner {
   display: flex;
+  gap: var(--broca-space-2);
   align-items: center;
-  gap: 10px;
-}
-
-.orchestration-readonly-icon {
-  font-size: 20px;
-  flex-shrink: 0;
-}
-
-.orchestration-readonly-text {
-  flex: 1;
-  min-width: 0;
-}
-
-.orchestration-readonly-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--vscode-editor-foreground, #cccccc);
-}
-
-.orchestration-readonly-desc {
-  font-size: 11px;
-  color: var(--vscode-descriptionForeground, #888);
-  margin-top: 2px;
-}
-
-.orchestration-readonly-btn {
-  flex-shrink: 0;
-  padding: 6px 14px;
-  background: var(--vscode-button-background, #007acc);
-  color: var(--vscode-button-foreground, #fff);
-  border: none;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.orchestration-readonly-btn:hover {
-  background: var(--vscode-button-hoverBackground, #005a9e);
-}
-
-/* Sub-page (Task / Job management) */
-.sub-page {
-  height: 100vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.sub-page-bar {
-  display: flex;
-  align-items: center;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-secondary);
-  flex-shrink: 0;
-}
-
-.back-btn {
-  background: none;
-  border: 1px solid var(--border-color);
-  color: var(--text-primary);
-  padding: 4px 12px;
-  border-radius: 4px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.back-btn:hover {
-  background: var(--bg-tertiary);
-}
-
-/* Scrollbar styling */
-::-webkit-scrollbar {
-  width: 8px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-bg);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-hover-bg);
+  padding: var(--broca-space-2);
 }
 </style>

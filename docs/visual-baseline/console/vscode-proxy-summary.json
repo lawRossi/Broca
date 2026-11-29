@@ -1,0 +1,157 @@
+{
+  "generatedBy": "playwright console/pageerror listeners (webview style proxy)",
+  "total": 15,
+  "withErrors": 0,
+  "entries": [
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "vscode",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "vscode",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "vscode",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "vscode",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "vscode",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "vscode",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "vscode",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "vscode",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "vscode",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "vscode",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "vscode",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "vscode",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "vscode",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "vscode",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "vscode",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    }
+  ]
+}

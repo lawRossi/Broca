@@ -1,0 +1,75 @@
+{
+  "generatedBy": "playwright + @axe-core/playwright",
+  "results": [
+    {
+      "page": "chat",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "chat",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "config",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "config",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "crew",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "crew",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "settings",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "settings",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "session-drawer",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "session-drawer",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    }
+  ]
+}

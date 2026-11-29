@@ -1,0 +1,62 @@
+/*
+ * Semantic design tokens shared by Web and VS Code webview.
+ * This file only provides defaults; themes override the same names.
+ * Names are generated/checked against tokens.ts by scripts/frontend/verify-ui-tokens.mjs.
+ */
+:root {
+  color-scheme: light;
+
+  /* surfaces and text */
+  --broca-color-bg: #f5f7fa;
+  --broca-color-surface: #ffffff;
+  --broca-color-surface-raised: #f5f7fa;
+  --broca-color-fg: #303133;
+  --broca-color-fg-muted: #909399;
+  --broca-color-border: #e4e7ed;
+  --broca-color-focus: #409eff;
+  --broca-color-overlay: rgba(15, 23, 42, 0.45);
+  --broca-color-code-bg: #f5f7fa;
+
+  /* accents */
+  --broca-color-primary: #409eff;
+  --broca-color-primary-strong: #1c6bb0;
+  --broca-color-primary-soft: #ecf5ff;
+  --broca-color-primary-contrast: #ffffff;
+  --broca-color-success: #67c23a;
+  --broca-color-warning: #e6a23c;
+  --broca-color-danger: #f56c6c;
+  --broca-color-info: #909399;
+
+  /* typography */
+  --broca-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --broca-font-mono: 'SF Mono', Monaco, Inconsolata, 'Roboto Mono', monospace;
+  --broca-text-xs: 0.75rem;
+  --broca-text-sm: 0.875rem;
+  --broca-text-base: 1rem;
+  --broca-text-lg: 1.125rem;
+  --broca-text-xl: 1.25rem;
+  --broca-font-normal: 400;
+  --broca-font-medium: 500;
+  --broca-font-semibold: 600;
+
+  /* geometry */
+  --broca-space-1: 0.25rem;
+  --broca-space-2: 0.5rem;
+  --broca-space-3: 0.75rem;
+  --broca-space-4: 1rem;
+  --broca-space-6: 1.5rem;
+  --broca-space-8: 2rem;
+  --broca-radius-sm: 2px;
+  --broca-radius-md: 4px;
+  --broca-radius-lg: 8px;
+  --broca-radius-full: 9999px;
+  --broca-touch-min: 32px;
+  --broca-focus-ring: 0 0 0 2px var(--broca-color-surface), 0 0 0 4px var(--broca-color-focus);
+
+  /* elevation and motion */
+  --broca-shadow-sm: 0 1px 2px 0 rgba(0, 0, 0, 0.08);
+  --broca-shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.12);
+  --broca-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.16);
+  --broca-transition-fast: 150ms ease-in-out;
+  --broca-transition-normal: 200ms ease-in-out;
+}

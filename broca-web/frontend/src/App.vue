@@ -1,10 +1,10 @@
 <script setup lang="ts">
-console.log('Vue App 启动成功')
+import { UiConfirmHost, UiToastHost } from '@broca/ui'
 </script>
 
 <template>
-  <!-- 路由出口 -->
-  <div>
-    <router-view />
-  </div>
+  <router-view />
+  <!-- Shared overlay hosts: toast notifications (incl. HTTP errors) and confirm dialogs. -->
+  <UiToastHost />
+  <UiConfirmHost />
 </template>

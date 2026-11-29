@@ -1,0 +1,10 @@
+{
+  "project": "tablet",
+  "page": "session-drawer",
+  "state": "messages",
+  "viewport": {
+    "width": 768,
+    "height": 1024
+  },
+  "errors": []
+}

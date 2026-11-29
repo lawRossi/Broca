@@ -2,7 +2,7 @@
   "name": "broca-chat",
   "displayName": "Broca Chat",
   "repository": {},
-  "description": "Broca AI Assistant for VSCode - Session management and chat interaction",
+  "description": "Broca AI Assistant for VSCode — 点图标直接进入聊天页",
   "version": "0.1.0",
   "publisher": "broca",
   "engines": {
@@ -18,10 +18,7 @@
     "onCommand:broca.createSession",
     "onCommand:broca.login",
     "onCommand:broca.logout",
-    "onCommand:broca.configure",
-    "onCommand:broca.submitCrew",
-    "onCommand:broca.openCrewList",
-    "onCommand:broca.toggleSessionFilter"
+    "onCommand:broca.configure"
   ],
   "main": "./dist/extension/activation.js",
   "contributes": {
@@ -39,7 +36,7 @@
         {
           "type": "tree",
           "id": "broca.sessionManager",
-          "name": "Sessions"
+          "name": "Chat"
         }
       ]
     },
@@ -64,134 +61,8 @@
       {
         "command": "broca.configure",
         "title": "Configure Broca Settings"
-      },
-      {
-        "command": "broca.refreshSessions",
-        "title": "Refresh Sessions",
-        "icon": "$(refresh)"
-      },
-      {
-        "command": "broca.toggleSessionFilter",
-        "title": "Toggle Session Filter",
-        "icon": "$(filter)"
-      },
-      {
-        "command": "broca.copySessionId",
-        "title": "Copy Session ID"
-      },
-      {
-        "command": "broca.copySessionWorkspace",
-        "title": "Copy Workspace Path"
-      },
-      {
-        "command": "broca.restartRunner",
-        "title": "Restart Runner"
-      },
-      {
-        "command": "broca.stopRunner",
-        "title": "Stop Runner"
-      },
-      {
-        "command": "broca.deleteSession",
-        "title": "Delete Session"
-      },
-      {
-        "command": "broca.submitCrew",
-        "title": "提交编排"
-      },
-      {
-        "command": "broca.openCrewList",
-        "title": "查看编排执行记录"
       }
     ],
-    "submenus": [
-      {
-        "id": "broca.sessionActions",
-        "label": "More Actions..."
-      }
-    ],
-    "menus": {
-      "view/title": [
-        {
-          "command": "broca.createSession",
-          "when": "view == broca.sessionManager",
-          "group": "navigation"
-        },
-        {
-          "command": "broca.refreshSessions",
-          "when": "view == broca.sessionManager",
-          "group": "navigation"
-        }
-      ],
-      "view/item/context": [
-        {
-          "command": "broca.deleteSession",
-          "when": "view == broca.sessionManager && viewItem == session",
-          "group": "inline"
-        },
-        {
-          "submenu": "broca.sessionActions",
-          "when": "view == broca.sessionManager && viewItem == session",
-          "group": "inline"
-        }
-      ],
-      "broca.sessionActions": [
-        {
-          "command": "broca.restartRunner",
-          "when": "view == broca.sessionManager && viewItem == session"
-        },
-        {
-          "command": "broca.stopRunner",
-          "when": "view == broca.sessionManager && viewItem == session"
-        },
-        {
-          "command": "broca.submitCrew",
-          "when": "view == broca.sessionManager && viewItem == session"
-        },
-        {
-          "command": "broca.openCrewList",
-          "when": "view == broca.sessionManager && viewItem == session"
-        },
-        {
-          "command": "broca.copySessionWorkspace",
-          "when": "view == broca.sessionManager && viewItem == session"
-        },
-        {
-          "command": "broca.deleteSession",
-          "when": "view == broca.sessionManager && viewItem == session"
-        }
-      ],
-      "commandPalette": [
-        {
-          "command": "broca.copySessionId",
-          "when": "false"
-        },
-        {
-          "command": "broca.copySessionWorkspace",
-          "when": "false"
-        },
-        {
-          "command": "broca.restartRunner",
-          "when": "false"
-        },
-        {
-          "command": "broca.stopRunner",
-          "when": "false"
-        },
-        {
-          "command": "broca.deleteSession",
-          "when": "false"
-        },
-        {
-          "command": "broca.submitCrew",
-          "when": "false"
-        },
-        {
-          "command": "broca.openCrewList",
-          "when": "false"
-        }
-      ]
-    },
     "configuration": {
       "title": "Broca",
       "properties": {
@@ -204,18 +75,36 @@
           "type": "string",
           "default": "http://localhost:6666",
           "description": "Broca WebSocket server URL (default: port 6666)"
+        },
+        "broca.theme": {
+          "type": "string",
+          "enum": [
+            "vscode-follow",
+            "light",
+            "dark"
+          ],
+          "enumDescriptions": [
+            "跟随 IDE 主题（默认）",
+            "浅色主题",
+            "深色主题"
+          ],
+          "default": "vscode-follow",
+          "markdownDescription": "Broca 界面主题。设置页的「主题」下拉会实时写回这里，因此 **Reload Window / 重启 VS Code 后依然保留**。"
         }
       }
     }
   },
   "scripts": {
-    "dev:extension": "tsc -p tsconfig.extension.json --watch",
+    "test": "vitest run --config ../vitest.config.ts --project vscode",
+    "typecheck": "tsc -p tsconfig.extension.json --noEmit && vue-tsc --noEmit -p tsconfig.webview.json",
+    "typecheck:webview": "vue-tsc --noEmit -p tsconfig.webview.json",
+    "dev:extension": "node ../scripts/frontend/bundle-extension.mjs --watch",
     "dev:webview": "vite build --config vite.config.ts --watch",
     "dev": "concurrently \"npm run dev:extension\" \"npm run dev:webview\"",
-    "build:extension": "tsc -p tsconfig.extension.json",
+    "build:extension": "tsc -p tsconfig.extension.json --noEmit && node ../scripts/frontend/bundle-extension.mjs",
     "build:webview": "vite build --config vite.config.ts",
     "build": "npm run build:extension && npm run build:webview",
-    "package": "npm run build && vsce package",
+    "vscode:prepublish": "npm run build",
     "format": "prettier --write \"src/**/*.{ts,vue}\"",
     "format:check": "prettier --check \"src/**/*.{ts,vue}\"",
     "lint": "eslint .",
@@ -225,17 +114,22 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1048.0",
-    "@types/node": "^25.8.0",
+    "@broca/features": "workspace:*",
+    "@broca/protocol": "workspace:*",
+    "@broca/ui": "workspace:*",
+    "@types/node": "^24.19.4",
     "axios": "^1.16.1",
     "socket.io-client": "^4.8.3",
     "ws": "^8.22.0"
   },
   "devDependencies": {
+    "@broca/protocol": "workspace:*",
     "@types/vscode": "^1.85.0",
     "@types/ws": "^8.18.2",
     "@typescript-eslint/eslint-plugin": "^8.64.0",
     "@typescript-eslint/parser": "^8.64.0",
-    "@vitejs/plugin-vue": "^5.2.4",
+    "@vitejs/plugin-vue": "^6.0.11",
+    "@vscode/vsce": "^3.9.2",
     "concurrently": "^9.2.1",
     "diff": "^9.0.0",
     "eslint": "^9.39.5",
@@ -247,9 +141,10 @@
     "prettier": "^3.9.5",
     "terser": "^5.51.2",
     "typescript": "^5.9.3",
-    "vite": "^6.4.2",
-    "vsce": "^2.15.0",
+    "vite": "^7.3.8",
+    "vitest": "^4.1.12",
     "vue": "^3.5.34",
-    "vue-eslint-parser": "^10.4.1"
+    "vue-eslint-parser": "^10.4.1",
+    "vue-tsc": "^3.2.5"
   }
 }

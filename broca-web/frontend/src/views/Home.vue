@@ -1,346 +1,381 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { useUserStore } from '@/stores'
-import type { UserInfo } from '@/api/user'
-import { userApi } from '@/api/user'
-import { uploadFile, isStorageConfigured } from '@/utils/upload'
-import { ElMessage } from 'element-plus'
+import { UiButton, UiInput } from '@broca/ui'
+import { usePlatform, useUserStore } from '@broca/features'
 
 const router = useRouter()
 const userStore = useUserStore()
+const platform = usePlatform()
 
-// 响应式数据
-const userInfo = ref<UserInfo | null>(null)
 const loading = ref(false)
 const addingInfo = ref(false)
-const userId = computed(() => userStore.userId)
-
-// 添加用户信息的表单
-const addInfoForm = ref({
-  name: '',
-  avatarFile: null as File | null,
-  avatarPreview: '', // 预览URL
-})
-
-// 文件输入引用
+const addName = ref('')
+const avatarPreview = ref('')
+const avatarFile = ref<File | null>(null)
 const avatarInputRef = ref<HTMLInputElement>()
 
-// 计算属性：是否已登录
-const isLoggedIn = computed(() => userStore.isLoggedIn)
+/** Same destinations as the pre-refactor Home; Chat now opens the drawer via /chat. */
+const featureCards = [
+  { key: 'chat', to: '/chat', icon: '💬', title: 'Chat Sessions', desc: 'Manage your chat sessions' },
+  { key: 'tasks', to: '/tasks', icon: '📋', title: 'Task Management', desc: 'Manage agent tasks' },
+  { key: 'crews', to: '/crews', icon: '🤖', title: 'Crew Orchestration', desc: 'Multi-agent collaboration workflows' },
+  { key: 'jobs', to: '/jobs', icon: '⏰', title: 'Scheduled Jobs', desc: 'Manage scheduled tasks' },
+  { key: 'files', to: '/files', icon: '📁', title: 'File Browser', desc: 'Browse and manage files' },
+  { key: 'settings', to: '/settings', icon: '⚙️', title: 'LLM 配置', desc: '管理 LLM 提供商与模型' },
+] as const
 
-// 检查登录状态并获取用户信息
-const checkAuthAndLoadUserInfo = async () => {
-  if (!isLoggedIn.value) {
+async function loadUserInfo(): Promise<void> {
+  if (!userStore.isLoggedIn) {
     router.push('/auth')
     return
   }
-
+  loading.value = true
   try {
-    loading.value = true
-    userInfo.value = await userApi.getUserInfo()
-  } catch (error) {
-    console.error('获取用户信息失败:', error)
-    ElMessage.error('获取用户信息失败')
+    await userStore.fetchUserInfo()
   } finally {
     loading.value = false
   }
 }
 
-// 处理文件选择
-const handleFileSelect = (event: Event) => {
+function onFileSelect(event: Event): void {
   const target = event.target as HTMLInputElement
   const file = target.files?.[0]
-
-  if (file) {
-    // 验证文件类型
-    if (!file.type.startsWith('image/')) {
-      ElMessage.warning('请选择图片文件')
-      target.value = ''
-      return
-    }
-
-    // 验证文件大小 (最大 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      ElMessage.warning('图片大小不能超过 5MB')
-      target.value = ''
-      return
-    }
-
-    addInfoForm.value.avatarFile = file
-
-    // 创建预览URL
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      addInfoForm.value.avatarPreview = e.target?.result as string
-    }
-    reader.readAsDataURL(file)
-  } else {
-    addInfoForm.value.avatarFile = null
-    addInfoForm.value.avatarPreview = ''
-  }
-}
-
-// 移除头像
-const removeAvatar = () => {
-  addInfoForm.value.avatarFile = null
-  addInfoForm.value.avatarPreview = ''
-  if (avatarInputRef.value) {
-    avatarInputRef.value.value = ''
-  }
-}
-
-// 处理添加用户信息
-const handleAddUserInfo = async () => {
-  if (!addInfoForm.value.name.trim()) {
-    ElMessage.warning('请输入姓名')
+  if (!file) return
+  if (!file.type.startsWith('image/')) {
+    platform.feedback.warn('请选择图片文件')
+    target.value = ''
     return
   }
-
-  if (!addInfoForm.value.avatarFile) {
-    ElMessage.warning('请上传头像')
+  if (file.size > 5 * 1024 * 1024) {
+    platform.feedback.warn('图片大小不能超过 5MB')
+    target.value = ''
     return
   }
+  avatarFile.value = file
+  const reader = new FileReader()
+  reader.onload = (e) => {
+    avatarPreview.value = (e.target?.result as string) ?? ''
+  }
+  reader.readAsDataURL(file)
+}
 
+function removeAvatar(): void {
+  avatarFile.value = null
+  avatarPreview.value = ''
+  if (avatarInputRef.value) avatarInputRef.value.value = ''
+}
+
+async function saveInfo(): Promise<void> {
+  if (!addName.value.trim()) {
+    platform.feedback.warn('请输入姓名')
+    return
+  }
+  addingInfo.value = true
   try {
-    addingInfo.value = true
-
     let avatarUrl = ''
-
-    // 如果有头像文件，先上传
-    if (addInfoForm.value.avatarFile) {
-      if (!(await isStorageConfigured())) {
-        ElMessage.warning('存储未配置，请在设置页「基础配置」中配置，已跳过头像上传')
-      } else {
-        try {
-          const result = await uploadFile(addInfoForm.value.avatarFile)
-          avatarUrl = result.url
-        } catch (uploadError) {
-          console.error('头像上传失败:', uploadError)
-          ElMessage.error('头像上传失败')
-          return
-        }
+    if (avatarFile.value) {
+      try {
+        const result = await platform.hostBridge.uploadFile({ content: avatarFile.value, name: avatarFile.value.name })
+        avatarUrl = result.url ?? ''
+      } catch {
+        platform.feedback.warn('头像上传失败')
       }
     }
-
-    const newUserInfo: UserInfo = {
-      id: userId.value || '',
-      name: addInfoForm.value.name.trim(),
+    await platform.apiClient.call('addUserInfo', {
+      id: userStore.userId ?? '',
+      name: addName.value.trim(),
       avatar: avatarUrl,
-    }
-
-    userInfo.value = await userApi.addUserInfo(newUserInfo)
-    ElMessage.success('用户信息添加成功')
-  } catch (error) {
-    console.error('添加用户信息失败:', error)
-    ElMessage.error('添加用户信息失败')
+    })
+    await userStore.fetchUserInfo()
+    platform.feedback.info('用户信息添加成功')
+  } catch {
+    platform.feedback.error('添加用户信息失败')
   } finally {
     addingInfo.value = false
   }
 }
 
-const handleLogout = async () => {
-  userStore.logout()
+async function logout(): Promise<void> {
+  await userStore.logout()
   router.push('/auth')
 }
 
-// 组件挂载时执行
-onMounted(async () => {
-  await userStore.init()
-  await checkAuthAndLoadUserInfo()
-})
+onMounted(loadUserInfo)
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-50 py-8">
-    <div class="container mx-auto px-4 max-w-2xl">
-      <!-- 加载状态 -->
-      <div v-if="loading" class="text-center py-12">
-        <div class="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-primary-600" />
-        <p class="mt-2 text-gray-600">加载中...</p>
+  <div class="home">
+    <div class="home__container">
+      <div v-if="loading && !userStore.userInfo" class="home__loading">
+        <span class="home__spinner" />
+        <p>加载中...</p>
       </div>
 
-      <!-- 已登录但没有用户信息 - 显示添加表单 -->
-      <div v-else-if="isLoggedIn && !userInfo" class="card">
-        <div class="card-header">
-          <h2 class="text-2xl font-bold text-gray-900">完善个人信息</h2>
-          <p class="text-gray-600 mt-2">请添加您的基本信息以完成设置</p>
+      <!-- 已登录但没有用户信息 - 完善信息表单 -->
+      <div v-else-if="userStore.isLoggedIn && !userStore.userInfo" class="home__card">
+        <div class="home__card-header">
+          <h2>完善个人信息</h2>
+          <p>请添加您的基本信息以完成设置</p>
         </div>
+        <div class="home__card-body">
+          <form class="home__form" @submit.prevent="saveInfo">
+            <label class="home__label">姓名 *</label>
+            <UiInput v-model="addName" placeholder="请输入您的姓名" :disabled="addingInfo" />
 
-        <div class="card-body">
-          <form class="space-y-6" @submit.prevent="handleAddUserInfo">
-            <div class="form-group">
-              <label class="form-label">姓名 *</label>
-              <el-input
-                v-model="addInfoForm.name"
-                placeholder="请输入您的姓名"
-                class="form-input"
+            <label class="home__label">头像（可选）</label>
+            <div v-if="avatarPreview" class="home__avatar-preview">
+              <img :src="avatarPreview" alt="头像预览" class="home__avatar-img" />
+              <button type="button" class="home__remove" :disabled="addingInfo" @click="removeAvatar">移除</button>
+            </div>
+            <div class="home__upload-row">
+              <input
+                ref="avatarInputRef"
+                type="file"
+                accept="image/*"
+                class="home__file-input"
                 :disabled="addingInfo"
+                @change="onFileSelect"
               />
+              <UiButton :disabled="addingInfo" @click="avatarInputRef?.click()">
+                {{ avatarPreview ? '更换头像' : '选择头像' }}
+              </UiButton>
+              <span class="home__hint">支持 JPG、PNG、GIF，大小不超过 5MB</span>
             </div>
 
-            <div class="form-group">
-              <label class="form-label">头像（可选）</label>
-
-              <!-- 头像预览 -->
-              <div v-if="addInfoForm.avatarPreview" class="mb-3 flex items-center space-x-3">
-                <img
-                  :src="addInfoForm.avatarPreview"
-                  alt="头像预览"
-                  class="w-16 h-16 rounded-full object-cover border-2 border-gray-200"
-                />
-                <button
-                  type="button"
-                  class="text-red-500 hover:text-red-700 text-sm underline"
-                  :disabled="addingInfo"
-                  @click="removeAvatar"
-                >
-                  移除
-                </button>
-              </div>
-
-              <!-- 文件选择按钮 -->
-              <div class="flex items-center space-x-3">
-                <input
-                  ref="avatarInputRef"
-                  type="file"
-                  accept="image/*"
-                  class="hidden"
-                  :disabled="addingInfo"
-                  @change="handleFileSelect"
-                />
-                <button
-                  type="button"
-                  class="btn btn-outline btn-sm"
-                  :disabled="addingInfo"
-                  @click="avatarInputRef?.click()"
-                >
-                  <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                      stroke-width="2"
-                      d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
-                    />
-                  </svg>
-                  {{ addInfoForm.avatarPreview ? '更换头像' : '选择头像' }}
-                </button>
-                <span class="text-sm text-gray-500">支持 JPG、PNG、GIF，大小不超过 5MB</span>
-              </div>
-            </div>
-
-            <div class="flex gap-4">
-              <button type="submit" class="btn btn-primary" :disabled="addingInfo">
-                <svg
-                  v-if="addingInfo"
-                  class="animate-spin -ml-1 mr-3 h-4 w-4 text-white"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                >
-                  <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
-                  <path
-                    class="opacity-75"
-                    fill="currentColor"
-                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                  />
-                </svg>
+            <div>
+              <UiButton type="primary" :disabled="addingInfo" @click="saveInfo">
                 {{ addingInfo ? '保存中...' : '保存信息' }}
-              </button>
+              </UiButton>
             </div>
           </form>
         </div>
       </div>
 
-      <!-- 已登录且有用户信息 - 显示用户信息 -->
-      <div v-else-if="isLoggedIn && userInfo" class="card">
-        <div class="card-header">
-          <h2 class="text-2xl font-bold text-gray-900">欢迎回来，{{ userInfo.name }}！</h2>
+      <!-- 已登录且有用户信息 - 欢迎卡片 -->
+      <div v-else-if="userStore.isLoggedIn && userStore.userInfo" class="home__card">
+        <div class="home__card-header">
+          <h2>欢迎回来，{{ userStore.userInfo.name }}！</h2>
         </div>
-
-        <div class="card-body">
-          <div class="flex items-center space-x-6">
-            <!-- 头像 -->
-            <div class="flex-shrink-0">
-              <img
-                v-if="userInfo.avatar"
-                :src="userInfo.avatar"
-                alt="用户头像"
-                class="w-20 h-20 rounded-full object-cover border-2 border-gray-200"
-              />
-              <div v-else class="w-20 h-20 rounded-full bg-gray-300 flex items-center justify-center">
-                <svg class="w-8 h-8 text-gray-600" fill="currentColor" viewBox="0 0 20 20">
-                  <path
-                    fill-rule="evenodd"
-                    d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z"
-                    clip-rule="evenodd"
-                  />
-                </svg>
-              </div>
-            </div>
-
-            <!-- 用户信息 -->
-            <div class="flex-1">
-              <h3 class="text-xl font-semibold text-gray-900 mb-2">
-                {{ userInfo.name }}
-              </h3>
-              <p class="text-gray-600">用户 ID: {{ userInfo.id }}</p>
+        <div class="home__card-body">
+          <div class="home__user">
+            <img
+              v-if="userStore.userInfo.avatar"
+              :src="userStore.userInfo.avatar"
+              alt="用户头像"
+              class="home__avatar-img"
+            />
+            <div v-else class="home__avatar-fallback">👤</div>
+            <div class="home__user-meta">
+              <h3>{{ userStore.userInfo.name }}</h3>
+              <p>用户 ID: {{ userStore.userInfo.id }}</p>
             </div>
           </div>
 
-          <!-- 功能导航 -->
-          <div class="mt-8 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-            <router-link
-              to="/sessions"
-              class="card hover-lift p-4 text-center border border-gray-200 rounded-lg hover:border-primary-300 transition-all"
+          <div class="home__features">
+            <button
+              v-for="card in featureCards"
+              :key="card.key"
+              type="button"
+              class="home__feature"
+              :data-testid="`home-nav-${card.key}`"
+              @click="router.push(card.to)"
             >
-              <div class="text-2xl mb-2">💬</div>
-              <h4 class="font-semibold text-gray-900">Chat Sessions</h4>
-              <p class="text-sm text-gray-600 mt-1">Manage your chat sessions</p>
-            </router-link>
-
-            <router-link
-              to="/crews"
-              class="card hover-lift p-4 text-center border border-gray-200 rounded-lg hover:border-purple-300 transition-all"
-            >
-              <div class="text-2xl mb-2">🤖</div>
-              <h4 class="font-semibold text-gray-900">Crew Orchestration</h4>
-              <p class="text-sm text-gray-600 mt-1">Multi-agent collaboration workflows</p>
-            </router-link>
-
-            <router-link
-              to="/jobs"
-              class="card hover-lift p-4 text-center border border-gray-200 rounded-lg hover:border-primary-300 transition-all"
-            >
-              <div class="text-2xl mb-2">⏰</div>
-              <h4 class="font-semibold text-gray-900">Scheduled Jobs</h4>
-              <p class="text-sm text-gray-600 mt-1">Manage scheduled tasks</p>
-            </router-link>
-
-            <router-link
-              to="/files"
-              class="card hover-lift p-4 text-center border border-gray-200 rounded-lg hover:border-primary-300 transition-all"
-            >
-              <div class="text-2xl mb-2">📁</div>
-              <h4 class="font-semibold text-gray-900">File Browser</h4>
-              <p class="text-sm text-gray-600 mt-1">Browse and manage files</p>
-            </router-link>
-
-            <router-link
-              to="/settings"
-              class="card hover-lift p-4 text-center border border-gray-200 rounded-lg hover:border-primary-300 transition-all"
-            >
-              <div class="text-2xl mb-2">⚙️</div>
-              <h4 class="font-semibold text-gray-900">LLM 配置</h4>
-              <p class="text-sm text-gray-600 mt-1">管理 LLM 提供商与模型</p>
-            </router-link>
+              <div class="home__feature-icon">{{ card.icon }}</div>
+              <h4>{{ card.title }}</h4>
+              <p>{{ card.desc }}</p>
+            </button>
           </div>
 
-          <!-- 退出登录按钮 -->
-          <div class="mt-6 flex justify-end">
-            <button class="btn btn-outline" @click="handleLogout">退出登录</button>
+          <div class="home__footer">
+            <UiButton data-testid="home-logout" @click="logout">退出登录</UiButton>
           </div>
         </div>
       </div>
     </div>
   </div>
 </template>
+
+<style scoped>
+.home {
+  min-height: 100vh;
+  padding: var(--broca-space-8) var(--broca-space-4);
+  background: var(--broca-color-bg);
+}
+.home__container {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+.home__loading {
+  text-align: center;
+  padding: var(--broca-space-8) 0;
+  color: var(--broca-color-fg-muted);
+}
+.home__spinner {
+  display: inline-block;
+  width: 2rem;
+  height: 2rem;
+  border: 2px solid var(--broca-color-border);
+  border-top-color: var(--broca-color-primary, #409eff);
+  border-radius: 50%;
+  animation: home-spin 0.8s linear infinite;
+}
+@keyframes home-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.home__card {
+  background: var(--broca-color-surface);
+  border: 1px solid var(--broca-color-border);
+  border-radius: var(--broca-radius-lg, 12px);
+  box-shadow: var(--broca-shadow-sm, 0 1px 3px rgba(0, 0, 0, 0.08));
+  overflow: hidden;
+}
+.home__card-header {
+  padding: var(--broca-space-4) var(--broca-space-5);
+  border-bottom: 1px solid var(--broca-color-border);
+}
+.home__card-header h2 {
+  margin: 0;
+  font-size: var(--broca-text-2xl, 1.5rem);
+  font-weight: 700;
+  color: var(--broca-color-fg);
+}
+.home__card-header p {
+  margin: var(--broca-space-2) 0 0;
+  color: var(--broca-color-fg-muted);
+}
+.home__card-body {
+  padding: var(--broca-space-5);
+}
+
+.home__user {
+  display: flex;
+  align-items: center;
+  gap: var(--broca-space-5);
+}
+.home__avatar-img {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid var(--broca-color-border);
+}
+.home__avatar-fallback {
+  width: 5rem;
+  height: 5rem;
+  border-radius: 50%;
+  background: var(--broca-color-surface-raised, #e5e7eb);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2rem;
+}
+.home__user-meta h3 {
+  margin: 0 0 var(--broca-space-1);
+  font-size: var(--broca-text-xl, 1.25rem);
+  font-weight: 600;
+  color: var(--broca-color-fg);
+}
+.home__user-meta p {
+  margin: 0;
+  color: var(--broca-color-fg-muted);
+}
+
+.home__features {
+  margin-top: var(--broca-space-6);
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--broca-space-3);
+}
+@media (max-width: 900px) {
+  .home__features {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 640px) {
+  .home__features {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.home__feature {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--broca-space-4) var(--broca-space-2);
+  border: 1px solid var(--broca-color-border);
+  border-radius: var(--broca-radius-lg, 8px);
+  background: var(--broca-color-surface);
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+  min-height: 13rem;
+}
+.home__feature:hover {
+  border-color: var(--broca-color-primary, #409eff);
+  box-shadow: var(--broca-shadow-md, 0 4px 12px rgba(0, 0, 0, 0.1));
+  transform: translateY(-2px);
+}
+.home__feature-icon {
+  font-size: 1.5rem;
+  margin-bottom: var(--broca-space-2);
+}
+.home__feature h4 {
+  margin: 0;
+  font-size: var(--broca-text-sm, 0.875rem);
+  font-weight: 600;
+  color: var(--broca-color-fg);
+}
+.home__feature p {
+  margin: var(--broca-space-1) 0 0;
+  font-size: var(--broca-text-xs, 0.75rem);
+  color: var(--broca-color-fg-muted);
+}
+
+.home__footer {
+  margin-top: var(--broca-space-6);
+  display: flex;
+  justify-content: flex-end;
+}
+
+.home__form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--broca-space-2);
+}
+.home__label {
+  font-weight: 500;
+  color: var(--broca-color-fg);
+}
+.home__avatar-preview {
+  display: flex;
+  align-items: center;
+  gap: var(--broca-space-3);
+}
+.home__remove {
+  border: none;
+  background: none;
+  color: var(--broca-color-danger, #f56c6c);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.home__upload-row {
+  display: flex;
+  align-items: center;
+  gap: var(--broca-space-3);
+  flex-wrap: wrap;
+}
+.home__file-input {
+  display: none;
+}
+.home__hint {
+  font-size: var(--broca-text-sm, 0.875rem);
+  color: var(--broca-color-fg-muted);
+}
+</style>

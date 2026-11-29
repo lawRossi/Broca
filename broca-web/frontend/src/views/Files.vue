@@ -1,316 +1,159 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, watch } from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { House } from '@element-plus/icons-vue'
-// FolderOpened可能不可用，使用Folder代替
-import { Folder } from '@element-plus/icons-vue'
-import FileBrowser from '@/components/FileBrowser.vue'
-import type { FileItem } from '@/api/files'
-import { useUserStore } from '@/stores'
-import { formatUnixTime } from '@/utils/time'
-import { filesApi } from '@/api'
+/**
+ * Web 文件浏览器宿主。
+ *
+ * `/files?path=<绝对路径>` 是「预览弹窗打开」的唯一真源（沿用 `/jobs?job_id=`、
+ * `/tasks?task_id=` 的既有约定）：深链、浏览器前进/后退、点击文件三种入口都收敛到
+ * 这一个 query 上。
+ *
+ * 修复要点（预览不了文件内容的三处断点）：
+ * 1. 旧实现点文件只调 `platform.hostBridge.openFile(path)`，而 Web 端实现是
+ *    `window.open(<绝对文件路径>)` —— 浏览器把它当站点内 URL，落到 SPA 兜底页，
+ *    于是新标签页空白。现在改为写 query，交给共享 `FilePreviewDialog` 取内容。
+ * 2. 共享 `FilesScreen` 会 `nav.go('filePreview', { path })`，但本页的 `navigate`
+ *    处理器把 ref 压成 `/files`，丢掉了 path。现在统一走 `screenRoute(ref)`。
+ * 3. `parentPath` 拿到了却没传给 `FilesScreen`，导致「‹ 返回」永远 disabled。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { FilePreviewDialog, FilesScreen, screenRoute, usePlatform, useUserStore } from '@broca/features'
+import type { NavigationRef } from '@broca/features'
 
-const router = useRouter()
+interface FileRow {
+  name: string
+  path: string
+  is_dir: boolean
+  size?: number
+  modified_time?: number
+  permissions?: string
+  readable?: boolean
+}
+
 const route = useRoute()
+const router = useRouter()
 const userStore = useUserStore()
+const platform = usePlatform()
 
-// State
-const currentPath = ref((route.query.path as string) || '.')
-const fileInfoDialog = ref(false)
-const selectedFile = ref<FileItem | null>(null)
-const fileInfoLoading = ref(false)
-const fileInfo = ref<any>(null)
-const isMobile = ref(false)
+const files = ref<FileRow[]>([])
+const currentPath = ref('.')
+const parentPath = ref<string | undefined>(undefined)
+const loading = ref(false)
 
-// Methods
-const handleFileClick = (file: FileItem) => {
-  selectedFile.value = file
-  if (file.is_dir) {
-    // 目录点击已经在FileBrowser中处理了
+/** `?path=` 存在即代表预览弹窗打开；`FilesScreen` 与弹窗读同一份状态。 */
+const previewPath = computed(() => {
+  const value = route.query.path
+  return typeof value === 'string' && value.length > 0 ? value : ''
+})
+
+/**
+ * 列表初始目录：深链带 `?path=<文件>` 时直接落在该文件所在目录，
+ * 否则浏览后端 cwd（`.`）。
+ */
+function initialDir(): string {
+  const path = previewPath.value
+  if (!path) return '.'
+  const dir = path.replace(/[\\/][^\\/]*$/, '')
+  return dir && dir !== path ? dir : '.'
+}
+
+onMounted(() => {
+  if (!userStore.isLoggedIn) {
+    router.push('/auth')
     return
   }
+  void loadFiles(initialDir())
+})
 
-  // 对于文件，显示详细信息（通过InfoFilled按钮触发）
-  showFileInfo(file)
-}
-
-const handlePathChange = (path: string) => {
-  currentPath.value = path
-}
-
-const showFileInfo = async (file: FileItem) => {
+async function loadFiles(path = '.'): Promise<void> {
+  loading.value = true
   try {
-    fileInfoLoading.value = true
-    fileInfo.value = await filesApi.getFileInfo(file.path)
-    fileInfoDialog.value = true
-  } catch (error: any) {
-    console.error('Error getting file info:', error)
-    ElMessage.error(`Failed to get file info: ${error.message}`)
-  } finally {
-    fileInfoLoading.value = false
-  }
-}
-
-const formatBytes = (bytes: number): string => {
-  if (bytes === 0) return '0 B'
-
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB', 'TB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i]
-}
-
-// 使用工具函数
-
-const goHome = () => {
-  router.push('/')
-}
-
-// 检查是否是移动端
-const checkIsMobile = () => {
-  isMobile.value = window.innerWidth < 768
-}
-
-// 监听窗口大小变化
-const handleResize = () => {
-  checkIsMobile()
-}
-
-// 监听路由查询参数变化
-watch(
-  () => route.query.path,
-  (newPath) => {
-    if (newPath) {
-      currentPath.value = newPath as string
+    const response = (await platform.apiClient.call('listFiles', { path })) as {
+      current_path?: string
+      parent_path?: string
+      files?: FileRow[]
     }
+    currentPath.value = response.current_path ?? path
+    parentPath.value = response.parent_path
+    files.value = (response.files ?? []).map((entry) => ({
+      name: entry.name,
+      path: entry.path,
+      is_dir: entry.is_dir,
+      size: entry.size,
+      modified_time: entry.modified_time,
+      permissions: entry.permissions,
+      readable: entry.readable,
+    }))
+  } catch {
+    files.value = []
+  } finally {
+    loading.value = false
   }
-)
+}
 
-// Lifecycle
-onMounted(async () => {
-  // 初始化用户状态
-  // await userStore.init()
+function openPreview(path: string): void {
+  void router.push({ path: '/files', query: { path } })
+}
 
-  // // 检查登录状态
-  // if (!userStore.isLoggedIn) {
-  //   ElMessage.warning('请先登录')
-  //   router.push('/auth')
-  //   return
-  // }
+function closePreview(): void {
+  void router.replace({ path: '/files' })
+}
 
-  checkIsMobile()
-  window.addEventListener('resize', handleResize)
-})
+function openEntry(path: string, isDir: boolean): void {
+  if (isDir) {
+    void loadFiles(path)
+    return
+  }
+  openPreview(path)
+}
 
-// 清理事件监听器
-onUnmounted(() => {
-  window.removeEventListener('resize', handleResize)
-})
+/** 保存成功后刷新当前目录，让 SIZE / MODIFIED 两列立刻反映新内容。 */
+function onSaved(): void {
+  void loadFiles(currentPath.value)
+}
+
+function navigateUp(): void {
+  if (parentPath.value) void loadFiles(parentPath.value)
+}
+
+/** 共享 screen ref → Web 路由，交给 `screenRoute` 统一映射（含 filePreview 的 path）。 */
+function onNavigate(ref: NavigationRef): void {
+  void router.push(screenRoute(ref))
+}
 </script>
 
 <template>
-  <div class="files-page min-h-screen bg-gray-50">
-    <!-- Header -->
-    <header class="bg-white border-b border-gray-200 shadow-sm">
-      <div class="container mx-auto px-4 py-3">
-        <div class="flex items-center justify-between">
-          <div class="flex items-center gap-3">
-            <div class="flex items-center gap-2">
-              <el-icon :size="24" class="text-primary-600">
-                <Folder />
-              </el-icon>
-              <h1 class="text-xl font-semibold text-gray-900">File Browser</h1>
-            </div>
-            <span class="text-sm text-gray-500 hidden sm:inline"> Browse and manage files </span>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <el-button :icon="House" size="small" title="Go Home" @click="goHome">
-              <span class="hidden sm:inline">Home</span>
-            </el-button>
-          </div>
-        </div>
-      </div>
-    </header>
-
-    <!-- Main Content -->
-    <main class="container mx-auto px-4 py-6">
-      <div class="bg-white rounded-xl border shadow-sm overflow-hidden">
-        <!-- File Browser Component -->
-        <FileBrowser :initial-path="currentPath" @file-click="handleFileClick" @path-change="handlePathChange" />
-      </div>
-    </main>
-
-    <!-- File Info Dialog -->
-    <el-dialog v-model="fileInfoDialog" title="File Information" width="500px" :fullscreen="isMobile">
-      <div v-if="fileInfoLoading" class="p-8 text-center">
-        <el-icon class="is-loading text-2xl text-primary-500">
-          <House />
-        </el-icon>
-        <p class="mt-2 text-gray-600">Loading file information...</p>
-      </div>
-
-      <div v-else-if="fileInfo" class="space-y-4">
-        <!-- Basic Info -->
-        <div class="bg-gray-50 p-4 rounded-lg">
-          <h4 class="font-semibold text-gray-900 mb-3">Basic Information</h4>
-          <div class="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <span class="text-gray-600">Name:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ fileInfo.name }}
-              </div>
-            </div>
-            <div>
-              <span class="text-gray-600">Type:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ fileInfo.is_dir ? 'Directory' : 'File' }}
-              </div>
-            </div>
-            <div>
-              <span class="text-gray-600">Path:</span>
-              <div class="font-medium text-gray-900 mt-1 truncate" :title="fileInfo.path">
-                {{ fileInfo.path }}
-              </div>
-            </div>
-            <div v-if="!fileInfo.is_dir">
-              <span class="text-gray-600">Size:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ formatBytes(fileInfo.size) }}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Timestamps -->
-        <div class="bg-gray-50 p-4 rounded-lg">
-          <h4 class="font-semibold text-gray-900 mb-3">Timestamps</h4>
-          <div class="space-y-2 text-sm">
-            <div class="flex justify-between">
-              <span class="text-gray-600">Created:</span>
-              <span class="font-medium text-gray-900">{{ formatUnixTime(fileInfo.created_time) }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-gray-600">Modified:</span>
-              <span class="font-medium text-gray-900">{{ formatUnixTime(fileInfo.modified_time) }}</span>
-            </div>
-            <div class="flex justify-between">
-              <span class="text-gray-600">Accessed:</span>
-              <span class="font-medium text-gray-900">{{ formatUnixTime(fileInfo.accessed_time) }}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Permissions -->
-        <div class="bg-gray-50 p-4 rounded-lg">
-          <h4 class="font-semibold text-gray-900 mb-3">Permissions</h4>
-          <div class="space-y-3">
-            <div class="flex items-center justify-between">
-              <div>
-                <div class="font-mono text-lg">
-                  {{ fileInfo.permissions }}
-                </div>
-                <div class="text-xs text-gray-500 mt-1">Unix permissions</div>
-              </div>
-              <div class="flex items-center gap-4">
-                <div class="text-center">
-                  <div class="text-2xl" :class="fileInfo.readable ? 'text-green-600' : 'text-red-600'">
-                    {{ fileInfo.readable ? '✓' : '✗' }}
-                  </div>
-                  <div class="text-xs text-gray-600 mt-1">Read</div>
-                </div>
-                <div class="text-center">
-                  <div class="text-2xl" :class="fileInfo.writable ? 'text-green-600' : 'text-red-600'">
-                    {{ fileInfo.writable ? '✓' : '✗' }}
-                  </div>
-                  <div class="text-xs text-gray-600 mt-1">Write</div>
-                </div>
-                <div class="text-center">
-                  <div class="text-2xl" :class="fileInfo.executable ? 'text-green-600' : 'text-red-600'">
-                    {{ fileInfo.executable ? '✓' : '✗' }}
-                  </div>
-                  <div class="text-xs text-gray-600 mt-1">Execute</div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- System Info -->
-        <div class="bg-gray-50 p-4 rounded-lg">
-          <h4 class="font-semibold text-gray-900 mb-3">System Information</h4>
-          <div class="grid grid-cols-2 gap-3 text-sm">
-            <div>
-              <span class="text-gray-600">Inode:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ fileInfo.inode }}
-              </div>
-            </div>
-            <div>
-              <span class="text-gray-600">Device:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ fileInfo.device }}
-              </div>
-            </div>
-            <div>
-              <span class="text-gray-600">Hard Links:</span>
-              <div class="font-medium text-gray-900 mt-1">
-                {{ fileInfo.hard_links }}
-              </div>
-            </div>
-            <div>
-              <span class="text-gray-600">Owner (UID/GID):</span>
-              <div class="font-medium text-gray-900 mt-1">{{ fileInfo.uid }}/{{ fileInfo.gid }}</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <template #footer>
-        <span class="dialog-footer">
-          <el-button @click="fileInfoDialog = false">Close</el-button>
-          <el-button v-if="selectedFile && !selectedFile.is_dir" type="primary" @click="showFileInfo(selectedFile)">
-            Preview
-          </el-button>
-        </span>
-      </template>
-    </el-dialog>
+  <div class="broca-view">
+    <FilesScreen
+      :files="files"
+      :current-path="currentPath"
+      :parent-path="parentPath"
+      :loading="loading"
+      @open="openEntry"
+      @navigate-path="loadFiles"
+      @navigate-up="navigateUp"
+      @open-picker="void platform.hostBridge.selectWorkspace()"
+      @navigate="onNavigate"
+    />
+    <FilePreviewDialog
+      :model-value="Boolean(previewPath)"
+      :path="previewPath"
+      @update:model-value="
+        (open: boolean) => {
+          if (!open) closePreview()
+        }
+      "
+      @saved="onSaved"
+    />
   </div>
 </template>
 
 <style scoped>
-.files-page {
-  min-height: 100vh;
+.broca-view {
+  padding: var(--broca-space-3);
 }
-
-/* Responsive adjustments */
 @media (max-width: 640px) {
-  .files-page {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .container {
-    padding-left: 1rem;
-    padding-right: 1rem;
-  }
-}
-
-/* Dialog fullscreen on mobile */
-:deep(.el-dialog) {
-  margin: 0 !important;
-}
-
-@media (max-width: 639px) {
-  :deep(.el-dialog) {
-    width: 100% !important;
-    height: 100% !important;
-    border-radius: 0 !important;
-  }
-
-  :deep(.el-dialog__body) {
-    padding: 1rem !important;
+  .broca-view {
+    padding: 8px 4px;
   }
 }
 </style>

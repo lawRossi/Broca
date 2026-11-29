@@ -1,0 +1,522 @@
+// Turn summary slice: C02/C12 terminal-state guard (`isActive` is authoritative).
+import { computed, ref } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+import type { Message, MessageFileRef, TurnSummaryData } from '@broca/protocol'
+import { accumulateUserMessage, canUpdateTurnRunningStatus } from '@broca/protocol'
+import { errorText, useCtx } from './context.ts'
+import { readDisplayMode, writeDisplayMode } from './preferences.ts'
+import type { DisplayMode } from './preferences.ts'
+import type { LoadHistoryOptions } from './messagesSlice.ts'
+
+export interface TodoItem {
+  name: string
+  status: 'pending' | 'in_progress' | 'completed'
+}
+export interface ToolCallStat {
+  toolName: string
+  count: number
+}
+export interface ChangedFiles {
+  totalAdded: number
+  totalDeleted: number
+  totalModified: number
+  filesAdded: string[]
+  filesDeleted: string[]
+  filesModified: string[]
+}
+export type TurnStatus = 'active' | 'thinking' | 'calling_tool' | 'completed' | 'error'
+export interface TurnSummary {
+  turnId: string
+  sequenceNumber: number
+  agentId: string
+  agentName: string
+  userMessage: string | null
+  userMessages: string[]
+  /** Aligned with `userMessages`: `true` when another agent authored the message. */
+  userMessageFromAgent: boolean[]
+  status: TurnStatus
+  currentTool: string | null
+  currentFilePath: string | null
+  currentTodoList: TodoItem[]
+  totalDuration: number
+  totalSteps: number
+  toolCallStats: ToolCallStat[]
+  finalResponse: string
+  reasoningContent: string
+  isActive: boolean
+  isReverted?: boolean
+  startedAt: number
+  createdAt: string
+  lastMessageId: string | null
+  changedFiles: ChangedFiles | null
+  errorMessage: string | null
+  errorSeverity: string | null
+  recoveryHint: string | null
+  userFiles: MessageFileRef[] | null
+}
+
+export interface TurnsDeps {
+  sessionId(): string
+  executionId(): string | undefined
+  visibleAgentIds: () => string[]
+  agentName: (id: string) => string
+  defaultAgentId: () => string
+  /** Whether the detail-mode message history was already fetched for this session. */
+  historyLoaded: () => boolean
+  loadHistory(id: string, more: boolean, executionId?: string, options?: LoadHistoryOptions): Promise<void>
+}
+
+export interface TurnsSlice {
+  displayMode: Ref<DisplayMode>
+  turnSummaries: Ref<TurnSummary[]>
+  filteredTurnSummaries: ComputedRef<TurnSummary[]>
+  turnHistorySkip: Ref<number>
+  hasMoreTurns: Ref<boolean>
+  /** A first-page (or refresh) request is in flight — paging must wait for it. */
+  loadingTurns: Ref<boolean>
+  loadingMoreTurns: Ref<boolean>
+  activeTurnIndex: Ref<number>
+  pendingScrollPercentage: Ref<number | null>
+  loadTurnHistory(id: string, more?: boolean, executionId?: string, reset?: boolean): Promise<void>
+  handleTurnStart(message: Message, agentId?: string): void
+  handleTurnEnd(message: Message): void
+  updateTurnSummaryOnMessage(message: Message): void
+  updateTurnSummaryOnStepEvent(message: Message): void
+  closeDialogsForTurn(turnId?: string): void
+  registerDialogCloser(handler: (turnId: string) => void): void
+  toggleDisplayMode(): Promise<void>
+  setDisplayMode(mode: DisplayMode): Promise<void>
+  startDurationTimer(): void
+  stopDurationTimer(): void
+  reset(): void
+}
+
+function parseISODate(iso: string | null | undefined): number | null {
+  if (!iso) return null
+  const normalized = /[Z+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`
+  const ms = new Date(normalized).getTime()
+  return Number.isNaN(ms) ? null : ms
+}
+
+function toChangedFiles(cf: TurnSummaryData['changed_files']): ChangedFiles | null {
+  if (!cf) return null
+  return {
+    totalAdded: cf.total_added || 0,
+    totalDeleted: cf.total_deleted || 0,
+    totalModified: cf.total_modified || 0,
+    filesAdded: cf.files_added || [],
+    filesDeleted: cf.files_deleted || [],
+    filesModified: cf.files_modified || [],
+  }
+}
+
+export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
+  const ctx = useCtx()
+  const displayMode = ref<DisplayMode>('concise')
+  const turnSummaries = ref<TurnSummary[]>([])
+  const turnHistorySkip = ref(0)
+  // Start "empty" so a freshly opened (or runner-not-running) session does not show a
+  // stray "Load more"; recomputed to skip < total after the first history load.
+  const hasMoreTurns = ref(false)
+  const loadingTurns = ref(false)
+  const loadingMoreTurns = ref(false)
+  const activeTurnIndex = ref(-1)
+  const pendingScrollPercentage = ref<number | null>(null)
+  const dialogClosers: Array<(turnId: string) => void> = []
+  const lastResponseIds = new Map<string, string>()
+  const contentIds = new Map<string, string>()
+  const seenToolIds = new Map<string, Set<string>>()
+  const seenUserIds = new Map<string, Set<string>>()
+  /** `${message_id}:${index}` of streamed chunks already folded into the summary. */
+  const seenChunkKeys = new Map<string, Set<string>>()
+  let timer: ReturnType<typeof setInterval> | null = null
+  /** Session whose paging cursor (`turnHistorySkip`) currently applies. */
+  let loadedSessionId: string | null = null
+  let toggling = false
+
+  const filteredTurnSummaries = computed(() => {
+    const visible = deps.visibleAgentIds()
+    return visible.length === 0 ? turnSummaries.value : turnSummaries.value.filter((t) => visible.includes(t.agentId))
+  })
+
+  function clearTurnTrackers(): void {
+    lastResponseIds.clear()
+    contentIds.clear()
+    seenToolIds.clear()
+    seenUserIds.clear()
+    seenChunkKeys.clear()
+  }
+
+  function stopDurationTimer(): void {
+    if (timer) clearInterval(timer)
+    timer = null
+  }
+
+  function startDurationTimer(): void {
+    stopDurationTimer()
+    timer = setInterval(() => {
+      let hasActive = false
+      for (const turn of turnSummaries.value) {
+        if (turn.isActive) {
+          turn.totalDuration = (Date.now() - turn.startedAt) / 1000
+          hasActive = true
+        }
+      }
+      if (!hasActive) stopDurationTimer()
+    }, 500)
+  }
+
+  function registerDialogCloser(handler: (turnId: string) => void): void {
+    dialogClosers.push(handler)
+  }
+
+  function closeDialogsForTurn(turnId?: string): void {
+    if (!turnId) return
+    for (const closer of dialogClosers) closer(turnId)
+  }
+
+  function updateTurnSummaryOnStepEvent(message: Message): void {
+    const turn = turnSummaries.value.find((t) => t.turnId === message.turn_id)
+    if (!turn) return
+    if (message.message_type === 'step_start') turn.totalSteps += 1
+    else turn.currentTool = null
+  }
+
+  function updateTurnSummaryOnMessage(message: Message): void {
+    const turnId = message.turn_id || message.data?.turn_id
+    const turn = turnSummaries.value.find((t) => t.turnId === turnId)
+    if (!turn || !turnId) return
+    const data = message.data
+
+    if (message.message_type === 'user_message') {
+      // Shared aggregation: dedupe by id, skip tool-injected payloads, keep the
+      // human/agent author flag and accumulate files (see @broca/protocol logic).
+      const seen = seenUserIds.get(turnId) ?? new Set<string>()
+      const added = accumulateUserMessage(turn, message.message_id, data, seen)
+      seenUserIds.set(turnId, seen)
+      if (added) lastResponseIds.set(turnId, message.message_id)
+      return
+    }
+
+    if (message.message_type === 'tool_call') {
+      const toolName = data.tool_name
+      if (!toolName) return
+      if (!turn.currentTool) turn.currentTool = toolName
+      const id = data.tool_call_id
+      let first = true
+      if (id) {
+        const seen = seenToolIds.get(turnId) ?? new Set<string>()
+        first = !seen.has(id)
+        seen.add(id)
+        seenToolIds.set(turnId, seen)
+      }
+      if (first) {
+        const stat = turn.toolCallStats.find((s) => s.toolName === toolName)
+        if (stat) stat.count += 1
+        else turn.toolCallStats.push({ toolName, count: 1 })
+      }
+      if (['read_file', 'edit_file', 'write_file'].includes(toolName) && data.arguments) {
+        let args: Record<string, unknown> = {}
+        try {
+          args =
+            typeof data.arguments === 'string'
+              ? (JSON.parse(data.arguments) as Record<string, unknown>)
+              : data.arguments
+        } catch {
+          args = {}
+        }
+        turn.currentFilePath = typeof args.path === 'string' ? args.path : null
+      }
+      if (toolName === 'todo_management' && data.status === 'success' && data.arguments) {
+        try {
+          const args =
+            typeof data.arguments === 'string'
+              ? (JSON.parse(data.arguments) as { todos?: TodoItem[] })
+              : (data.arguments as { todos?: TodoItem[] })
+          if (args.todos) turn.currentTodoList = args.todos
+        } catch {
+          /* ignore malformed todo payload */
+        }
+      }
+      turn.reasoningContent = ''
+      if (canUpdateTurnRunningStatus(turn)) turn.status = 'calling_tool'
+      lastResponseIds.set(turnId, message.message_id)
+      return
+    }
+
+    if (message.message_type === 'agent_response') {
+      const content = data.content
+      if (typeof content === 'string') {
+        try {
+          const parsed = JSON.parse(content) as { content?: string; reasoning_content?: string; index?: number }
+          // Idempotent chunk fold: replays must not append the same text twice.
+          const chunkKey = `${message.message_id}:${typeof parsed.index === 'number' ? parsed.index : 0}`
+          const seen = seenChunkKeys.get(turnId) ?? new Set<string>()
+          if (seen.has(chunkKey)) return
+          seen.add(chunkKey)
+          seenChunkKeys.set(turnId, seen)
+          const isNew = lastResponseIds.get(turnId) !== message.message_id
+          if (parsed.content) {
+            const prev = contentIds.get(turnId)
+            turn.finalResponse =
+              prev !== undefined && prev !== message.message_id ? parsed.content : turn.finalResponse + parsed.content
+            contentIds.set(turnId, message.message_id)
+          }
+          if (parsed.reasoning_content) {
+            turn.reasoningContent = isNew ? parsed.reasoning_content : turn.reasoningContent + parsed.reasoning_content
+          }
+          if (parsed.content && turn.reasoningContent.length > 0) turn.reasoningContent = ''
+          // Own the stream: later chunks of this LLM call append instead of restarting.
+          // (Main parity — without this the tracker stays on the previous `tool_call` /
+          // `user_message` id, every chunk looks like a new response and only the last
+          // reasoning fragment survives.)
+          lastResponseIds.set(turnId, message.message_id)
+        } catch {
+          const prev = contentIds.get(turnId)
+          turn.finalResponse =
+            prev !== undefined && prev !== message.message_id ? content : turn.finalResponse + content
+          contentIds.set(turnId, message.message_id)
+        }
+      }
+      if (canUpdateTurnRunningStatus(turn)) turn.status = 'thinking'
+      return
+    }
+
+    if (message.message_type === 'error' || message.message_type === 'agent_error') {
+      // Retryable errors are not terminal; only turn_end ends a turn (C12).
+      turn.errorMessage = data.content || data.message || 'Unknown error'
+      turn.errorSeverity = data.severity || null
+      turn.recoveryHint = data.recovery_hint || null
+    }
+  }
+
+  function handleTurnStart(message: Message, agentId?: string): void {
+    const turnId = message.data?.turn_id || message.turn_id
+    if (!turnId || turnSummaries.value.some((t) => t.turnId === turnId)) return
+    const id = agentId || message.sender_id || deps.defaultAgentId()
+    turnSummaries.value.push({
+      turnId,
+      sequenceNumber: Math.max(0, ...turnSummaries.value.map((t) => t.sequenceNumber)) + 1,
+      agentId: id,
+      agentName: deps.agentName(id),
+      userMessage: null,
+      userMessages: [],
+      userMessageFromAgent: [],
+      status: 'active',
+      currentTool: null,
+      currentFilePath: null,
+      currentTodoList: [],
+      totalDuration: 0,
+      totalSteps: 0,
+      toolCallStats: [],
+      finalResponse: '',
+      reasoningContent: '',
+      isActive: true,
+      startedAt: Date.now(),
+      createdAt: new Date().toISOString(),
+      lastMessageId: null,
+      changedFiles: null,
+      errorMessage: null,
+      errorSeverity: null,
+      recoveryHint: null,
+      userFiles: null,
+    })
+    activeTurnIndex.value = turnSummaries.value.length - 1
+    startDurationTimer()
+  }
+
+  function handleTurnEnd(message: Message): void {
+    const turnId = message.turn_id || message.data?.turn_id
+    const index = turnSummaries.value.findIndex((t) => t.turnId === turnId)
+    if (index === -1 || !turnId) return
+    const turn = turnSummaries.value[index]!
+    turn.isActive = false
+    turn.status = message.data?.status === 'error' || message.data?.status === 'aborted' ? 'error' : 'completed'
+    turn.totalDuration = (Date.now() - turn.startedAt) / 1000
+    turn.lastMessageId = message.message_id
+    turn.changedFiles = toChangedFiles(message.data?.changed_files as TurnSummaryData['changed_files'])
+    if (activeTurnIndex.value === index) activeTurnIndex.value = -1
+    if (!turnSummaries.value.some((t) => t.isActive)) stopDurationTimer()
+    lastResponseIds.delete(turnId)
+    contentIds.delete(turnId)
+    seenToolIds.delete(turnId)
+    seenUserIds.delete(turnId)
+    seenChunkKeys.delete(turnId)
+    closeDialogsForTurn(turnId)
+  }
+
+  function reset(): void {
+    stopDurationTimer()
+    turnSummaries.value = []
+    activeTurnIndex.value = -1
+    turnHistorySkip.value = 0
+    hasMoreTurns.value = false
+    loadingTurns.value = false
+    loadingMoreTurns.value = false
+    loadedSessionId = null
+    displayMode.value = 'concise'
+    clearTurnTrackers()
+  }
+
+  async function loadTurnHistory(id: string, more = false, executionId?: string, resetExisting = false): Promise<void> {
+    if (more) {
+      // 首屏还在路上时不能翻页：此刻已加载范围还没确定，并发请求会算出错误的
+      // skip，导致中间一页 turn 被永远跳过（列表出现缺口）。
+      if (loadingMoreTurns.value || loadingTurns.value || !hasMoreTurns.value) return
+      loadingMoreTurns.value = true
+    } else {
+      if (resetExisting) turnSummaries.value = []
+      // 只有换会话 / 显式重置才把游标归零。同一会话内的刷新（例如从明细模式切回
+      // 精简模式）必须保留翻页进度，否则列表里已有的 turn 比游标多，下一次
+      // 「加载更多」会拉到已渲染的一页（看起来点了没反应）。
+      if (resetExisting || loadedSessionId !== id) turnHistorySkip.value = 0
+      loadedSessionId = id
+      loadingTurns.value = true
+      // Optimistic during the initial fetch; settles to `skip < total` (false for an
+      // empty session) once it resolves, and stays true on failure so a retry is offered.
+      hasMoreTurns.value = true
+      activeTurnIndex.value = -1
+      clearTurnTrackers()
+    }
+    try {
+      // 一次「加载更多」可能要连翻几页：整页都是已撤销 / 已渲染的 turn 时不能停在
+      // 原地干等下一次点击。每轮都会推进游标，所以最多补翻 2 页即收敛。
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const added = await fetchTurnPage(id, executionId)
+        // `added < 0` 表示会话已切换（响应过期），直接收手。
+        if (!more || added < 0 || added > 0 || !hasMoreTurns.value) break
+      }
+      if (!more) {
+        const activeIdx = turnSummaries.value.findIndex((t) => t.isActive)
+        if (activeIdx >= 0) {
+          activeTurnIndex.value = activeIdx
+          startDurationTimer()
+        }
+      }
+    } catch (err) {
+      ctx.feedback.warn(errorText(err, '加载 turn 历史失败'))
+    } finally {
+      loadingMoreTurns.value = false
+      loadingTurns.value = false
+    }
+  }
+
+  /**
+   * 取一页 turn 历史并合并进时间线，返回这一页**新增**的 turn 数量
+   * （`-1` 表示会话已切换、响应被丢弃）。
+   */
+  async function fetchTurnPage(id: string, executionId?: string): Promise<number> {
+    const skip = turnHistorySkip.value
+    const params = { session_id: id, skip, limit: 5, execution_id: executionId }
+    const response = await ctx.apiClient.call('getSessionTurns', params)
+    // 切换会话后迟到的响应不能被合并进来（旧逻辑会把上一个会话的 turn 灌进新列表）。
+    if (deps.sessionId() !== id) return -1
+    const incoming: TurnSummary[] = response.turns
+      .filter((t) => !t.is_reverted)
+      .map((t) => ({
+        turnId: t.turn_id,
+        sequenceNumber: t.sequence_number,
+        agentId: t.agent_id,
+        agentName: t.agent_name || 'Unknown',
+        userMessage: t.user_message,
+        userMessages: t.user_messages || (t.user_message ? [t.user_message] : []),
+        userMessageFromAgent: t.user_messages_from_agent ?? (t.user_messages || []).map(() => false),
+        status: t.status === 'error' ? 'error' : !t.ended_at ? 'active' : 'completed',
+        currentTool: null,
+        currentFilePath: t.current_file_path,
+        currentTodoList: (t.current_todo_list || []) as TodoItem[],
+        totalDuration: t.duration_seconds || 0,
+        totalSteps: t.total_steps || 0,
+        toolCallStats: (t.tool_call_stats || []).map((s) => ({ toolName: s.tool_name, count: s.count })),
+        finalResponse: t.final_response || '',
+        reasoningContent: '',
+        isActive: (t as { is_active?: boolean }).is_active ?? !t.ended_at,
+        startedAt: parseISODate(t.started_at) ?? Date.now(),
+        createdAt: t.created_at || '',
+        lastMessageId: t.last_message_id || null,
+        errorMessage: null,
+        errorSeverity: null,
+        recoveryHint: null,
+        userFiles: (t.user_files as MessageFileRef[] | null) || null,
+        changedFiles: toChangedFiles(t.changed_files),
+      }))
+    // 已渲染的列表始终是合并基准：分页加载（`more`）取回的是**更早**的一页（后端按
+    // sequence_number desc 分页后反转），只能与现有列表合并，不能替换 —— 否则上拉
+    // 加载后原有 turn 会整批消失。同名 turn 以本地实时状态为准（它带着流式内容、
+    // reasoning、进行中的时长/工具/待办，而接口只返回落库后的快照）。
+    const existing = turnSummaries.value
+    const known = new Set(existing.map((t) => t.turnId))
+    const unique = new Map<string, TurnSummary>()
+    for (const turn of [...incoming, ...existing]) unique.set(turn.turnId, turn)
+    turnSummaries.value = [...unique.values()].sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+    // 游标 = 本次请求的 skip + 服务端实际返回的行数（含被过滤掉的已撤销 turn），
+    // 不能累加 ref 当前值：并发/迟到的响应会让游标翻倍，跳过整页数据。
+    turnHistorySkip.value = skip + response.turns.length
+    hasMoreTurns.value = turnHistorySkip.value < response.total
+    return incoming.reduce((count, turn) => (known.has(turn.turnId) ? count : count + 1), 0)
+  }
+
+  /**
+   * 设定显示模式并持久化（设置页「客户端」保存时调用，聊天页的切换按钮也复用它）。
+   * 两种模式加载的数据不同，所以切换后要补齐对应视图的数据。
+   */
+  async function setDisplayMode(next: DisplayMode): Promise<void> {
+    if (displayMode.value === next) return
+    displayMode.value = next
+    writeDisplayMode(ctx, deps.sessionId(), next)
+    // 设置页可能在没有任何会话时保存：只持久化偏好，避免用空 session_id 发请求。
+    if (!deps.sessionId()) return
+    if (next === 'concise') {
+      await loadTurnHistory(deps.sessionId(), false, deps.executionId())
+      startDurationTimer()
+    } else {
+      stopDurationTimer()
+      // 明细模式的消息和精简模式的 turn 是两套数据源：精简模式下 `messages` 里只累积了
+      // 实时 socket 推送（流式 chunk 等），历史仍在服务端。切到明细时必须补拉第一页，
+      // 否则只能看到最近几条流式消息，且 `hasMoreHistory` 还是初始的 false（页面显示
+      // “没有更多历史消息了”）。拉取时保留已收到的实时消息，它们可能还没落库。
+      if (!deps.historyLoaded()) {
+        await deps.loadHistory(deps.sessionId(), false, deps.executionId(), { preserveLive: true })
+      }
+    }
+  }
+
+  async function toggleDisplayMode(): Promise<void> {
+    if (toggling) return
+    toggling = true
+    try {
+      await setDisplayMode(displayMode.value === 'detail' ? 'concise' : 'detail')
+    } finally {
+      toggling = false
+    }
+  }
+
+  return {
+    displayMode,
+    turnSummaries,
+    filteredTurnSummaries,
+    turnHistorySkip,
+    hasMoreTurns,
+    loadingTurns,
+    loadingMoreTurns,
+    activeTurnIndex,
+    pendingScrollPercentage,
+    loadTurnHistory,
+    handleTurnStart,
+    handleTurnEnd,
+    updateTurnSummaryOnMessage,
+    updateTurnSummaryOnStepEvent,
+    closeDialogsForTurn,
+    registerDialogCloser,
+    toggleDisplayMode,
+    setDisplayMode,
+    startDurationTimer,
+    stopDurationTimer,
+    reset,
+  }
+}
+
+/** Exposed for host adapters/tests: read the pre-upgrade preference via StoragePort. */
+export function readStoredDisplayMode(ctx: ReturnType<typeof useCtx>, sessionId: string): DisplayMode {
+  return readDisplayMode(ctx, sessionId)
+}

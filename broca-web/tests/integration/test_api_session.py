@@ -558,6 +558,139 @@ class TestSessionTurnsAPI:
             assert response.status_code == 200
 
 
+    @pytest.mark.asyncio
+    async def test_get_turns_uses_batch_and_preserves_contract(
+        self, async_client: AsyncClient, auth_headers: dict, sample_session
+    ):
+        """非空 turn 页：一次批量摘要 + 一次 agent 批量查询，响应字段逐项保留。
+
+        回归点：旧实现在循环内 per-turn 调 get_turn_time_range/get_turn_stats/
+        agent_service.get；若退回旧实现，本用例的 assert_not_called 与
+        assert_awaited_once_with 会失败。
+        """
+        from broca.session.service import TurnSummaryBundle
+
+        t1 = MagicMock()
+        t1.turn_id = "turn-001"
+        t1.sequence_number = 2
+        t1.agent_id = "agent-001"
+        t1.status = "completed"
+        t1.created_at = datetime.now(UTC)
+
+        t2 = MagicMock()
+        t2.turn_id = "turn-002"
+        t2.sequence_number = 1
+        t2.agent_id = None
+        t2.status = None  # -> "active"
+        t2.created_at = datetime.now(UTC)
+
+        start = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+        end = datetime(2026, 1, 1, 0, 0, 30, tzinfo=UTC)
+        stats_1 = {
+            "is_reverted": False,
+            "user_message": "question",
+            "user_messages": ["question"],
+            "user_messages_from_agent": [False],
+            "total_steps": 3,
+            "tool_call_stats": [{"tool_name": "bash", "count": 2}],
+            "current_file_path": "/tmp/a.py",
+            "current_todo_list": [{"name": "T", "status": "done"}],
+            "final_response": "answer",
+            "last_message_id": "msg-9",
+            "changed_files": {"modified": ["/tmp/a.py"]},
+            "user_files": [{"name": "a.png"}],
+        }
+        stats_2 = {
+            "is_reverted": True,
+            "user_message": None,
+            "user_messages": [],
+            "user_messages_from_agent": [],
+            "total_steps": 0,
+            "tool_call_stats": [],
+            "current_file_path": None,
+            "current_todo_list": [],
+            "final_response": "",
+            "last_message_id": None,
+            "changed_files": {},
+            "user_files": [],
+        }
+        bundles = {
+            "turn-001": TurnSummaryBundle(start_time=start, end_time=end, stats=stats_1),
+            "turn-002": TurnSummaryBundle(start_time=None, end_time=None, stats=stats_2),
+        }
+
+        agent = MagicMock()
+        agent.agent_id = "agent-001"
+        agent.name = "Test Agent"
+
+        with (
+            patch("app.api.session.get_session_service") as mock_get_session_service,
+            patch("app.api.session.get_turn_service") as mock_get_turn_service,
+            patch("app.api.session.get_agent_service") as mock_get_agent_service,
+        ):
+            mock_session_svc = MagicMock()
+            mock_session_svc.get = AsyncMock(return_value=sample_session)
+            mock_get_session_service.return_value = mock_session_svc
+
+            mock_turn_svc = MagicMock()
+            mock_turn_svc.count_turns_by_session = AsyncMock(return_value=2)
+            mock_turn_svc.get_turns_by_session = AsyncMock(return_value=[t1, t2])
+            mock_turn_svc.get_turn_page_summaries = AsyncMock(return_value=bundles)
+            mock_get_turn_service.return_value = mock_turn_svc
+
+            mock_agent_svc = MagicMock()
+            mock_agent_svc.get_batch = AsyncMock(return_value=[agent])
+            mock_get_agent_service.return_value = mock_agent_svc
+
+            response = await async_client.get(
+                "/api/session/test-session-001/turns",
+                headers=auth_headers,
+            )
+            assert response.status_code == 200
+            payload = response.json()["data"]
+            assert payload["total"] == 2
+            turns = payload["turns"]
+            assert len(turns) == 2
+
+            # turn_list.reverse() 保留：sequence_number 小的在前
+            assert turns[0]["turn_id"] == "turn-002"
+            assert turns[1]["turn_id"] == "turn-001"
+
+            # 契约字段集合保持（含 TUI 依赖字段）
+            expected_keys = {
+                "turn_id", "sequence_number", "agent_id", "agent_name", "status",
+                "is_active", "started_at", "ended_at", "duration_seconds",
+                "created_at", "is_reverted", "user_message", "user_messages",
+                "user_messages_from_agent", "total_steps", "tool_call_stats",
+                "current_file_path", "current_todo_list", "final_response",
+                "last_message_id", "changed_files", "user_files",
+            }
+            assert set(turns[0]) == expected_keys
+            assert set(turns[1]) == expected_keys
+
+            # 取值语义不变
+            assert turns[1]["is_active"] is False  # completed 且有 end_time
+            assert turns[0]["is_active"] is True   # status None -> active, end_time None
+            assert turns[1]["started_at"] is not None
+            assert turns[1]["ended_at"] is not None
+            assert turns[1]["duration_seconds"] == 30.0
+            assert turns[1]["agent_name"] == "Test Agent"
+            assert turns[0]["agent_name"] is None
+            assert turns[1]["user_messages_from_agent"] == [False]
+            assert turns[1]["changed_files"] == {"modified": ["/tmp/a.py"]}
+
+            # 批量调用：各一次；per-turn 调用：零次
+            mock_turn_svc.get_turn_page_summaries.assert_awaited_once_with(
+                ["turn-001", "turn-002"]
+            )
+            mock_agent_svc.get_batch.assert_awaited_once_with(
+                filters={"agent_id": ["agent-001"]}
+            )
+            mock_turn_svc.get_turn_stats.assert_not_called()
+            mock_turn_svc.get_turn_time_range.assert_not_called()
+            mock_agent_svc.get.assert_not_called()
+
+
 class TestSessionAgentsAPI:
     """Test GET /api/session/{session_id}/agents."""
 

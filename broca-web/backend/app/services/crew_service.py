@@ -322,9 +322,17 @@ class CrewService:
             record = await session.get(CrewExecution, execution_id)
             if not record:
                 return False
+            # 删除后 ORM 对象处于 deleted/detached 状态，属性访问可能失效 —— 先取快照。
+            session_id = record.session_id
+            snapshot = self._execution_to_dict(record)
             await session.delete(record)
             await session.commit()
-            return True
+
+        # 广播给同 session 的其它端（Web 多标签 / VS Code 面板）移除该行。
+        # 与 abort_execution 一致：在事务提交、会话关闭之后推送。
+        # 不广播的后果是别的端留下一条点进去就 404 的僵尸行（DB 里其实已删除）。
+        await _emit_crew_event("deleted", snapshot, session_id)
+        return True
 
     # ==========================================================================
     # IPC 事件处理（由 RunnerManager 回调）

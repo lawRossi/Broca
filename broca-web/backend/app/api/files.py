@@ -257,12 +257,18 @@ async def get_file_info(path: str) -> ApiResponse:
         raise HTTPException(status_code=500, detail="Internal server error") from e
 
 
+# 预览内容上限（文本与 base64 共用），模块级便于测试 monkeypatch。
+_PREVIEW_MAX_SIZE = 10 * 1024 * 1024  # 10MB
+
+
 @router.get("/files/preview", response_model=ApiResponse)
-async def preview_file(path: str) -> ApiResponse:
-    """预览文件内容（仅文本文件）
+async def preview_file(path: str, encoding: str = "text") -> ApiResponse:
+    """预览文件内容（文本文件；二进制媒体按 base64 返回）
 
     Args:
         path: 文件路径
+        encoding: `text`（默认，UTF-8 文本）或 `base64`（图片/音视频/PDF 等二进制，
+            由前端拼成 data URL 显示）。默认值保证老的调用方行为不变。
 
     """
     try:
@@ -274,16 +280,37 @@ async def preview_file(path: str) -> ApiResponse:
         if target_path.is_dir():
             raise HTTPException(status_code=400, detail=f"Cannot preview directory: {path}")
 
+        mime, _ = mimetypes.guess_type(str(target_path))
+        if not mime:
+            mime = "application/octet-stream"
+
         # 检查文件大小（限制预览大小）
-        max_size = 10 * 1024 * 1024  # 10MB
+        max_size = _PREVIEW_MAX_SIZE
         file_size = target_path.stat().st_size
         if file_size > max_size:
             return ApiResponse.success(
                 {
                     "path": str(target_path),
                     "size": file_size,
+                    "mime_type": mime,
                     "preview": None,
                     "message": f"File too large for preview ({file_size} bytes > {max_size} bytes)",
+                    "truncated": False,
+                }
+            )
+
+        # 二进制预览：直接给 base64，前端 `data:<mime>;base64,...` 即可渲染。
+        # `/files/raw` 只放行白名单根目录里的 image/video/audio，文件浏览器
+        # 浏览的是任意工作区路径，所以媒体预览走这里（与文本预览同一信任域）。
+        if encoding == "base64":
+            import base64
+
+            return ApiResponse.success(
+                {
+                    "path": str(target_path),
+                    "size": file_size,
+                    "mime_type": mime,
+                    "content_base64": base64.b64encode(target_path.read_bytes()).decode("ascii"),
                     "truncated": False,
                 }
             )
@@ -294,15 +321,22 @@ async def preview_file(path: str) -> ApiResponse:
                 content = f.read()
 
                 return ApiResponse.success(
-                    {"path": str(target_path), "size": file_size, "preview": content, "truncated": False}
+                    {
+                        "path": str(target_path),
+                        "size": file_size,
+                        "mime_type": mime,
+                        "preview": content,
+                        "truncated": False,
+                    }
                 )
 
         except UnicodeDecodeError:
-            # 二进制文件，无法预览
+            # 二进制文件，无法按文本预览
             return ApiResponse.success(
                 {
                     "path": str(target_path),
                     "size": file_size,
+                    "mime_type": mime,
                     "preview": None,
                     "message": "Binary file, cannot preview as text",
                     "truncated": False,
@@ -640,7 +674,11 @@ async def upload_file(file: UploadFile = File(...)) -> ApiResponse:
             mime = file.content_type or "application/octet-stream"
 
         abs_path = str(dest.resolve())
-        url = f"/files/raw?path={quote(abs_path)}"
+        # Display URL: the router is mounted under `/api` (see app/main.py), so the
+        # returned path must carry that prefix — `ChatInput`/`TurnCard` put it straight
+        # into `<img src>`, and `/files/raw` (no prefix) 404s in dev (vite proxies only
+        # `/api`) and in production (nginx routes only `/api/` to the backend).
+        url = f"/api/files/raw?path={quote(abs_path)}"
         data = {
             "name": original_name,
             "url": url,

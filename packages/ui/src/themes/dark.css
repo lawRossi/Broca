@@ -1,0 +1,27 @@
+/* Built-in dark theme. */
+:root[data-broca-theme='dark'] {
+  color-scheme: dark;
+  --broca-color-bg: #0f172a;
+  --broca-color-surface: #1e293b;
+  --broca-color-surface-raised: #334155;
+  --broca-color-fg: #e2e8f0;
+  --broca-color-fg-muted: #94a3b8;
+  --broca-color-border: #475569;
+  --broca-color-focus: #7dd3fc;
+  --broca-color-overlay: rgba(0, 0, 0, 0.65);
+  --broca-color-code-bg: #0b1120;
+  --broca-color-primary: #38bdf8;
+  --broca-color-primary-strong: #7dd3fc;
+  --broca-color-primary-soft: #0c4a6e;
+  --broca-color-primary-contrast: #0f172a;
+  --broca-color-success: #34d399;
+  --broca-color-warning: #fbbf24;
+  --broca-color-danger: #f87171;
+  --broca-color-info: #38bdf8;
+}
+
+@media (pointer: coarse) {
+  :root[data-broca-theme='dark'] {
+    --broca-touch-min: 44px;
+  }
+}

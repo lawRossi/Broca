@@ -40,7 +40,7 @@ module.exports = [
       parserOptions: {
         ecmaVersion: 'latest',
         sourceType: 'commonjs',
-        project: './tsconfig.extension.json'
+        project: './tsconfig.extension.lint.json'
       },
       globals: {
         // VS Code API 全局类型

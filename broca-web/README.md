@@ -8,7 +8,7 @@
 - **Vue 3** - 使用组合式API的渐进式框架
 - **TypeScript** - 类型安全的JavaScript超集
 - **Vite** - 快速的构建工具和开发服务器
-- **Element Plus** - Vue 3的组件库
+- **@broca/ui / @broca/features** - 与 VS Code 共用的组件库与业务屏幕（Element Plus 已于前端整合阶段移除）
 - **TailwindCSS** - 实用优先的CSS框架
 - **Pinia** - Vue 3的官方状态管理库
 - **Vue Router** - Vue.js的官方路由
@@ -313,13 +313,25 @@ poetry run mypy .
 
 ## 🧪 测试
 
-### 前端测试
+### 前端测试（统一入口，仓库根执行）
+
+Web 与 VS Code 两端已统一到根 vitest；原生 `node:test` 不再保留。视觉/axe/console/计算样式由 Playwright 门禁覆盖。
 
 ```bash
-cd frontend
-pnpm test        # 运行单元测试
-pnpm test:e2e    # 运行端到端测试
+pnpm verify:test        # 一次运行两端全部 vitest（含协议生成用例与 C01–C14 索引）
+pnpm test:coverage      # 显式覆盖率阈值检查（阈值偏差见 Task 5.1 报告）
+pnpm verify:static      # typecheck + lint + verify:arch + 清单一致性
+pnpm verify:visual:web  # Web 视觉基线 + axe + console error=0 + 主题计算样式
+pnpm verify:all         # 静态 + 测试 + 构建 + 视觉的完整门禁
 ```
+
+**测试隔离约定**（见 `.broca/AGENTS.md` 与 `docs/inventory/phase5-test-isolation.md`）：
+
+- 测试不得硬编码真实 `~/.broca/` 路径或占用真实后端/WS 端口；统一使用 fake home（`scripts/frontend/vitest-setup.mjs` 创建临时目录）与 mock 传输。
+- jsdom 环境由根 vitest 的 `setupFiles` 注入必要浏览器 API；跨 project 的 fixture 路径由 setup 设置并恢复 cwd。
+- `pnpm verify:arch` 静态扫描测试源码中的真实 home / 端口字面量、显式 `any`、Element Plus 与未登记 channel，命中即失败。
+
+**bug 修复必带回归测试**：每次修复都必须先新增/更新一个能复现失败的用例，修复后该用例转绿；用例名保留原有行为描述（C01–C14 与迁移前断言尤其如此），失败→通过证据写入阶段报告后再提交评审。扩展新 op/主题/组件的完整步骤见 `docs/frontend-extension-development.md`。
 
 ### 后端测试
 
@@ -382,7 +394,23 @@ pnpm build
 
 ### 环境变量配置
 
-确保在生产环境中正确配置所有必需的环境变量。
+确保在生产环境中正确配置所有必需的环境变量。`BROCA_WEB_DIST` 与 `BROCA_VSIX` 可指定预构建产物，使安装脚本跳过对应构建步骤（见 `docs/clients.md`「前端统一构建与回滚」）。
+
+### 回滚演练（无 git tag）
+
+前端整合工作树无 commit/tag，回滚可行性通过临时目录重建演练验证：
+
+```bash
+git tag pre-shared-ui-<date>
+git checkout pre-shared-ui-<date>
+pnpm install --frozen-lockfile && pnpm build:all
+```
+
+> Phase 4.4 的 `drill-rollback.mjs` / `drill-install.mjs` 演练脚本已退役；单 lockfile 与产物落位由
+> `pnpm verify:build` 守住，偏好双写由 `packages/features/src/stores/c14-preferences.test.ts` 与
+> `packages/features/src/themes/theme.test.ts` 守住。
+
+偏好键采用双写且保留旧键（`broca_display_mode` / `broca_theme` 与旧 `theme` / `broca_display_mode_<sid>` 并存），回滚后旧入口仍可读到升级前的值。详见 `docs/visual-baseline/acceptance-matrix.md` 的偏差登记。
 
 
 ## 📝 许可证

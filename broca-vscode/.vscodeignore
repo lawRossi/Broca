@@ -1,9 +1,42 @@
+# ---------------------------------------------------------------------------
+# .vsix 只需要三样东西：
+#   package.json + media/** + dist/webview/** + dist/extension/activation.js
+# 其余一律排除（extension host 已由 scripts/frontend/bundle-extension.mjs
+# 用 esbuild 打成自包含单文件，运行时不需要 node_modules / 源码 / 配置）
+# ---------------------------------------------------------------------------
+
+# VCS
 .git/**
 .gitignore
-.vscode/**
+
+# 依赖（已内联进 activation.js）
+node_modules/**
+
+# 源码（已编译/打包）
 src/**
-plan-chat-optimization.md
-pnpm-lock.yaml
+dist/extension/**
+!dist/extension/activation.js
+
+# 构建与校验配置（运行时不需要）
 tsconfig*.json
 vite.config.ts
+eslint.config.cjs
+.prettierrc
+.prettierignore
+pnpm-lock.yaml
+package-lock.json
+yarn.lock
+
+# 本地运行时数据 / 日志 / 临时文档 / 备份
+.broca/**
+*.log
 *.bak
+plan-*.md
+
+# 打包产物本身（防止旧 vsix 被自嵌入）
+*.vsix
+
+# 编辑器与系统文件
+.vscode/**
+**/.DS_Store
+.DS_Store

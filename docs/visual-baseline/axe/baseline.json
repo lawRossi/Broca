@@ -1,0 +1,79 @@
+{
+  "generatedBy": "playwright + @axe-core/playwright (Phase 5 axe scan, frozen by R3.3)",
+  "readOnly": true,
+  "frozenAt": "2026-11-26",
+  "note": "冻结基线：由测试读取用于 baseline→current 对比，任何任务都不得让测试写回此文件。若确认要把当前结果升格为基线，须人工 review 后替换本文件并在 docs/visual-baseline/axe-web-summary.md 记录。",
+  "scope": "5 pages (chat/config/crew/settings/session-drawer) x 2 states (messages/dark) x WCAG 2.0 A/AA, critical+serious only",
+  "results": [
+    {
+      "page": "chat",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "chat",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "config",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "config",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "crew",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "crew",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "settings",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "settings",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "session-drawer",
+      "state": "messages",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    },
+    {
+      "page": "session-drawer",
+      "state": "dark",
+      "critical": 0,
+      "serious": 0,
+      "ids": []
+    }
+  ]
+}

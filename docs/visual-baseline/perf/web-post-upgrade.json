@@ -1,0 +1,32 @@
+{
+  "generatedBy": "Playwright + browser Performance API (NOT Lighthouse)",
+  "target": "offline visual harness: /e2e/visual/harness.html?page=chat&state=messages",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "runs": [
+    {
+      "fcpMs": 52,
+      "lcpMs": 52,
+      "cls": 0,
+      "domContentLoadedMs": 37.299999952316284,
+      "resourceCount": 98
+    },
+    {
+      "fcpMs": 28,
+      "lcpMs": 28,
+      "cls": 0,
+      "domContentLoadedMs": 24.900000035762787,
+      "resourceCount": 98
+    },
+    {
+      "fcpMs": 28,
+      "lcpMs": 28,
+      "cls": 0,
+      "domContentLoadedMs": 24.400000035762787,
+      "resourceCount": 98
+    }
+  ],
+  "caveat": "No upgrade-before Lighthouse snapshot exists; these numbers are post-upgrade evidence only, not a comparison baseline."
+}

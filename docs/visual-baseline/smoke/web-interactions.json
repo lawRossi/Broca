@@ -1,0 +1,278 @@
+{
+  "generatedBy": "playwright real-page smoke (production bundle, mocked backend)",
+  "interactions": [
+    {
+      "name": "first-frame-theme",
+      "result": {
+        "state": {
+          "attrSetAt": "dark",
+          "firstChildAt": {
+            "theme": "dark",
+            "count": 1
+          }
+        },
+        "theme": "dark",
+        "tokens": {
+          "bg": "#0f172a",
+          "fg": "#e2e8f0"
+        }
+      }
+    },
+    {
+      "name": "sessions",
+      "result": {
+        "calls": [
+          "GET /api/session/sessions?skip=0&limit=20",
+          "GET /api/session/s-1/agents",
+          "GET /api/session/s-1",
+          "GET /api/session/s-1/stats",
+          "GET /api/session/s-1/runner/status",
+          "POST /api/session/sessions",
+          "GET /api/session/sessions?skip=0&limit=20",
+          "GET /api/session/sessions?skip=0&limit=20",
+          "GET /api/session/s-1",
+          "GET /api/session/s-1/agents",
+          "GET /api/session/s-1",
+          "GET /api/session/s-1/stats",
+          "GET /api/session/s-1/runner/status",
+          "DELETE /api/session/s-1",
+          "GET /api/session/sessions?skip=0&limit=20",
+          "GET /api/session/s-1/agents",
+          "GET /api/session/s-1",
+          "GET /api/session/s-1/stats",
+          "GET /api/session/s-1/runner/status"
+        ]
+      }
+    },
+    {
+      "name": "message-search",
+      "result": {
+        "calls": [
+          "GET /api/session/s-1/messages/search/filters",
+          "GET /api/session/s-1/messages/search?order=desc&skip=0&limit=20"
+        ]
+      }
+    },
+    {
+      "name": "capabilities-web",
+      "result": {
+        "attach": "upload-adapter",
+        "voice": "websocket-asr",
+        "filePicker": "hidden"
+      }
+    },
+    {
+      "name": "paste-attachment",
+      "result": {
+        "preview": "🖼️\npasted-1795919343212.png\n4 B - 已上传\n✕",
+        "uploads": [
+          "POST /api/files/upload"
+        ]
+      }
+    },
+    {
+      "name": "image-lightbox",
+      "result": {
+        "thumb": {
+          "x": 348,
+          "y": 220,
+          "width": 158.796875,
+          "height": 99.984375
+        },
+        "enlarged": {
+          "x": 320,
+          "y": 250,
+          "width": 640,
+          "height": 400
+        }
+      }
+    },
+    {
+      "name": "voice-input",
+      "result": {
+        "status": "⚠️\n麦克风权限被拒绝\n✕"
+      }
+    },
+    {
+      "name": "task-job-pages",
+      "result": {
+        "taskRows": 1,
+        "jobRows": 1,
+        "taskDetailRequested": true,
+        "taskDetailPanelsRendered": 1,
+        "taskDeepLinkPanels": 1,
+        "jobDetailPanelsRendered": 1
+      }
+    },
+    {
+      "name": "theme-switch",
+      "result": {
+        "before": "light",
+        "after": "dark",
+        "tokens": {
+          "bg": "#0f172a",
+          "stored": "dark"
+        },
+        "selectors": 1
+      }
+    },
+    {
+      "name": "element-computed-styles",
+      "result": {
+        "light": {
+          "theme": "light",
+          "shell": {
+            "bodyBackground": "rgb(245, 247, 250)",
+            "bodyColor": "rgb(48, 49, 51)"
+          },
+          "workspace": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": "normal",
+            "minWidth": "auto",
+            "maxWidth": "none",
+            "padding": "0px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(48, 49, 51)",
+            "borderTopColor": "rgb(226, 232, 240)",
+            "borderRadius": "0px"
+          },
+          "body": {
+            "display": "grid",
+            "flexDirection": "row",
+            "gap": "12px",
+            "minWidth": "auto",
+            "maxWidth": "1536px",
+            "padding": "8px",
+            "gridTemplateColumns": "272px 856px 272px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(48, 49, 51)",
+            "borderTopColor": "rgb(226, 232, 240)",
+            "borderRadius": "0px"
+          },
+          "side": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": "normal",
+            "minWidth": "0px",
+            "maxWidth": "none",
+            "padding": "8px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgb(255, 255, 255)",
+            "color": "rgb(48, 49, 51)",
+            "borderTopColor": "rgb(228, 231, 237)",
+            "borderRadius": "8px"
+          },
+          "inputAction": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": "8px",
+            "minWidth": "auto",
+            "maxWidth": "none",
+            "padding": "8px 16px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgb(245, 108, 108)",
+            "color": "rgb(255, 255, 255)",
+            "borderTopColor": "rgba(0, 0, 0, 0)",
+            "borderRadius": "4px"
+          },
+          "inputActionKind": "stop",
+          "inputActionIsShared": true
+        },
+        "dark": {
+          "theme": "dark",
+          "shell": {
+            "bodyBackground": "rgb(15, 23, 42)",
+            "bodyColor": "rgb(226, 232, 240)"
+          },
+          "workspace": {
+            "display": "flex",
+            "flexDirection": "column",
+            "gap": "normal",
+            "minWidth": "auto",
+            "maxWidth": "none",
+            "padding": "0px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(226, 232, 240)",
+            "borderTopColor": "rgb(226, 232, 240)",
+            "borderRadius": "0px"
+          },
+          "body": {
+            "display": "grid",
+            "flexDirection": "row",
+            "gap": "12px",
+            "minWidth": "auto",
+            "maxWidth": "1536px",
+            "padding": "8px",
+            "gridTemplateColumns": "272px 856px 272px",
+            "backgroundColor": "rgba(0, 0, 0, 0)",
+            "color": "rgb(226, 232, 240)",
+            "borderTopColor": "rgb(226, 232, 240)",
+            "borderRadius": "0px"
+          },
+          "side": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": "normal",
+            "minWidth": "0px",
+            "maxWidth": "none",
+            "padding": "8px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgb(30, 41, 59)",
+            "color": "rgb(226, 232, 240)",
+            "borderTopColor": "rgb(71, 85, 105)",
+            "borderRadius": "8px"
+          },
+          "inputAction": {
+            "display": "flex",
+            "flexDirection": "row",
+            "gap": "8px",
+            "minWidth": "auto",
+            "maxWidth": "none",
+            "padding": "8px 16px",
+            "gridTemplateColumns": "none",
+            "backgroundColor": "rgb(248, 113, 113)",
+            "color": "rgb(15, 23, 42)",
+            "borderTopColor": "rgba(0, 0, 0, 0)",
+            "borderRadius": "4px"
+          },
+          "inputActionKind": "stop",
+          "inputActionIsShared": true
+        }
+      }
+    },
+    {
+      "name": "real-page-vitals",
+      "result": {
+        "runs": [
+          {
+            "fcpMs": 124,
+            "lcpMs": 124,
+            "cls": 0.0021294845853159295,
+            "domContentLoadedMs": 37.30000001192093,
+            "transferSizeKb": 1,
+            "resourceCount": 21
+          },
+          {
+            "fcpMs": 48,
+            "lcpMs": 48,
+            "cls": 0.005455173068576389,
+            "domContentLoadedMs": 26.5,
+            "transferSizeKb": 1,
+            "resourceCount": 21
+          },
+          {
+            "fcpMs": 44,
+            "lcpMs": 44,
+            "cls": 0.005455173068576389,
+            "domContentLoadedMs": 23.899999976158142,
+            "transferSizeKb": 1,
+            "resourceCount": 21
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "project": "tablet",
+  "page": "settings",
+  "state": "vscode",
+  "viewport": {
+    "width": 768,
+    "height": 1024
+  },
+  "errors": []
+}

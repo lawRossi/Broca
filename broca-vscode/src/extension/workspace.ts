@@ -10,7 +10,7 @@
  */
 export function resolveWorkspacePath(
   sessionWorkspace: string | undefined | null,
-  fallbackWorkspace: string | undefined | null
+  fallbackWorkspace: string | undefined | null,
 ): string | undefined {
   const fromSession = sessionWorkspace?.trim()
   if (fromSession) return fromSession

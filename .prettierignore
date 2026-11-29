@@ -1,0 +1,14 @@
+# 生成的产物与依赖
+node_modules/
+dist/
+coverage/
+.vite-temp/
+pnpm-lock.yaml
+*.vsix
+*.html
+
+# 非前端源码（不作为格式化门禁的一部分，改动会污染 git 历史）
+broca/
+plans/
+docs/
+venv/

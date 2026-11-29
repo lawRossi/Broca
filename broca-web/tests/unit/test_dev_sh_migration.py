@@ -102,6 +102,46 @@ class TestDevShRunsMigration:
         )
 
 
+class TestDevShDoesNotKillForeignRunners:
+    """dev.sh 不得按 workspace 路径跨实例杀 runner。
+
+    历史 bug：启动前用 `pkill -f "session_runner.runner.*$PROJECT_ROOT"`
+    清理「本 worktree 的旧 runner」。但 `--workspace` 只标识代码仓库，
+    不标识「哪个后端实例拉起的」——TUI / VS Code / 生产服务 / 当前 agent
+    会话的 runner 全都匹配，dev.sh 一启动就把它们连同会话一起杀掉。
+
+    runner 生命周期归后端管：启动 `restore_active_sessions()` →
+    `_retire_orphan()` 用三因子判活只清本库孤儿，退出 `shutdown_all()`
+    关自己的子进程。这里只做静态守卫，防止以后把这段危险清理加回来。
+    """
+
+    def test_no_pkill_by_runner_module(self):
+        offenders = [
+            (i, line.strip())
+            for i, line in enumerate(_read(DEV_SH).splitlines(), 1)
+            if re.match(r"^\s*pkill\s", line) and "session_runner.runner" in line
+        ]
+        assert not offenders, (
+            f"dev.sh 又按模块名 pkill runner 了（会误杀其他实例的会话）: {offenders}"
+        )
+
+    def test_no_pkill_scoped_by_workspace_path(self):
+        offenders = [
+            (i, line.strip())
+            for i, line in enumerate(_read(DEV_SH).splitlines(), 1)
+            if re.match(r"^\s*pkill\s", line) and "$PROJECT_ROOT" in line
+        ]
+        assert not offenders, (
+            f"workspace 路径不能作为杀进程的依据: {offenders}"
+        )
+
+    def test_documents_runner_lifecycle_owner(self):
+        text = _read(DEV_SH)
+        assert "restore_active_sessions" in text and "shutdown_all" in text, (
+            "dev.sh 应注明 runner 归后端生命周期管理，避免后来者再加跨实例清理"
+        )
+
+
 class TestDevShSurvivesDeadPid:
     """`set -e` + `kill <已退出进程>` = 脚本静默中止。
 

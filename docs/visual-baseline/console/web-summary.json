@@ -1,0 +1,757 @@
+{
+  "generatedBy": "playwright console/pageerror listeners",
+  "total": 75,
+  "withErrors": 0,
+  "entries": [
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "loading",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "messages",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "chat",
+      "state": "permission",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "loading",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "messages",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "config",
+      "state": "permission",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "loading",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "messages",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "crew",
+      "state": "permission",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "loading",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "messages",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "session-drawer",
+      "state": "permission",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "dark",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "empty",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "loading",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "messages",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "desktop",
+      "page": "settings",
+      "state": "permission",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "dark",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "empty",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "loading",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "messages",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "chat",
+      "state": "permission",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "dark",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "empty",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "loading",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "messages",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "config",
+      "state": "permission",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "dark",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "empty",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "loading",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "messages",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "crew",
+      "state": "permission",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "dark",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "empty",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "loading",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "messages",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "session-drawer",
+      "state": "permission",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "dark",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "empty",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "loading",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "messages",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "mobile",
+      "page": "settings",
+      "state": "permission",
+      "viewport": {
+        "width": 375,
+        "height": 812
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "dark",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "empty",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "loading",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "messages",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "chat",
+      "state": "permission",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "dark",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "empty",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "loading",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "messages",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "config",
+      "state": "permission",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "dark",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "empty",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "loading",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "messages",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "crew",
+      "state": "permission",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "dark",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "empty",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "loading",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "messages",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "session-drawer",
+      "state": "permission",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "dark",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "empty",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "loading",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "messages",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    },
+    {
+      "project": "tablet",
+      "page": "settings",
+      "state": "permission",
+      "viewport": {
+        "width": 768,
+        "height": 1024
+      },
+      "errors": []
+    }
+  ]
+}

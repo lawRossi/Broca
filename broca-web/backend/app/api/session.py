@@ -268,7 +268,10 @@ async def get_session_messages(
             )
             messages.reverse()
         else:
-            total = await message_service.count({"session_id": session_id})
+            # 只统计列表真正会展示的行：撤销/清空历史把消息标记为 reverted，count
+            # 若把它们算进去，`total` 会大于可见行数，前端顶部会一直显示「加载更多」
+            # 却怎么也翻不到底（execution_id 分支已经排除了 reverted，这里对齐）。
+            total = await message_service.count({"session_id": session_id, "reverted": False})
             messages = await message_service.get_messages_by_session(
                 session_id, order_by="sequence_number desc", skip=skip, limit=limit
             )
@@ -680,15 +683,29 @@ async def get_session_turns(
             include_internal_agents=include_internal_agents,
         )
 
+        # 一次批量查询整页 turn 的起止时间与统计（SQL 次数与 turn 数无关）
+        turn_ids = [t.turn_id for t in turns]
+        summaries = (
+            await turn_service.get_turn_page_summaries(turn_ids) if turn_ids else {}
+        )
+
+        # 一次批量查询 agent 名称（仅在有非空 agent_id 时发起）
+        agent_ids = list(dict.fromkeys(t.agent_id for t in turns if t.agent_id))
+        agent_names: dict[str, str | None] = {}
+        if agent_ids:
+            agents = await agent_service.get_batch(filters={"agent_id": agent_ids})
+            agent_names = {a.agent_id: a.name for a in agents}
+
         turn_list = []
         for t in turns:
-            start_time, end_time = await turn_service.get_turn_time_range(t.turn_id)
+            bundle = summaries.get(t.turn_id)
+            start_time = bundle.start_time if bundle is not None else None
+            end_time = bundle.end_time if bundle is not None else None
             duration = None
             if start_time and end_time:
                 duration = (end_time - start_time).total_seconds()
 
-            agent = await agent_service.get(t.agent_id) if t.agent_id else None
-            stats = await turn_service.get_turn_stats(t.turn_id)
+            stats = bundle.stats if bundle is not None else {}
 
             # turn 状态：'active', 'completed', 'error'
             # 兼容旧数据/活跃 turn：None → 'active'
@@ -702,7 +719,7 @@ async def get_session_turns(
                 "turn_id": t.turn_id,
                 "sequence_number": t.sequence_number,
                 "agent_id": t.agent_id,
-                "agent_name": agent.name if agent else None,
+                "agent_name": agent_names.get(t.agent_id) if t.agent_id else None,
                 "status": turn_status,
                 "is_active": is_active,
                 "started_at": serialize_dt(start_time),
@@ -713,6 +730,7 @@ async def get_session_turns(
                 "is_reverted": stats.get("is_reverted", False),
                 "user_message": stats["user_message"],
                 "user_messages": stats["user_messages"],
+                "user_messages_from_agent": stats.get("user_messages_from_agent", []),
                 "total_steps": stats["total_steps"],
                 "tool_call_stats": stats["tool_call_stats"],
                 "current_file_path": stats["current_file_path"],

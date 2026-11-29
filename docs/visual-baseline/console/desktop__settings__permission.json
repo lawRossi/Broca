@@ -1,0 +1,10 @@
+{
+  "project": "desktop",
+  "page": "settings",
+  "state": "permission",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "errors": []
+}

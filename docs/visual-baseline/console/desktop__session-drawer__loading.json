@@ -1,0 +1,10 @@
+{
+  "project": "desktop",
+  "page": "session-drawer",
+  "state": "loading",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "errors": []
+}

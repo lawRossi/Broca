@@ -1,243 +1,421 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
-import { useRoute } from 'vue-router'
-import { Connection } from '@element-plus/icons-vue'
-import { useChatStore } from '@/stores'
-import { sessionApi, type Session } from '@/api/session'
-import { createLeaveTracker } from '@/utils/pageRefresh'
-import ChatHeader from '@/components/ChatHeader.vue'
-import AgentSidebar from '@/components/AgentSidebar.vue'
-import ChatMessageList from '@/components/ChatMessageList.vue'
-import ChatInput from '@/components/ChatInput.vue'
-import ChatInfoSidebar from '@/components/ChatInfoSidebar.vue'
-import LoadingOverlay from '@/components/LoadingOverlay.vue'
-import PermissionDialog from '@/components/PermissionDialog.vue'
-import AgentQueryDialog from '@/components/AgentQueryDialog.vue'
-import ChatSearchDialog from '@/components/ChatSearchDialog.vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import {
+  AgentConfigDialog,
+  AgentQueryDialog,
+  AgentSidebar,
+  ChatInfoSidebar,
+  ChatSearchDialog,
+  ChatWorkspace,
+  DiffDialog,
+  PermissionDialog,
+  SessionDrawerScreen,
+  clearLastSessionId,
+  decideSessionLanding,
+  readLastSessionId,
+  writeLastSessionId,
+  useAgentStore,
+  useChatShell,
+  useChatStore,
+  useSessionStore,
+  usePlatform,
+} from '@broca/features'
+import type { CreateSessionParams, Session } from '@broca/protocol'
+import { toast, UiButton } from '@broca/ui'
+import { createLeaveTracker } from '@/platform/pageRefresh'
+import { clearTabSessionId, readTabSessionId, writeTabSessionId } from '@/platform/tabSession'
 
 const chatStore = useChatStore()
+const agentStore = useAgentStore()
+const sessionStore = useSessionStore()
+const platform = usePlatform()
 const route = useRoute()
+const router = useRouter()
 
-// 搜索弹框
-const searchDialogVisible = ref(false)
-const searchDialogRef = ref<InstanceType<typeof ChatSearchDialog>>()
-
-const handleSearch = () => {
-  searchDialogVisible.value = true
-  nextTick(() => searchDialogRef.value?.open())
-}
-
-// 当前会话信息（用于判断分类）
+const drawerOpen = ref(route.query.drawer === 'sessions')
 const currentSession = ref<Session | null>(null)
-const isAgentOrchestration = computed(() => {
-  return currentSession.value?.category === 'agent-orchestration'
-})
+/** 「一个会话都没有」时打开抽屉要顺带弹出创建弹窗（提示创建会话）。 */
+const autoCreateSession = ref(false)
 
-// 编排执行 ID（从 query 参数 ?execution_id=xxx 读取）
 const executionId = computed(() => route.query.execution_id as string | undefined)
+const isOrchestrationExecuting = computed(() => chatStore.turnSummaries.some((t) => t.isActive))
 
-// 编排是否执行中：存在任一活跃 turn 即为执行中
-// - 实时：socket turn_start/turn_end 事件维护 isActive
-// - 刷新/进入页面：loadTurnHistory 从 API 恢复（is_active ?? !ended_at）
-const isOrchestrationExecuting = computed(() => {
-  return chatStore.turnSummaries.some((t) => t.isActive)
+/**
+ * 聊天屏的绑定层（与 VS Code 共用，对齐 crew 的 `useCrewWorkspace`）。
+ *
+ * 附件上传 / ASR / 草稿存储 / `@`#`/` 补全 / 发送 / 撤销 / 侧栏 / 各对话框状态
+ * 全部由它派生 —— 两端不再各写一份（这份"接线"抄两份出过多次只有一端正确的
+ * 偏差）。平台差异只剩两个回调：`onNavigate`（路由 + 抽屉）与 `onPreviewFile`
+ * （浏览器打开 vs 宿主打开文件）。
+ */
+const shell = useChatShell({
+  session: currentSession,
+  stats: undefined,
+  autoScroll: true,
+  showFilesEntry: true,
+  onNavigate,
+  onPreviewFile,
 })
+/** 需要 `v-model` 的对话框可见性：解构出来才是可写的顶层 ref（Vue 只解包顶层 ref）。 */
+const { searchVisible: searchDialogVisible, diffVisible, agentConfigVisible } = shell
 
-// 编排会话输入禁用条件：编排执行中 或 runner 未运行
-const showOrchestrationBanner = computed(() => {
-  return isAgentOrchestration.value && (isOrchestrationExecuting.value || !chatStore.runnerAlive)
-})
+const showOrchestrationBanner = computed(
+  () => chatStore.isAgentOrchestration && (isOrchestrationExecuting.value || !chatStore.runnerAlive),
+)
+// ── Session lifecycle ────────────────────────────────────────────────────
 
-// 加载会话信息
-const loadSessionInfo = async () => {
-  const sessionId = chatStore.sessionId || chatStore.urlSessionId
-  if (!sessionId) return
+/**
+ * `id` 显式传入时以它为准：路由切换的瞬间 `chatStore.sessionId` 还是旧值
+ * （autoConnectAndSubscribe 是异步的），只看 store 会把 Session Info 留在上一个会话。
+ */
+async function loadSessionInfo(explicitId?: string): Promise<void> {
+  const id = explicitId || chatStore.urlSessionId || chatStore.sessionId
+  if (!id) return
   try {
-    currentSession.value = await sessionApi.getSession(sessionId)
-    chatStore.isAgentOrchestration = currentSession.value?.category === 'agent-orchestration'
+    currentSession.value = await platform.apiClient.call('getSession', { session_id: id })
+    chatStore.isAgentOrchestration = currentSession.value.category === 'agent-orchestration'
   } catch {
-    // 忽略错误，不影响聊天功能
+    /* keep chat usable when session metadata is unavailable */
   }
 }
 
 watch(
   () => chatStore.urlSessionId,
-  (newSessionId) => {
-    if (newSessionId && newSessionId !== chatStore.sessionId) {
+  (id) => {
+    if (id && id !== chatStore.sessionId) {
       chatStore.autoConnectAndSubscribe(executionId.value)
-      loadSessionInfo()
+    }
+    // 始终按 URL 里的 session 刷新 Session Info（切换会话时不能停在旧会话上）
+    if (id) {
+      // 记录「上次访问的会话」：下次直接打开 /chat 时默认回到这里。
+      // 标签页级（本 tab 优先）+ 浏览器级（新 tab / 重启后兜底）各记一份。
+      writeTabSessionId(id)
+      writeLastSessionId(platform, id)
+      void loadSessionInfo(id)
     }
   },
-  { immediate: true }
+  { immediate: true },
 )
 
-// 同 session 下切换 execution_id 时重新加载历史
-watch(executionId, (newExecId, oldExecId) => {
-  if (newExecId && newExecId !== oldExecId && chatStore.sessionId) {
-    chatStore.executionId = newExecId as string
-    chatStore.loadHistory(chatStore.sessionId, false, newExecId)
-    chatStore.loadTurnHistory(chatStore.sessionId, false, newExecId)
+/**
+ * `/chat`（URL 没有 session_id）的默认落点：
+ *   上次访问的会话（且仍然存在）→ 会话列表第一个（最新）→ 一个都没有就提示创建。
+ *
+ * 「上次会话」分两层：本标签页记录（sessionStorage）优先，浏览器级记录兜底。
+ * 多标签页各停在不同会话时互不干扰，新标签页也能回到上次的会话。
+ *
+ * 只有 URL 显式给了会话才跳过；`/` 与旧书签 `/sessions` 现在也 redirect 到 `/chat`，
+ * 因此同样走这里。落点用 `router.replace`：默认跳转不该在浏览器历史里留一层，
+ * 刷新/分享时 URL 也保持同一个会话。
+ */
+async function resolveDefaultSession(sessionsReady: Promise<boolean>): Promise<void> {
+  if (chatStore.urlSessionId) return
+  // 会话列表同时服务抽屉与兜底落点：先等它落地，避免「列表还没回来」被误判成没有会话。
+  const sessionsLoaded = await sessionsReady
+  const last = readTabSessionId() || readLastSessionId(platform)
+  let lastSessionValid = false
+  if (last) {
+    // 记录可能指向已删除的会话：探测一次，失效就清掉记录并回退到第一个。
+    try {
+      await platform.apiClient.call('getSession', { session_id: last })
+      lastSessionValid = true
+    } catch {
+      clearTabSessionId()
+      if (readLastSessionId(platform) === last) clearLastSessionId(platform)
+    }
+  }
+  const landing = decideSessionLanding({
+    lastSessionId: last,
+    lastSessionValid,
+    firstSessionId: sessionStore.sessions[0]?.session_id ?? '',
+  })
+  if (landing.type === 'session') {
+    void router.replace(`/chat/${landing.sessionId}`)
+    return
+  }
+  // 列表没拉回来（接口异常）也没有缓存：不要误报「一个会话都没有」，留在空聊天页。
+  if (!sessionsLoaded && !sessionStore.sessions.length) return
+  // 确实一个会话都没有：打开会话抽屉并直接弹创建弹窗。
+  openDrawer({ create: true })
+}
+
+watch(executionId, (next, prev) => {
+  if (next && next !== prev && chatStore.sessionId) {
+    chatStore.executionId = next as string
+    chatStore.loadHistory(chatStore.sessionId, false, next)
+    chatStore.loadTurnHistory(chatStore.sessionId, false, next)
   }
 })
 
-// 离开页面检测：用户离开页面超过超时时间（1分钟），回来时软刷新会话数据
-const leaveTracker = createLeaveTracker()
+watch(
+  () => route.query.drawer,
+  (value) => {
+    drawerOpen.value = value === 'sessions'
+    if (!drawerOpen.value) autoCreateSession.value = false
+  },
+)
 
-function refreshIfNeeded() {
+const leaveTracker = createLeaveTracker()
+function refreshIfNeeded(): void {
   if (!leaveTracker.onVisible()) return
-  // 软刷新：原地重载历史，保留未发送的输入草稿（chatStore.input）和滚动位置，
-  // 避免 location.reload() 把草稿一起清掉（与 VS Code 端行为对齐）
   const sid = chatStore.sessionId
   if (sid) {
     chatStore.loadHistory(sid, false, chatStore.executionId)
     chatStore.loadTurnHistory(sid, false, chatStore.executionId, true)
   }
 }
-
-function onVisibilityChange() {
-  if (document.hidden) {
-    leaveTracker.onHidden()
-  } else {
-    refreshIfNeeded()
-  }
+function onVisibilityChange(): void {
+  if (document.hidden) leaveTracker.onHidden()
+  else refreshIfNeeded()
+}
+function onPageShow(): void {
+  if (document.visibilityState === 'visible') refreshIfNeeded()
 }
 
-onMounted(() => {
-  // 重置离开/加载时间戳，避免 SPA 路由复用模块时残留上次的值，
-  // 导致 pageshow(bfcache) 用旧的加载时间误判为「离开超过 1 分钟」而刷新
+onMounted(async () => {
   leaveTracker.reset()
-
   chatStore.init()
-  chatStore.autoConnectAndSubscribe(executionId.value)
-  loadSessionInfo()
-
-  // 标准 visibilitychange 监听
   document.addEventListener('visibilitychange', onVisibilityChange)
-  // bfcache 恢复兜底（前进/后退缓存）
   window.addEventListener('pageshow', onPageShow)
-  // 如果页面加载时就已经在后台，立即记录时间
-  if (document.hidden) {
-    leaveTracker.onHidden()
-  }
+  if (document.hidden) leaveTracker.onHidden()
+  // Review R3.1 (Critical #1): without this the drawer is always empty.
+  // 同一次请求也用于「默认落点」判定（上次会话 → 第一个 → 提示创建）。
+  const sessionsReady = sessionStore
+    .fetchSessions()
+    .then(() => true)
+    .catch(() => false)
+  await resolveDefaultSession(sessionsReady)
+  chatStore.autoConnectAndSubscribe(executionId.value)
+  void loadSessionInfo()
 })
-
-function onPageShow() {
-  if (document.visibilityState === 'visible') {
-    refreshIfNeeded()
-  }
-}
-
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('pageshow', onPageShow)
   chatStore.cleanup()
 })
+
+// ── Permission / Agent-query dialog handlers ─────────────────────────────
+
+/** I16: open a user attachment. Prefer its (S3/local) URL; otherwise fetch via the
+ *  files API and open the raw text. Degrades silently when preview is unavailable. */
+function onPreviewFile(file: { url?: string; path?: string }): void {
+  if (file.url) {
+    window.open(file.url, '_blank', 'noopener')
+    return
+  }
+  if (!file.path) return
+  void platform.apiClient
+    .call('previewFile', { path: file.path })
+    .then((res) => {
+      // 后端 `FilePreviewResponse` 的字段是 `preview`（`content` 从不存在，
+      // 之前读错字段导致点附件永远静默无反应）。
+      const payload = (res ?? {}) as { preview?: string | null; message?: string }
+      if (typeof payload.preview === 'string') {
+        window.open(`data:text/plain;charset=utf-8,${encodeURIComponent(payload.preview)}`, '_blank', 'noopener')
+        return
+      }
+      if (payload.message) toast.warning(payload.message)
+    })
+    .catch(() => {
+      /* preview unavailable for this file */
+    })
+}
+
+// ── Session drawer ───────────────────────────────────────────────────────
+
+/**
+ * 会话管理页是「当前会话之上的浮层」：跳转时保留当前 path（含 /chat/:session_id），
+ * 只加 drawer 查询参数，否则打开/关闭抽屉会掉到 `/chat`（丢失当前会话）。
+ *
+ * 头部其余入口（设置 / 编排 / 文件预览）各自对应一条顶层路由；
+ * 文件预览入口跳文件浏览页 `/files`（可继续预览单个文件）。
+ */
+const SCREEN_ROUTES: Record<string, string> = { settings: '/settings', crew: '/crews', files: '/files' }
+
+function onNavigate(ref: { screen: string; params?: Record<string, string | number | boolean | undefined> }): void {
+  if (ref.screen === 'sessionDrawer') {
+    openDrawer()
+    return
+  }
+  void router.push(SCREEN_ROUTES[ref.screen] ?? '/chat')
+}
+
+/**
+ * 打开会话抽屉（保留当前 path，含 `/chat/:session_id`，只加 drawer 查询参数）。
+ * `create: true` 时抽屉一打开就弹出创建弹窗——用于「一个会话都没有」时的提示。
+ */
+function openDrawer(options: { create?: boolean } = {}): void {
+  autoCreateSession.value = options.create ?? false
+  drawerOpen.value = true
+  void router.replace({ path: route.path, query: { ...route.query, drawer: 'sessions' } })
+}
+
+function closeDrawer(): void {
+  autoCreateSession.value = false
+  drawerOpen.value = false
+  void router.replace({ path: route.path, query: { ...route.query, drawer: undefined } })
+}
+
+/**
+ * I03: 「创建」弹窗提交后走共享 slice，真实调用 API（绝不使用占位 id）。
+ * 普通会话创建完直接进入聊天；Agent 编排会话留在会话管理页（对齐 main 分支）。
+ */
+async function createFromDrawer(params: CreateSessionParams): Promise<void> {
+  const created = await sessionStore.createSession(params)
+  const id = (created as { session_id?: string } | null | undefined)?.session_id
+  if (typeof id === 'string' && id && (params?.category ?? 'normal') === 'normal') {
+    autoCreateSession.value = false
+    drawerOpen.value = false
+    void router.push(`/chat/${id}`)
+    return
+  }
+  void sessionStore.fetchSessions()
+}
+
+function selectSession(sessionId: string): void {
+  closeDrawer()
+  void router.push(`/chat/${sessionId}`)
+}
+
+/**
+ * 双击会话卡片：在**浏览器新标签页**打开该会话。
+ *
+ * 「新 tab」在 Web 就是浏览器标签页（Web 没有多 tab 容器），所以当前标签页**不跳转**、
+ * 仍停在自己的会话上；但抽屉要收起 —— 与 VS Code 端一致（那边新面板抢走焦点后同样
+ * 收起抽屉）：留着一个开着的抽屉，用户回来时以为双击没生效。点击是用户手势，
+ * `window.open` 不会触发弹窗拦截。
+ */
+function openSessionInNewTab(sessionId: string): void {
+  window.open(router.resolve(`/chat/${sessionId}`).href, '_blank', 'noopener')
+  closeDrawer()
+}
+
+/** The shared slice only stores the keyword, so re-query with the new filter. */
+function searchSessions(keyword: string): void {
+  sessionStore.setSearchKeyword(keyword)
+  void sessionStore.fetchSessions(undefined, true)
+}
+
+async function removeSession(sessionId: string): Promise<void> {
+  await sessionStore.deleteSession(sessionId)
+  // 删掉的正是「上次会话」→ 清掉两层记录，避免下次默认落点指向已删除的会话。
+  if (readTabSessionId() === sessionId) clearTabSessionId()
+  if (readLastSessionId(platform) === sessionId) clearLastSessionId(platform)
+}
 </script>
 
 <template>
-  <div class="h-[100dvh] bg-gray-50 flex flex-col overflow-hidden">
-    <LoadingOverlay :visible="chatStore.loading" />
-    <ChatHeader @search="handleSearch" />
-
-    <div class="flex-1 mx-auto max-w-7xl w-full px-2 sm:px-2 py-2 sm:py-2 overflow-hidden">
-      <div class="grid grid-cols-10 gap-2 sm:gap-4 h-full relative">
-        <AgentSidebar />
-
-        <div
-          class="flex flex-col gap-1 sm:gap-2 h-full overflow-hidden"
-          :class="{
-            'col-span-10 lg:col-span-6': true,
-          }"
-        >
-          <ChatMessageList />
-          <!-- 编排会话：执行中或 runner 未运行时显示提示横幅（禁用输入），其余情况启用输入 -->
-          <template v-if="showOrchestrationBanner">
-            <div
-              class="flex items-center justify-center gap-2 py-3 px-4 border-t text-sm"
-              :class="
-                isOrchestrationExecuting
-                  ? 'bg-purple-50 border-purple-100 text-purple-600'
-                  : 'bg-amber-50 border-amber-100 text-amber-600'
-              "
-            >
-              <el-icon><Connection /></el-icon>
-              <span v-if="isOrchestrationExecuting">Agent 编排执行中，暂无法发送消息</span>
-              <span v-else>Runner 未运行，请先启动进程后再发送消息</span>
-              <el-button size="small" type="primary" plain @click="$router.push('/crews')"> 返回编排管理 </el-button>
-            </div>
-          </template>
-          <ChatInput v-else />
+  <div class="broca-web-chat h-[100dvh] flex flex-col overflow-hidden">
+    <!-- 所有 props/事件都来自共享绑定层 `useChatShell`（与 VS Code 同一份） -->
+    <ChatWorkspace v-bind="shell.props" v-on="shell.handlers">
+      <template #banner>
+        <div v-if="showOrchestrationBanner" class="broca-web-chat__banner" role="status">
+          <UiButton size="small" type="primary" @click="router.push('/crews')">返回编排管理</UiButton>
         </div>
-
-        <ChatInfoSidebar />
-      </div>
-    </div>
-
-    <PermissionDialog />
-    <AgentQueryDialog />
-    <ChatSearchDialog
-      ref="searchDialogRef"
-      v-model:visible="searchDialogVisible"
-      @close="searchDialogVisible = false"
-    />
+      </template>
+      <template #left>
+        <AgentSidebar
+          :agents="agentStore.agents"
+          :visible-ids="agentStore.visibleAgentIds"
+          :current-agent-id="agentStore.currentAgentId"
+          :mobile="shell.isMobile"
+          @toggle="agentStore.toggleAgentVisibility"
+          @stop="(id) => chatStore.sendAbort(id)"
+          @close="shell.handlers.toggleLeftSidebar()"
+          @configure="(agent) => shell.openAgentConfig(agent.agent_id)"
+        />
+      </template>
+      <template #right>
+        <ChatInfoSidebar
+          :session="currentSession ?? undefined"
+          :mobile="shell.isMobile"
+          @navigate="(screen) => router.push({ path: `/${screen}`, query: { session_id: chatStore.sessionId } })"
+        />
+      </template>
+      <template #dialogs>
+        <ChatSearchDialog
+          v-model:visible="searchDialogVisible"
+          :session-id="chatStore.sessionId"
+          :agents="agentStore.agents"
+          :mobile="shell.isMobile"
+        />
+        <DiffDialog
+          v-model="diffVisible"
+          :session-id="chatStore.sessionId"
+          :turn-id="shell.diffTurnId"
+          :file-path="shell.diffFilePath"
+        />
+        <AgentConfigDialog
+          :visible="agentConfigVisible"
+          :session-id="chatStore.sessionId"
+          :agent-id="shell.agentConfigId"
+          :agent-name="shell.agentConfigName"
+          @update:visible="agentConfigVisible = $event"
+          @save="shell.saveAgentConfig"
+        />
+        <SessionDrawerScreen
+          :visible="drawerOpen"
+          :sessions="sessionStore.sessions"
+          :selected-ids="sessionStore.selectedSessions"
+          :keyword="sessionStore.searchKeyword"
+          :creating="sessionStore.creating"
+          :auto-create="autoCreateSession"
+          :mobile="shell.isMobile"
+          @close="closeDrawer"
+          @update:keyword="searchSessions"
+          @create="createFromDrawer"
+          @refresh="() => void sessionStore.refresh()"
+          @poll="() => void sessionStore.pollRunnerStatuses()"
+          @select="selectSession"
+          @open-in-new="openSessionInNewTab"
+          @remove="removeSession"
+        />
+        <!-- C04: tool permission / agent-query dialogs.（应答走共享绑定层） -->
+        <PermissionDialog
+          :visible="chatStore.permissionDialog.visible"
+          :message="chatStore.permissionDialog.message"
+          :request-id="chatStore.permissionDialog.requestId"
+          :sender-id="chatStore.permissionDialog.senderId"
+          :request-type="chatStore.permissionDialog.requestType"
+          :mobile="shell.isMobile"
+          @update:visible="
+            (v) => {
+              chatStore.permissionDialog.visible = v
+            }
+          "
+          @respond="shell.respondPermission"
+        />
+        <AgentQueryDialog
+          :visible="chatStore.agentQueryDialog.visible"
+          :question="chatStore.agentQueryDialog.question"
+          :options="chatStore.agentQueryDialog.options"
+          :request-id="chatStore.agentQueryDialog.requestId"
+          :mobile="shell.isMobile"
+          @update:visible="
+            (v) => {
+              chatStore.agentQueryDialog.visible = v
+            }
+          "
+          @answer="shell.respondUserAnswer"
+        />
+      </template>
+    </ChatWorkspace>
   </div>
 </template>
 
 <style scoped>
-.overflow-y-auto::-webkit-scrollbar {
-  width: 8px;
+.broca-web-chat {
+  background: var(--broca-color-bg, #f9fafb);
 }
-
-.overflow-y-auto::-webkit-scrollbar-track {
-  background: #f1f1f1;
-  border-radius: 4px;
+.broca-web-chat__banner {
+  display: flex;
+  justify-content: center;
+  padding: var(--broca-space-2);
+  color: var(--broca-color-fg-muted);
 }
-
-.overflow-y-auto::-webkit-scrollbar-thumb {
-  background: #c1c1c1;
-  border-radius: 4px;
-}
-
-.overflow-y-auto::-webkit-scrollbar-thumb:hover {
-  background: #a8a8a8;
-}
-
-.rounded-lg {
-  transition: all 0.2s ease;
-}
-
-.rounded-lg:hover {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-@media (max-width: 1023px) {
-  .el-button {
-    min-height: 36px;
-    min-width: 36px;
-  }
-
-  .overflow-y-auto {
-    -webkit-overflow-scrolling: touch;
-  }
-
-  .el-button,
-  .el-checkbox {
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  * {
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  input,
-  textarea {
-    font-size: 16px;
-  }
-}
-
 @supports (padding: max(0px)) {
-  .h-screen {
+  .broca-web-chat {
     padding-left: max(0px, env(safe-area-inset-left));
     padding-right: max(0px, env(safe-area-inset-right));
     padding-bottom: max(0px, env(safe-area-inset-bottom));

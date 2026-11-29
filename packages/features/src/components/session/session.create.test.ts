@@ -1,0 +1,203 @@
+// 创建会话弹窗（对齐 main 分支 web 的 CreateSessionDialog）+ 工作目录选择器。
+// 两端共用同一份实现，所以这里锁住字段、文案、provider/model 联动与提交载荷。
+import { describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import type { ApiClient } from '@broca/protocol'
+import CreateSessionDialog from './CreateSessionDialog.vue'
+import WorkspacePickerDialog from './WorkspacePickerDialog.vue'
+import SessionSearchFilter from './SessionSearchFilter.vue'
+
+function api(table: Record<string, (payload?: unknown) => unknown> = {}): ApiClient {
+  return {
+    call: vi.fn(async (op: string, payload?: unknown) => (table[op] ? table[op](payload) : null)),
+  } as unknown as ApiClient
+}
+
+const sessions = [
+  { session_id: 's-1', description: 'a', workspace: '/tmp/a', created_at: '2025-01-01' },
+  { session_id: 's-2', description: 'b', workspace: '/tmp/b', created_at: '2025-01-02' },
+]
+
+describe('session 搜索栏的创建入口', () => {
+  it('按钮文案为「创建」并 emit create', async () => {
+    const wrapper = mount(SessionSearchFilter, { props: { keyword: '' } })
+    const button = wrapper.get('[data-testid="session-create"]')
+    expect(button.text()).toBe('创建')
+    await button.trigger('click')
+    expect(wrapper.emitted('create')).toHaveLength(1)
+  })
+})
+
+describe('CreateSessionDialog（对齐 main 分支 web）', () => {
+  const base = { visible: true, sessions }
+
+  it('渲染会话类型/描述/Provider/Model/工作目录与提示文案', async () => {
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: api() } })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="create-session-dialog"]').text()).toContain('创建新会话')
+    const radios = wrapper.findAll('[data-testid="create-session-category"] input[role="radio"]')
+    expect(radios).toHaveLength(2)
+    expect(radios[0]!.element.getAttribute('value')).toBe('normal')
+    expect(wrapper.text()).toContain('普通会话')
+    expect(radios[1]!.element.getAttribute('value')).toBe('agent-orchestration')
+    expect(wrapper.text()).toContain('Agent 编排会话')
+
+    expect(wrapper.find('[data-testid="create-session-description"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="create-session-provider"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="create-session-workspace"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="create-session-browse"]').exists()).toBe(true)
+
+    const text = wrapper.text()
+    expect(text).toContain('留空则使用默认配置')
+    expect(text).toContain('留空则使用提供商默认模型')
+    expect(text).toContain('系统将自动创建临时目录作为工作空间')
+  })
+
+  it('Model 在未选 Provider 时禁用；选中后加载该提供商的模型', async () => {
+    const client = api({
+      getLLMProviders: () => [{ id: 'p1', name: 'Provider 1' }],
+      getLLMModels: () => [{ id: 'm1', name: 'Model 1' }],
+    })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client } })
+    await flushPromises()
+
+    expect(client.call).toHaveBeenCalledWith('getLLMProviders', undefined)
+    expect(wrapper.get('[data-testid="create-session-model"]').classes()).toContain('ui-select--disabled')
+
+    const provider = wrapper.get('[data-testid="create-session-provider"]')
+    await provider.get('.ui-select__values').trigger('click')
+    await provider.get('.ui-select__option').trigger('click')
+    await flushPromises()
+
+    expect(client.call).toHaveBeenCalledWith('getLLMModels', { provider: 'p1' })
+    expect(wrapper.get('[data-testid="create-session-model"]').classes()).not.toContain('ui-select--disabled')
+  })
+
+  it('提交时 emit create（裁剪空白 + 默认 normal）并关闭弹窗', async () => {
+    const client = api({ getLLMProviders: () => [] })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="create-session-description"] input').setValue('  新会话  ')
+    await wrapper.get('[data-testid="create-session-submit"]').trigger('click')
+
+    expect(wrapper.emitted('create')?.[0]?.[0]).toEqual({
+      category: 'normal',
+      description: '新会话',
+      workspace: undefined,
+      provider: undefined,
+      model: undefined,
+    })
+    expect(wrapper.emitted('update:visible')?.[0]).toEqual([false])
+  })
+
+  it('会话类型可切换为 agent-orchestration', async () => {
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: api() } })
+    await flushPromises()
+    await wrapper.findAll('[data-testid="create-session-category"] [role="radio"]')[1]!.setValue(true)
+    await wrapper.get('[data-testid="create-session-submit"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({ category: 'agent-orchestration' })
+  })
+
+  it('creating 时按钮显示「正在启动进程...」且重复提交被忽略', async () => {
+    const wrapper = mount(CreateSessionDialog, {
+      props: { ...base, apiClient: api(), creating: true },
+    })
+    await flushPromises()
+    const submit = wrapper.get('[data-testid="create-session-submit"]')
+    expect(submit.text()).toContain('正在启动进程...')
+    await submit.trigger('click')
+    expect(wrapper.emitted('create')).toBeUndefined()
+  })
+
+  it('「浏览」打开工作目录选择器，选中后回填工作目录', async () => {
+    const client = api({
+      getLLMProviders: () => [],
+      getHomeDirectory: () => ({ home_dir: '/tmp/a' }),
+      listFiles: () => ({
+        current_path: '/tmp/a',
+        parent_path: '/tmp',
+        files: [{ name: 'work', path: '/tmp/a/work', is_dir: true }],
+      }),
+    })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="create-session-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="workspace-picker"]').exists()).toBe(true)
+    expect(client.call).toHaveBeenCalledWith('listFiles', { path: '/tmp/a' })
+
+    await wrapper.get('[data-testid="workspace-picker-confirm"]').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="create-session-workspace"] input').element as HTMLInputElement).value).toBe(
+      '/tmp/a',
+    )
+    // 选择器已关闭
+    expect(wrapper.get('[data-testid="workspace-picker"]').attributes('style') ?? '').toContain('display: none')
+  })
+
+  it('工作目录建议来自会话历史', async () => {
+    const wrapper = mount(CreateSessionDialog, { props: { visible: true, sessions, apiClient: api() } })
+    await flushPromises()
+    // 与 main 一致：trigger-on-focus=false，输入后才展开建议
+    await wrapper.get('[data-testid="create-session-workspace"] input').setValue('/tmp')
+    await flushPromises()
+    const labels = wrapper.findAll('.ui-autocomplete__option').map((option) => option.text())
+    expect(labels).toContain('/tmp/a')
+    expect(labels).toContain('/tmp/b')
+  })
+})
+
+describe('WorkspacePickerDialog', () => {
+  const files = {
+    current_path: '/home/u',
+    parent_path: '/home',
+    files: [
+      { name: 'docs', path: '/home/u/docs', is_dir: true },
+      { name: 'a.txt', path: '/home/u/a.txt', is_dir: false },
+    ],
+  }
+
+  it('只展示目录，点击进入下一级，确认回传当前路径', async () => {
+    const client = api({
+      listFiles: (payload) =>
+        payload && (payload as { path?: string }).path === '/home/u/docs'
+          ? { current_path: '/home/u/docs', parent_path: '/home/u', files: [] }
+          : files,
+    })
+    const wrapper = mount(WorkspacePickerDialog, {
+      props: { visible: true, initialPath: '/home/u', apiClient: client },
+    })
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="workspace-picker-path"]').text()).toBe('/home/u')
+    expect(wrapper.find('[data-testid="workspace-dir-docs"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="workspace-dir-a.txt"]').exists()).toBe(false)
+
+    await wrapper.get('[data-testid="workspace-dir-docs"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="workspace-picker-path"]').text()).toBe('/home/u/docs')
+
+    await wrapper.get('[data-testid="workspace-picker-up"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="workspace-picker-path"]').text()).toBe('/home/u')
+
+    await wrapper.get('[data-testid="workspace-picker-confirm"]').trigger('click')
+    expect(wrapper.emitted('select')?.[0]).toEqual(['/home/u'])
+    expect(wrapper.emitted('update:visible')?.[0]).toEqual([false])
+  })
+
+  it('没有 initialPath 时从 home 目录开始', async () => {
+    const client = api({
+      getHomeDirectory: () => ({ home_dir: '/home/u' }),
+      listFiles: () => files,
+    })
+    mount(WorkspacePickerDialog, { props: { visible: true, apiClient: client } })
+    await flushPromises()
+    expect(client.call).toHaveBeenCalledWith('getHomeDirectory', undefined)
+    expect(client.call).toHaveBeenCalledWith('listFiles', { path: '/home/u' })
+  })
+})

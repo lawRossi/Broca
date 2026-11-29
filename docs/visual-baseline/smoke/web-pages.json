@@ -1,0 +1,725 @@
+{
+  "generatedBy": "playwright real-page smoke (production bundle, mocked backend)",
+  "samples": [
+    {
+      "page": "root-default-session",
+      "path": "/",
+      "viewport": "mobile",
+      "matrix": [
+        "I01",
+        "I02",
+        "I03"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "POST /api/auth/local-login",
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "legacy-sessions",
+      "path": "/sessions",
+      "viewport": "mobile",
+      "matrix": [
+        "I02"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat",
+      "path": "/chat",
+      "viewport": "mobile",
+      "matrix": [
+        "I01",
+        "I02",
+        "I09",
+        "I14",
+        "I15",
+        "I16"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat-session",
+      "path": "/chat/s-1",
+      "viewport": "mobile",
+      "matrix": [
+        "I04",
+        "I05",
+        "I06",
+        "I08",
+        "I09"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1"
+      ]
+    },
+    {
+      "page": "home",
+      "path": "/home",
+      "viewport": "mobile",
+      "matrix": [
+        "I01"
+      ],
+      "finalUrl": "/home",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info"
+      ]
+    },
+    {
+      "page": "tasks",
+      "path": "/tasks",
+      "viewport": "mobile",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/tasks",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "jobs",
+      "path": "/jobs",
+      "viewport": "mobile",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/jobs",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "files",
+      "path": "/files",
+      "viewport": "mobile",
+      "matrix": [
+        "I16"
+      ],
+      "finalUrl": "/files",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/files?path=."
+      ]
+    },
+    {
+      "page": "crews",
+      "path": "/crews",
+      "viewport": "mobile",
+      "matrix": [
+        "I12"
+      ],
+      "finalUrl": "/crews",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/crews"
+      ]
+    },
+    {
+      "page": "settings",
+      "path": "/settings",
+      "viewport": "mobile",
+      "matrix": [
+        "I13",
+        "I14"
+      ],
+      "finalUrl": "/settings",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 375,
+      "clientWidth": 375,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/config/general",
+        "GET /api/config/llm",
+        "GET /api/config/tool-permission",
+        "GET /api/config/mcp"
+      ]
+    },
+    {
+      "page": "root-default-session",
+      "path": "/",
+      "viewport": "tablet",
+      "matrix": [
+        "I01",
+        "I02",
+        "I03"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "legacy-sessions",
+      "path": "/sessions",
+      "viewport": "tablet",
+      "matrix": [
+        "I02"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat",
+      "path": "/chat",
+      "viewport": "tablet",
+      "matrix": [
+        "I01",
+        "I02",
+        "I09",
+        "I14",
+        "I15",
+        "I16"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat-session",
+      "path": "/chat/s-1",
+      "viewport": "tablet",
+      "matrix": [
+        "I04",
+        "I05",
+        "I06",
+        "I08",
+        "I09"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1"
+      ]
+    },
+    {
+      "page": "home",
+      "path": "/home",
+      "viewport": "tablet",
+      "matrix": [
+        "I01"
+      ],
+      "finalUrl": "/home",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info"
+      ]
+    },
+    {
+      "page": "tasks",
+      "path": "/tasks",
+      "viewport": "tablet",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/tasks",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "jobs",
+      "path": "/jobs",
+      "viewport": "tablet",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/jobs",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "files",
+      "path": "/files",
+      "viewport": "tablet",
+      "matrix": [
+        "I16"
+      ],
+      "finalUrl": "/files",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/files?path=."
+      ]
+    },
+    {
+      "page": "crews",
+      "path": "/crews",
+      "viewport": "tablet",
+      "matrix": [
+        "I12"
+      ],
+      "finalUrl": "/crews",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/crews"
+      ]
+    },
+    {
+      "page": "settings",
+      "path": "/settings",
+      "viewport": "tablet",
+      "matrix": [
+        "I13",
+        "I14"
+      ],
+      "finalUrl": "/settings",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 768,
+      "clientWidth": 768,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/config/general",
+        "GET /api/config/llm",
+        "GET /api/config/tool-permission",
+        "GET /api/config/mcp"
+      ]
+    },
+    {
+      "page": "root-default-session",
+      "path": "/",
+      "viewport": "desktop",
+      "matrix": [
+        "I01",
+        "I02",
+        "I03"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "legacy-sessions",
+      "path": "/sessions",
+      "viewport": "desktop",
+      "matrix": [
+        "I02"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat",
+      "path": "/chat",
+      "viewport": "desktop",
+      "matrix": [
+        "I01",
+        "I02",
+        "I09",
+        "I14",
+        "I15",
+        "I16"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1",
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status"
+      ]
+    },
+    {
+      "page": "chat-session",
+      "path": "/chat/s-1",
+      "viewport": "desktop",
+      "matrix": [
+        "I04",
+        "I05",
+        "I06",
+        "I08",
+        "I09"
+      ],
+      "finalUrl": "/chat/s-1",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/s-1/agents",
+        "GET /api/session/s-1",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats",
+        "GET /api/task/tasks?session_id=s-1&limit=1",
+        "GET /api/job/jobs?session_id=s-1&limit=1",
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/session/s-1"
+      ]
+    },
+    {
+      "page": "home",
+      "path": "/home",
+      "viewport": "desktop",
+      "matrix": [
+        "I01"
+      ],
+      "finalUrl": "/home",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info"
+      ]
+    },
+    {
+      "page": "tasks",
+      "path": "/tasks",
+      "viewport": "desktop",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/tasks",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "jobs",
+      "path": "/jobs",
+      "viewport": "desktop",
+      "matrix": [
+        "I11"
+      ],
+      "finalUrl": "/jobs",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
+      ]
+    },
+    {
+      "page": "files",
+      "path": "/files",
+      "viewport": "desktop",
+      "matrix": [
+        "I16"
+      ],
+      "finalUrl": "/files",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/files?path=."
+      ]
+    },
+    {
+      "page": "crews",
+      "path": "/crews",
+      "viewport": "desktop",
+      "matrix": [
+        "I12"
+      ],
+      "finalUrl": "/crews",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/session/sessions?skip=0&limit=20",
+        "GET /api/crews"
+      ]
+    },
+    {
+      "page": "settings",
+      "path": "/settings",
+      "viewport": "desktop",
+      "matrix": [
+        "I13",
+        "I14"
+      ],
+      "finalUrl": "/settings",
+      "theme": "light",
+      "dataBrocaUi": true,
+      "scrollWidth": 1440,
+      "clientWidth": 1440,
+      "overflow": 0,
+      "errors": [],
+      "apiCalls": [
+        "GET /api/user/info",
+        "GET /api/config/general",
+        "GET /api/config/llm",
+        "GET /api/config/tool-permission",
+        "GET /api/config/mcp"
+      ]
+    }
+  ]
+}

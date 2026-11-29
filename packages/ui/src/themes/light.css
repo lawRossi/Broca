@@ -1,0 +1,27 @@
+/* Built-in light theme. Every theme declares its own color-scheme. */
+:root[data-broca-theme='light'] {
+  color-scheme: light;
+  --broca-color-bg: #f5f7fa;
+  --broca-color-surface: #ffffff;
+  --broca-color-surface-raised: #f5f7fa;
+  --broca-color-fg: #303133;
+  --broca-color-fg-muted: #909399;
+  --broca-color-border: #e4e7ed;
+  --broca-color-focus: #409eff;
+  --broca-color-overlay: rgba(15, 23, 42, 0.45);
+  --broca-color-code-bg: #f5f7fa;
+  --broca-color-primary: #409eff;
+  --broca-color-primary-strong: #1c6bb0;
+  --broca-color-primary-soft: #ecf5ff;
+  --broca-color-primary-contrast: #ffffff;
+  --broca-color-success: #67c23a;
+  --broca-color-warning: #e6a23c;
+  --broca-color-danger: #f56c6c;
+  --broca-color-info: #909399;
+}
+
+@media (pointer: coarse) {
+  :root[data-broca-theme='light'] {
+    --broca-touch-min: 44px;
+  }
+}

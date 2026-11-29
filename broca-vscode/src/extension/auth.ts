@@ -132,7 +132,7 @@ export class AuthManager {
           this._username = response.username
           this._isLoggedIn = true
           this.persistSession()
-        }
+        },
       )
       vscode.window.showInformationMessage(`登录成功！欢迎 ${this._username}`)
       this.onDidChangeEvent.fire()

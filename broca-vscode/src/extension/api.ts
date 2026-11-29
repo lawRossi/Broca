@@ -85,7 +85,7 @@ export class ApiClient {
           }
         }
         return Promise.reject(error)
-      }
+      },
     )
   }
 
@@ -155,7 +155,7 @@ export class ApiClient {
   async updateAgentConfig(
     sessionId: string,
     agentId: string,
-    configContent: Record<string, any>
+    configContent: Record<string, any>,
   ): Promise<AgentConfig> {
     const response = await this.client.put(`/session/${sessionId}/agents/${agentId}/config`, {
       config_content: configContent,
@@ -196,7 +196,7 @@ export class ApiClient {
     sessionId: string,
     skip: number = 0,
     limit: number = 50,
-    executionId?: string
+    executionId?: string,
   ): Promise<MessagesResponse> {
     const params: Record<string, any> = { skip, limit }
     if (executionId) {
@@ -212,7 +212,7 @@ export class ApiClient {
     sessionId: string,
     skip: number = 0,
     limit: number = 3,
-    executionId?: string
+    executionId?: string,
   ): Promise<TurnsResponse> {
     const params: Record<string, any> = { skip, limit }
     if (executionId) {
@@ -305,7 +305,7 @@ export class ApiClient {
 
   async completeFiles(
     base: string,
-    prefix: string
+    prefix: string,
   ): Promise<{
     base: string
     prefix: string

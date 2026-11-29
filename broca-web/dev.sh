@@ -178,14 +178,11 @@ if [[ -n "$OLD_SIO" ]]; then
     sleep 1
     kill -9 $OLD_SIO 2>/dev/null || true
 fi
-# 杀本 worktree 的 runner 子进程（按 workspace 路径匹配，避免误杀其他项目的 runner）
-OLD_RUNNERS=$(ps aux | grep "session_runner.runner" | grep "$PROJECT_ROOT" | awk '{print $2}' || true)
-if [[ -n "$OLD_RUNNERS" ]]; then
-    echo "[cleanup] 杀掉旧 runner: $OLD_RUNNERS"
-    pkill -TERM -f "session_runner.runner.*$PROJECT_ROOT" 2>/dev/null || true
-    sleep 2
-    pkill -KILL -f "session_runner.runner.*$PROJECT_ROOT" 2>/dev/null || true
-fi
+# 不在这里杀 runner：`--workspace` 只能识别「用这个仓库的实例」，
+# 无法区分 dev / TUI / VS Code / 生产服务的 runner，按路径 pkill 会误杀
+# 当前正在跑的会话（包括运行本脚本的 agent 自己的 runner）。
+# runner 生命周期由后端管理：启动时 restore_active_sessions() → _retire_orphan()
+# 用三因子判活只清理本库真正失联的孤儿；退出时 shutdown_all() 关闭自己的 runner。
 echo "[cleanup] 完成"
 echo ""
 

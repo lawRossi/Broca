@@ -1,0 +1,10 @@
+{
+  "project": "tablet",
+  "page": "crew",
+  "state": "empty",
+  "viewport": {
+    "width": 768,
+    "height": 1024
+  },
+  "errors": []
+}
