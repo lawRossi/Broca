@@ -1,0 +1,9 @@
+packages:
+  - 'packages/*'
+  - 'broca-web/frontend'
+  - 'broca-vscode'
+
+allowBuilds:
+  esbuild: true
+  msw: true
+  vue-demi: true
