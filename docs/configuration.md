@@ -338,13 +338,15 @@ Agent 通过 `mcp_servers` 配置指定要使用哪些 MCP 服务器（对应配
 
 ## 端口标准
 
-| 服务 | 标准端口 | .env 字段 | 默认值来源 |
-|------|----------|-----------|-----------|
-| 后端 HTTP API | 9001 | `PORT` | configs.json `api_server_url` |
-| Socket.IO | 6666 | `BROCA_SOCKETIO_PORT` | configs.json `socket_server_url` |
-| 前端 (nginx) | 7001 | — | nginx 配置 |
-| 前端 HTTPS | 8443 | — | nginx 配置 |
-| 前端 dev (vite) | 7000 | `VITE_DEV_PORT` | vite.config.ts |
+| 服务 | 开发 / worktree | 生产安装（`install.sh`） | .env 字段 | 默认值来源 |
+|------|-----------------|--------------------------|-----------|-----------|
+| 后端 HTTP API | 9001 | 9000 | `PORT` | configs.json `api_server_url` / 安装生成的后端 `.env` |
+| Socket.IO | 6666 | 6868 | `BROCA_SOCKETIO_PORT` | configs.json `socket_server_url` / 安装生成的后端 `.env` |
+| 前端 (nginx) | 7001 | 5166（HTTP） | — | nginx 配置 |
+| 前端 HTTPS | — | 8443（自签证书） | — | nginx 配置 |
+| 前端 dev (vite) | 7000 / 7001（`broca web`） | — | `VITE_DEV_PORT` | vite.config.ts |
+
+> `install.sh` 生成的生产端口（9000 / 6868 / 5166 / 8443）与源码中的开发默认端口（9001 / 6666 / 7001）并存：前者写入 `~/.broca/` 配置与安装目录，后者用于本地开发、worktree 和 `broca web`。VS Code 扩展的默认连接地址与生产安装一致。
 
 ### Worktree 端口方案
 

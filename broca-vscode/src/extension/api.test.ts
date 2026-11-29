@@ -2,7 +2,7 @@
  * R3.4 覆盖率补测 —— Extension Host REST 透传（`api.ts`，14.8% → 目标 90%+）。
  *
  * 43 个方法把 webview 的 op 映射到后端路径。这里用 axios 自定义 adapter 记录
- * verb+URL（不连真实 9001 端口），并覆盖信封解包与 401 自动登出的两条拦截器分支。
+ * verb+URL（不连真实 9000 端口），并覆盖信封解包与 401 自动登出的两条拦截器分支。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios'
@@ -23,7 +23,7 @@ let token: string | null = null
 
 function createClient() {
   // Guard forbids real port literals in test sources; compose instead.
-  const configManager = { serverUrl: ['http://localhost', '9001'].join(':'), wsUrl: '' }
+  const configManager = { serverUrl: ['http://localhost', '9000'].join(':'), wsUrl: '' }
   const client = new ApiClient(configManager as never, () => token)
   client.onAuthError = onAuthError
   client.client.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
@@ -73,7 +73,7 @@ describe('ApiClient transport contract', () => {
     nextBody = { code: 200, data: { sessions: [] } }
     await client.getSessions()
 
-    expect(client.client.defaults.baseURL).toBe(`${['http://localhost', '9001'].join(':')}/api`)
+    expect(client.client.defaults.baseURL).toBe(`${['http://localhost', '9000'].join(':')}/api`)
     expect(lastCall().headers.Authorization).toBe('Bearer tok-1')
   })
 

@@ -173,6 +173,43 @@ describe('session slice', () => {
     expect(call.mock.calls.map(([op]) => op)).toEqual(['deleteSession', 'getSessions'])
   })
 
+  // Regression: 会话管理卡片的「删除」按钮曾经点了就删（无确认弹窗），与批量删除不一致。
+  it('deleteSession asks for confirmation with the session title before deleting', async () => {
+    const call = api(ctx, { deleteSession: () => ({}), getSessions: () => ({ sessions: [], total: 0 }) })
+    const sessions = sessionSlice()
+    sessions.sessions.value = [S1]
+    sessions.total.value = 1
+
+    const confirm = vi.spyOn(ctx.feedback, 'confirm').mockResolvedValueOnce(true)
+
+    await sessions.deleteSession('s-1')
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm.mock.calls[0]![0]).toContain('one')
+    expect(confirm.mock.calls[0]![0]).toContain('不可恢复')
+    expect(call.mock.calls.map(([op]) => op)).toEqual(['deleteSession'])
+    expect(sessions.sessions.value).toEqual([])
+  })
+
+  it('deleteSession keeps the session when the confirmation is dismissed', async () => {
+    const call = api(ctx, { deleteSession: () => ({}), getSessions: () => ({ sessions: [S1], total: 1 }) })
+    const sessions = sessionSlice()
+    sessions.sessions.value = [S1]
+    sessions.total.value = 1
+    sessions.selectSession('s-1')
+
+    vi.spyOn(ctx.feedback, 'confirm').mockResolvedValueOnce(false)
+
+    await sessions.deleteSession('s-1')
+
+    expect(call).not.toHaveBeenCalled()
+    // 防重入标记必须撤掉：否则取消一次之后这张卡片再也点不动删除
+    expect(sessions.isDeleting('s-1')).toBe(false)
+    expect(sessions.sessions.value.map((s) => s.session_id)).toEqual(['s-1'])
+    expect(sessions.selectedSessions.value).toEqual(['s-1'])
+    expect(sessions.total.value).toBe(1)
+  })
+
   it('deleteSession ignores a double click while the request is in flight', async () => {
     let release: (() => void) | undefined
     const call = vi.spyOn(ctx.apiClient, 'call').mockImplementation((async (op: string) => {

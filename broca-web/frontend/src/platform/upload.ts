@@ -9,7 +9,7 @@
  * 不再依赖构建时的 VITE_* 环境变量。
  */
 
-import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3'
+import type { S3Client } from '@aws-sdk/client-s3'
 import { sha256 as jsSha256 } from 'js-sha256'
 import type { GeneralConfig, StorageConfig } from '@broca/protocol'
 import { apiClient } from './apiClient'
@@ -131,13 +131,26 @@ function buildS3Config(storage?: StorageConfig): S3Config | null {
 
 // ==================== S3 客户端管理 ====================
 
+/**
+ * `@aws-sdk/client-s3` 只在「配置了云存储 + 用户真的上传文件」时才用得上，但它有
+ * 数百 KB，静态 import 会把它塞进首屏 chunk。这里改成按需加载：首屏只留一个
+ * promise 占位，第一次真正上传时才拉取 S3 代码块。
+ */
+let s3ModulePromise: Promise<typeof import('@aws-sdk/client-s3')> | null = null
+
+function loadS3Sdk(): Promise<typeof import('@aws-sdk/client-s3')> {
+  s3ModulePromise ??= import('@aws-sdk/client-s3')
+  return s3ModulePromise
+}
+
 /** 按配置标识缓存 S3 客户端实例，配置变更时自动重建 */
 const clientCache = new Map<string, S3Client>()
 
-function getClient(cfg: S3Config): S3Client {
+async function getClient(cfg: S3Config): Promise<S3Client> {
   const cacheKey = `${cfg.endpoint}:${cfg.credentials.accessKeyId}`
   let client = clientCache.get(cacheKey)
   if (!client) {
+    const { S3Client } = await loadS3Sdk()
     client = new S3Client({
       region: cfg.region,
       endpoint: cfg.endpoint,
@@ -235,7 +248,7 @@ export async function uploadFile(file: File, customPath?: string): Promise<Uploa
 
 /** S3 直传通道 */
 async function uploadToS3(file: File, cfg: S3Config, customPath?: string): Promise<UploadResult> {
-  const client = getClient(cfg)
+  const client = await getClient(cfg)
   const path = customPath || generateStoragePath(file.name)
 
   // 将 File 转为 Uint8Array，避免 S3 SDK 对 Blob 误调用 getReader()
@@ -243,6 +256,7 @@ async function uploadToS3(file: File, cfg: S3Config, customPath?: string): Promi
   const body = new Uint8Array(arrayBuffer)
   const sha256 = await computeSha256FromBuffer(arrayBuffer)
 
+  const { PutObjectCommand } = await loadS3Sdk()
   const command = new PutObjectCommand({
     Bucket: cfg.bucket,
     Key: path,

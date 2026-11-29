@@ -179,9 +179,24 @@ export function createSessionSlice(): SessionSlice {
     deletingSessions.value = next
   }
 
+  /**
+   * 删除单个会话（会话管理卡片上的「删除」按钮）。
+   *
+   * 与批量删除一致：**先确认再删**。删除是不可恢复操作（会话消息、快照、记忆缓存一起清），
+   * 卡片上「删除」按钮又紧邻「启动/停止」，误点概率不低，所以不能像以前那样点了就删。
+   *
+   * 确认框弹出前先打上 `deleting` 标记：确认框是异步的，用户连点两下会各弹一个确认框，
+   * 取消时再把标记撤掉（`isDeleting` 只是防重入，不代表已经在删）。
+   */
   async function deleteSession(id: string): Promise<void> {
     if (isDeleting(id)) return
     markDeleting([id], true)
+    const label = sessions.value.find((s) => s.session_id === id)?.description?.trim() || id
+    const confirmed = await ctx.feedback.confirm(`确定要删除会话「${label}」吗？此操作不可恢复。`)
+    if (!confirmed) {
+      markDeleting([id], false)
+      return
+    }
     try {
       await ctx.apiClient.call('deleteSession', { session_id: id })
       ctx.feedback.info('会话已删除')

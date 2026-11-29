@@ -145,6 +145,26 @@ describe('webview feedback', () => {
     await expect(feedback.confirm('删除？')).resolves.toBe(false)
     vi.unstubAllGlobals()
   })
+
+  // Regression: webview 沙箱会吞掉 `window.confirm`（不弹窗、返回 undefined → 永远「取消」），
+  // 会话/任务的删除确认就永久点不动。webview 内必须走内置的 UiConfirmHost 对话框。
+  it('confirm uses the in-app dialog inside a VS Code webview', async () => {
+    const { confirmRequests } = await import('@broca/ui')
+    confirmRequests.splice(0)
+    vi.stubGlobal('acquireVsCodeApi', () => ({}))
+    const native = vi.fn(() => true)
+    vi.stubGlobal('confirm', native)
+
+    const feedback = createFeedback(createFakeMessenger() as never)
+    const pending = feedback.confirm('确定要删除会话「s-1」吗？')
+    expect(native).not.toHaveBeenCalled()
+    expect(confirmRequests).toHaveLength(1)
+    expect(confirmRequests[0]!.message).toContain('s-1')
+
+    confirmRequests[0]!.resolve(true)
+    await expect(pending).resolves.toBe(true)
+    vi.unstubAllGlobals()
+  })
 })
 
 describe('webview realtime', () => {

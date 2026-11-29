@@ -2432,8 +2432,8 @@ export class ChatWebViewManager {
     const initData: Record<string, any> = {
       sessionId,
       token: token || '',
-      serverUrl: serverUrl || 'http://localhost:9001',
-      wsUrl: wsUrl || 'http://localhost:6666',
+      serverUrl: serverUrl || 'http://localhost:9000',
+      wsUrl: wsUrl || 'http://localhost:6868',
     }
     if (category) {
       initData.category = category
@@ -2498,8 +2498,8 @@ export class ChatWebViewManager {
     const initData = {
       sessionId,
       token: token || '',
-      serverUrl: serverUrl || 'http://localhost:9001',
-      wsUrl: wsUrl || 'http://localhost:6666',
+      serverUrl: serverUrl || 'http://localhost:9000',
+      wsUrl: wsUrl || 'http://localhost:6868',
     }
     const initTag = `<script type="application/json" id="init-data">${JSON.stringify(initData)}</script>`
     html = html.replace('</head>', initTag + '</head>')
@@ -2793,7 +2793,7 @@ export class ChatWebViewManager {
 
     try {
       // 1. 获取后端 URL 和 token
-      const serverUrl = this.configManager.get('serverUrl') || 'http://localhost:9001'
+      const serverUrl = this.configManager.get('serverUrl') || 'http://localhost:9000'
       const token = this.authManager.token || ''
 
       // 2. 连接 ASR WebSocket

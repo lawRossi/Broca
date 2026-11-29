@@ -24,8 +24,8 @@ CI 和容器化部署的推荐做法：把配置**写成文件**（`.env` + `con
 | `BROCA_CONFIG` | `/opt/broca/configs/configs.json` | 服务拓扑配置文件路径 |
 | `BROCA_DATABASE_DIR` | `/opt/broca/data` | 数据库文件目录 |
 | `BROCA_LLM_CONFIG` | `/opt/broca/configs/llm_config.json` | LLM 提供商配置 |
-| `PORT` | `9001` | 后端 HTTP API 端口 |
-| `BROCA_SOCKETIO_PORT` | `6666` | SocketIO 端口 |
+| `PORT` | `9000` | 后端 HTTP API 端口（开发 / worktree 用 9001） |
+| `BROCA_SOCKETIO_PORT` | `6868` | SocketIO 端口（开发 / worktree 用 6666） |
 | `JWT_SECRET` | `<from-secrets>` | JWT 签名密钥（64 位 hex） |
 | `CORS_ALLOW_ORIGINS` | `https://your-domain.com` | 允许的跨域来源（逗号分隔） |
 | `SQLITE_DATABASE_PATH` | `sqlite:////opt/broca/data/web.db` | Web 后端 SQLite 路径 |
@@ -48,8 +48,8 @@ environment:
   BROCA_CONFIG: /opt/broca/configs/configs.json
   BROCA_DATABASE_DIR: /opt/broca/data
   BROCA_LLM_CONFIG: /opt/broca/configs/llm_config.json
-  PORT: "9001"
-  BROCA_SOCKETIO_PORT: "6666"
+  PORT: "9000"
+  BROCA_SOCKETIO_PORT: "6868"
   JWT_SECRET: ${JWT_SECRET}
   CORS_ALLOW_ORIGINS: https://app.example.com
   SQLITE_DATABASE_PATH: sqlite:////opt/broca/data/web.db
@@ -59,8 +59,8 @@ environment:
 
 ```json
 {
-    "socket_server_url": "http://localhost:6666",
-    "api_server_url": "http://localhost:9001",
+    "socket_server_url": "http://localhost:6868",
+    "api_server_url": "http://localhost:9000",
     "database_dir": "/opt/broca/data",
     "log_file": "/opt/broca/logs/agent.log",
     "log_level": "INFO",

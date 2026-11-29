@@ -1,7 +1,7 @@
 /**
  * R3.4 覆盖率补测 —— Extension Host ASR 客户端（`asrClient.ts`，57 行零覆盖）。
  *
- * Node 侧用 `ws` 连 `/api/asr/stream`。这里替换 `ws` 为假实现（不连真实 9001），
+ * Node 侧用 `ws` 连 `/api/asr/stream`。这里替换 `ws` 为假实现（不连真实 9000），
  * 覆盖 URL 推导、ready 门控、解析容错与断线语义。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -65,7 +65,7 @@ function lastWs(): FakeWs {
 }
 
 // The architecture guard forbids `localhost:<real port>` literals in test sources.
-const SERVER = ['http://localhost', '9001'].join(':')
+const SERVER = ['http://localhost', '9000'].join(':')
 const STREAM_URL = (query = '') => `ws://${new URL(SERVER).host}/api/asr/stream${query}`
 
 describe('extension asrClient', () => {

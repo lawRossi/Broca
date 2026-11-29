@@ -130,13 +130,13 @@ describe('ConfigManager', () => {
     expect(manager.theme).toBe('dark')
   })
 
-  it('serverUrl / wsUrl defaults point at the local dev services', () => {
+  it('serverUrl / wsUrl defaults point at the local production services', () => {
     // The architecture guard forbids `localhost:<real port>` literals in test sources
     // (so nobody dials a real service); compose the expected strings instead.
     const hostname = 'localhost'
     const manager = new ConfigManager()
-    expect(manager.serverUrl).toBe(`http://${hostname}:${9001}`)
-    expect(manager.wsUrl).toBe(`http://${hostname}:${6666}`)
+    expect(manager.serverUrl).toBe(`http://${hostname}:${9000}`)
+    expect(manager.wsUrl).toBe(`http://${hostname}:${6868}`)
 
     host.__state.config['broca.serverUrl'] = 'http://host:1'
     host.__state.config['broca.wsUrl'] = 'ws://host:2'

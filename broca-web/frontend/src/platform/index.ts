@@ -15,6 +15,7 @@ import {
   type NavigationPort,
   type NavigationRef,
 } from '@broca/features'
+import router from '@/router'
 import { apiClient } from './apiClient'
 import { webFeedback } from './feedback'
 import { webHostBridge } from './hostBridge'
@@ -80,7 +81,7 @@ export function ensureWebPlatform(): void {
   setNavigationHooks({
     sessionId: () => webRouteSessionId.value,
     navigate: (path) => {
-      void import('@/router').then(({ default: router }) => router.push(path)).catch(() => undefined)
+      void router.push(path).catch(() => undefined)
     },
     viewportWidth: () => window.innerWidth,
     onResize: (handler) => {
@@ -91,15 +92,11 @@ export function ensureWebPlatform(): void {
   // Keep webRouteSessionId in sync with vue-router so the shared store's
   // urlSessionId computed stays reactive across every navigation (initial
   // load, deep-link settle, and client-side session switches).
-  void import('@/router')
-    .then(({ default: router }) => {
-      const sync = (): void => {
-        webRouteSessionId.value = readWebSessionId()
-      }
-      sync()
-      router.afterEach(sync)
-    })
-    .catch(() => undefined)
+  const sync = (): void => {
+    webRouteSessionId.value = readWebSessionId()
+  }
+  sync()
+  router.afterEach(sync)
 }
 
 /**

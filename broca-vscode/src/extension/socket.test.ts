@@ -1,7 +1,7 @@
 /**
  * R3.4 覆盖率补测 —— Extension Host socket 客户端（`socket.ts`，109 行零覆盖）。
  *
- * socket.io 被替换为假实现（不连 6666 端口）：重点覆盖重连后重新订阅、
+ * socket.io 被替换为假实现（不连 6868 端口）：重点覆盖重连后重新订阅、
  * 引用计数订阅、401 类 connect_error 触发自动登出，以及四类上行消息的信封形状。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -73,7 +73,7 @@ vi.mock('socket.io-client', () => ({
 
 const { SocketClient } = await import('./socket.ts')
 
-const configManager = { serverUrl: 'http://host:1', wsUrl: `http://${'localhost'}:${6666}` }
+const configManager = { serverUrl: 'http://host:1', wsUrl: `http://${'localhost'}:${6868}` }
 
 function createClient(token: string | null = 'tok') {
   const client = new SocketClient(configManager as never, () => token)

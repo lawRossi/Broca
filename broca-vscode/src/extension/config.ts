@@ -49,11 +49,11 @@ export class ConfigManager {
   }
 
   get serverUrl(): string {
-    return this.get('serverUrl') || 'http://localhost:9001'
+    return this.get('serverUrl') || 'http://localhost:9000'
   }
 
   get wsUrl(): string {
-    return this.get('wsUrl') || 'http://localhost:6666'
+    return this.get('wsUrl') || 'http://localhost:6868'
   }
 
   getAll(): Record<string, string> {

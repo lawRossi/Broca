@@ -68,13 +68,13 @@
       "properties": {
         "broca.serverUrl": {
           "type": "string",
-          "default": "http://localhost:9001",
-          "description": "Broca backend server URL"
+          "default": "http://localhost:9000",
+          "description": "Broca backend server URL (default: port 9000)"
         },
         "broca.wsUrl": {
           "type": "string",
-          "default": "http://localhost:6666",
-          "description": "Broca WebSocket server URL (default: port 6666)"
+          "default": "http://localhost:6868",
+          "description": "Broca WebSocket server URL (default: port 6868)"
         },
         "broca.theme": {
           "type": "string",

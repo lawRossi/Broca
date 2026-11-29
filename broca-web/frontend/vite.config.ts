@@ -21,6 +21,25 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url)),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        /**
+         * 首屏 chunk 只放「应用自己的代码 + 必须在首屏求值的运行时」。
+         * 大体积 vendor 单独分块：既不挤占首屏，也能让它们跨版本长期命中浏览器缓存
+         * （应用代码每次发版都变，vendor 不变就该继续用缓存）。
+         *
+         * 注意 `@aws-sdk/client-s3` 不在这里：它由 `platform/upload.ts` 动态 import，
+         * 只在「配置了云存储 + 用户真的上传」时才加载。
+         */
+        manualChunks: {
+          'vendor-vue': ['vue', 'vue-router', 'pinia'],
+          'vendor-realtime': ['socket.io-client'],
+          'vendor-markdown': ['marked'],
+        },
+      },
+    },
+  },
   server: {
     port: Number(process.env.VITE_DEV_PORT) || 5177,
     https: sslConfig,
