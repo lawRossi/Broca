@@ -224,6 +224,36 @@ class TestParseMessageRawInput:
         result = llm_client.parse_message("openai", "gpt-4o", msg)
         assert result["raw_input"] == "original input"
 
+    def test_raw_input_set_for_agent_notify(self, llm_client):
+        """回归: AGENT_NOTIFY（communicate 的 notify / delegate 回执）也必须有 raw_input。
+
+        Bug: 之前 AGENT_NOTIFY 分支从不设置 raw_input（保持 None），
+        `_inject_user_message` 把 None 广播成 JSON `null`，前端
+        `String(null)` 直接把 turn card 里那条消息渲染成字面量 "null"，
+        刷新后走 DB 历史（该字段根本不落库）才恢复正确文本。
+        """
+        msg = MagicMock(spec=Message)
+        msg.message_type = MessageType.AGENT_NOTIFY
+        msg.data = {"source_agent": "Broca", "content": "Task 2.2 done", "kind": "notify"}
+
+        result = llm_client.parse_message("openai", "gpt-4o", msg)
+        assert result["raw_input"] == "[Notify from Broca]: Task 2.2 done"
+        assert isinstance(result["raw_input"], str)
+
+    def test_raw_input_set_for_delegate_receipt(self, llm_client):
+        """delegate 回执（AGENT_NOTIFY + kind=delegate_receipt）同样要带展示文本"""
+        msg = MagicMock(spec=Message)
+        msg.message_type = MessageType.AGENT_NOTIFY
+        msg.data = {
+            "source_agent": "assistant",
+            "content": "done",
+            "kind": "delegate_receipt",
+            "task_id": "task-1",
+        }
+
+        result = llm_client.parse_message("openai", "gpt-4o", msg)
+        assert result["raw_input"] == "[Delegate task-1 receipt from assistant]: done"
+
 
 class TestAggregateFunctions:
     """测试聚合函数"""

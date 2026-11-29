@@ -117,29 +117,58 @@ ensure_path_traversable() {
 }
 
 # ---- 工具函数 ----
-# 根据 pnpm 版本生成 build 权限配置（v10: .npmrc, v11+: pnpm-workspace.yaml）
-write_pnpm_build_config() {
-    local dir="$1"
-    local major="${2:-0}"
-    if [[ "$major" -ge 11 ]]; then
-        cat > "$dir/pnpm-workspace.yaml" << 'YAMLEOF'
-allowBuilds:
-  esbuild: true
-  msw: true
-  vue-demi: true
-YAMLEOF
-    else
-        # pnpm v10 及以下使用 .npmrc
-        cat > "$dir/.npmrc" << 'NPMEOF'
-onlyBuiltDependencies[]=esbuild
-onlyBuiltDependencies[]=msw
-onlyBuiltDependencies[]=vue-demi
-NPMEOF
-    fi
-}
+# 前端依赖与构建统一在 $PROJECT_ROOT 的 pnpm workspace 中完成；
+# 安装目录只接收构建产物，不再复制前端源码或在安装目录安装依赖。
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 BROCA_HOME="${HOME}/.broca"
+
+# ---- workspace 依赖安装（构建产物的强制前置）----
+# 前端与 VS Code 扩展都在 $PROJECT_ROOT 的 pnpm workspace 中构建；原脚本在前端
+# 子目录里各自 pnpm install，随 workspace 统一已删除，因此构建前必须在仓库根
+# 安装一次依赖。仅当本次安装确实需要构建产物时才执行（预构建产物
+# BROCA_WEB_DIST / BROCA_VSIX 齐全，或跳过前端且无需打包扩展时完全不联网）。
+# 失败必须给出可操作提示并中止，避免留下半成品部署。
+WORKSPACE_DEPS_READY=false
+ensure_workspace_deps() {
+    if $WORKSPACE_DEPS_READY; then
+        return 0
+    fi
+    cd "$PROJECT_ROOT"
+
+    if [[ ! -f "$PROJECT_ROOT/pnpm-lock.yaml" ]]; then
+        error "未找到 lockfile: $PROJECT_ROOT/pnpm-lock.yaml"
+        error "前端/扩展构建依赖仓库根的单一 pnpm lockfile（--frozen-lockfile），请确认源码完整"
+        exit 1
+    fi
+
+    if ! $USE_PNPM; then
+        info "正在安装 pnpm（workspace 依赖由 pnpm lockfile 管理）..."
+        local pnpm_boot_output
+        if ! pnpm_boot_output=$(npm install -g pnpm 2>&1); then
+            error "pnpm 安装失败: $pnpm_boot_output"
+            error "请先手动安装 pnpm 10.x（corepack enable && corepack prepare pnpm@10.33.0 --activate）后重跑"
+            exit 1
+        fi
+        USE_PNPM=true
+        PNPM_MAJOR_VERSION=$(pnpm --version | cut -d. -f1)
+    fi
+
+    info "安装 workspace 依赖: pnpm install --frozen-lockfile"
+    local install_output
+    if ! install_output=$(pnpm install --frozen-lockfile 2>&1); then
+        error "workspace 依赖安装失败：仓库根 pnpm install --frozen-lockfile"
+        echo "$install_output" | tail -20
+        error "常见原因与处理："
+        error "  1) 无法访问 npm registry（离线/内网）：先在有网环境 pnpm install，再整体拷贝仓库（含 node_modules）"
+        error "  2) lockfile 与 package.json 不一致：先 pnpm install 更新并提交 pnpm-lock.yaml"
+        error "  3) 只需部署、不需要构建：用 BROCA_WEB_DIST=<dist 目录> BROCA_VSIX=<.vsix 文件> 传入预构建产物后重跑"
+        exit 1
+    fi
+    echo "$install_output" | tail -5
+    WORKSPACE_DEPS_READY=true
+    info "workspace 依赖就绪"
+}
 
 # ---- 命令行参数 ----
 ENABLE_HTTPS=""   # 空 = 未指定，稍后交互询问; "true"/"false" = 已通过 --https/--no-https 指定
@@ -150,6 +179,9 @@ for arg in "$@"; do
             ;;
         --no-https)
             ENABLE_HTTPS="false"
+            ;;
+        --skip-frontend)
+            SKIP_FRONTEND=true
             ;;
     esac
 done
@@ -232,8 +264,9 @@ fi
 NGINX_CONF_DIR=""
 NGINX_DIST_DIR=""
 NGINX_SITE_CONF=""
-FRONTEND_DIR=""
-ENV_FILE=""
+WEB_DIST_DIR="$BROCA_HOME/frontend-dist"
+BROCA_WEB_DIST="${BROCA_WEB_DIST:-}"
+BROCA_VSIX="${BROCA_VSIX:-}"
 # 如果 Node.js 不可用则已设为 true，否则初始为 false
 SKIP_FRONTEND="${SKIP_FRONTEND:-false}"
 if ! $SKIP_FRONTEND && command -v nginx &>/dev/null; then
@@ -648,104 +681,38 @@ if [[ -n "$ENV_BACKEND_DB" && "$ENV_BACKEND_DB" != "$BACKEND_DB_PATH" ]]; then
 fi
 info "库路径一致性校验通过: $BACKEND_DB_PATH"
 
-# 复制前端源码（不含 node_modules/dist）
-if [[ -d "$PROJECT_ROOT/broca-web/frontend" ]]; then
-    rsync -a --delete \
-        --exclude='node_modules' --exclude='dist' --exclude='.env.*' \
-        "$PROJECT_ROOT/broca-web/frontend/" "$BROCA_WEB_DIR/frontend/" 2>/dev/null || \
-        cp -r "$PROJECT_ROOT/broca-web/frontend" "$BROCA_WEB_DIR/frontend"
-    info "前端源码已部署: $BROCA_WEB_DIR/frontend/"
-else
-    error "前端源码目录不存在: $PROJECT_ROOT/broca-web/frontend"
-    exit 1
-fi
+# 前端源码保留在仓库/源码目录，安装目录只接收构建产物。
 
 echo ""
 
 # ============================================================================
-# Step 4: 前端环境变量（nginx 同域代理）
-# ============================================================================
-if $SKIP_FRONTEND; then
-    info "跳过前端配置（未部署 nginx）"
-    echo ""
-else
-FRONTEND_DIR="$BROCA_WEB_DIR/frontend"
-ENV_FILE="$FRONTEND_DIR/.env.production"
-
-# nginx 代理 API 和 Socket.IO，前端用同域路径即可
-touch "$ENV_FILE"
-sed_inplace -e '/^VITE_API_BASE_URL=/d' "$ENV_FILE"
-echo "# VITE_API_BASE_URL=" >> "$ENV_FILE"
-sed_inplace -e '/^VITE_BROCA_SOCKET_SERVER_URL=/d' "$ENV_FILE"
-echo "# VITE_BROCA_SOCKET_SERVER_URL=" >> "$ENV_FILE"
-
-echo ""
-fi  # SKIP_FRONTEND
-
-# ============================================================================
-# Step 6: 安装前端依赖并构建
+# Step 4: 前端构建（统一在仓库根执行，产物单一来源）
 # ============================================================================
 if $SKIP_FRONTEND; then
     info "跳过前端构建（未部署 nginx）"
 else
-step "Step 4/8: 安装前端依赖并构建..."
+step "Step 4/8: 构建前端（workspace 根只构建一次）..."
 
-if [[ ! -d "$FRONTEND_DIR" ]]; then
-    error "前端目录不存在: $FRONTEND_DIR"
-    exit 1
-fi
-
-cd "$FRONTEND_DIR"
-
-if $USE_PNPM; then
-    info "使用 pnpm v$PNPM_MAJOR_VERSION 安装前端依赖..."
-    # 根据 pnpm 版本写入对应的 build 权限配置
-    write_pnpm_build_config "$FRONTEND_DIR" "$PNPM_MAJOR_VERSION"
-    # 删除旧锁文件，确保 pnpm 重新解析并应用 build 权限配置
-    rm -f pnpm-lock.yaml
-    if ! BUILD_OUTPUT=$(pnpm install 2>&1); then
-        error "pnpm install 失败"
+if [[ -n "$BROCA_WEB_DIST" ]]; then
+    if [[ ! -d "$BROCA_WEB_DIST" ]]; then
+        error "BROCA_WEB_DIST 指向的目录不存在: $BROCA_WEB_DIST"
+        exit 1
+    fi
+    WEB_DIST_DIR="$BROCA_WEB_DIST"
+    info "使用预构建前端产物: ${WEB_DIST_DIR}（构建次数 0）"
+else
+    cd "$PROJECT_ROOT"
+    # 构建前置：仓库根 workspace 依赖（已预构建产物时该函数不会被调用）
+    ensure_workspace_deps
+    if ! BUILD_OUTPUT=$(pnpm build:web 2>&1); then
+        error "前端构建失败"
         echo "$BUILD_OUTPUT"
         exit 1
     fi
-    echo "$BUILD_OUTPUT" | tail -5
-else
-    # 尝试安装 pnpm（项目使用 pnpm-lock.yaml，npm 可能无法正确解析依赖树）
-    info "正在安装 pnpm (项目依赖 pnpm 管理)..."
-    if BUILD_OUTPUT=$(npm install -g pnpm 2>&1); then
-        USE_PNPM=true
-        PNPM_MAJOR_VERSION=$(pnpm --version | cut -d. -f1)
-        info "pnpm v$PNPM_MAJOR_VERSION 安装成功，使用 pnpm 安装前端依赖..."
-        # 根据 pnpm 版本写入对应的 build 权限配置
-        write_pnpm_build_config "$FRONTEND_DIR" "$PNPM_MAJOR_VERSION"
-        # 删除旧锁文件，确保 pnpm 重新解析并应用 build 权限配置
-        rm -f pnpm-lock.yaml
-        if ! BUILD_OUTPUT=$(pnpm install 2>&1); then
-            error "pnpm install 失败"
-            echo "$BUILD_OUTPUT"
-            exit 1
-        fi
-        echo "$BUILD_OUTPUT" | tail -5
-    else
-        warn "pnpm 安装失败，回退到 npm (使用 --legacy-peer-deps)..."
-        echo "$BUILD_OUTPUT" | tail -3
-        if ! BUILD_OUTPUT=$(npm install --legacy-peer-deps 2>&1); then
-            error "npm install 失败"
-            echo "$BUILD_OUTPUT"
-            exit 1
-        fi
-        echo "$BUILD_OUTPUT" | tail -5
-    fi
+    echo "$BUILD_OUTPUT" | tail -10
+    WEB_DIST_DIR="$PROJECT_ROOT/broca-web/frontend/dist"
+    info "前端构建完成: $WEB_DIST_DIR"
 fi
-
-info "构建前端 (production mode, 加载 .env.production)..."
-if ! BUILD_OUTPUT=$(npx vite build 2>&1); then
-    error "前端构建失败"
-    echo "$BUILD_OUTPUT"
-    exit 1
-fi
-echo "$BUILD_OUTPUT" | tail -10
-info "前端构建完成: $FRONTEND_DIR/dist"
 fi  # SKIP_FRONTEND
 
 # ============================================================================
@@ -755,22 +722,24 @@ if $HAS_NODE; then
 step "Step 5/8: 打包 VS Code 插件..."
 
 VSCODE_DIR="$PROJECT_ROOT/broca-vscode"
-if [[ -d "$VSCODE_DIR" ]]; then
-    cd "$VSCODE_DIR"
-    info "使用 npm 安装 VS Code 插件依赖..."
-    if ! BUILD_OUTPUT=$(npm install 2>&1); then
-        warn "npm install 失败: $BUILD_OUTPUT"
+if [[ -n "$BROCA_VSIX" ]]; then
+    if [[ ! -f "$BROCA_VSIX" ]]; then
+        error "BROCA_VSIX 指向的 .vsix 不存在: $BROCA_VSIX"
+        exit 1
+    fi
+    info "使用预构建 VSIX: ${BROCA_VSIX}（构建次数 0）"
+elif [[ -d "$VSCODE_DIR" ]] && command -v pnpm &>/dev/null; then
+    cd "$PROJECT_ROOT"
+    # 打包 .vsix 同样需要 workspace 依赖（SKIP_FRONTEND 但未预置 VSIX 时会走到这里）
+    ensure_workspace_deps
+    if ! BUILD_OUTPUT=$(pnpm package:vsix 2>&1); then
+        warn "VS Code 插件打包失败: $BUILD_OUTPUT"
     else
-        info "打包 VS Code 插件..."
-        if ! BUILD_OUTPUT=$(npm run package 2>&1); then
-            warn "VS Code 插件打包失败: $BUILD_OUTPUT"
+        VSIX_FILE=$(ls -t "$VSCODE_DIR"/*.vsix 2>/dev/null | head -1 || true)
+        if [[ -n "$VSIX_FILE" ]]; then
+            info "VS Code 插件已打包: $VSIX_FILE"
         else
-            VSIX_FILE=$(ls -t "$VSCODE_DIR"/*.vsix 2>/dev/null | head -1 || true)
-            if [[ -n "$VSIX_FILE" ]]; then
-                info "VS Code 插件已打包: $VSIX_FILE"
-            else
-                warn "未找到生成的 .vsix 文件"
-            fi
+            warn "未找到生成的 .vsix 文件"
         fi
     fi
 else
@@ -816,7 +785,7 @@ if $IS_MACOS; then
     # 需要设置权限让 nginx 能访问前端静态文件
     NGINX_DIST_DIR="$BROCA_HOME/frontend-dist"
     mkdir -p "$NGINX_DIST_DIR"
-    cp -r "$FRONTEND_DIR/dist/"* "$NGINX_DIST_DIR/"
+    cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
     # 让 _www 用户可以读取前端文件（o+x 可遍历目录，o+r 可读文件）
     chmod o+x "$HOME"
     chmod o+x "$BROCA_HOME" 2>/dev/null || true
@@ -843,7 +812,7 @@ else
     if $IS_ROOT; then
         # root 用户直接操作，无需 sudo（云容器常见场景）
         mkdir -p "$NGINX_DIST_DIR"
-        cp -r "$FRONTEND_DIR/dist/"* "$NGINX_DIST_DIR/"
+        cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         # chown 到 nginx 实际运行用户（若用户不存在会静默失败）
         if id "$NGINX_USER" &>/dev/null; then
             chown -R "${NGINX_USER}:${NGINX_USER}" "$NGINX_DIST_DIR" 2>/dev/null || true
@@ -855,7 +824,7 @@ else
         info "前端静态文件已部署到: $NGINX_DIST_DIR (root 直接写入, 用户: $NGINX_USER)"
     elif command -v sudo &>/dev/null; then
         sudo mkdir -p "$NGINX_DIST_DIR"
-        sudo cp -r "$FRONTEND_DIR/dist/"* "$NGINX_DIST_DIR/"
+        sudo cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         if id "$NGINX_USER" &>/dev/null; then
             sudo chown -R "${NGINX_USER}:${NGINX_USER}" "$NGINX_DIST_DIR" 2>/dev/null || true
         fi
@@ -866,14 +835,14 @@ else
     else
         warn "未找到 sudo，请手动复制前端文件:"
         echo "    sudo mkdir -p $NGINX_DIST_DIR"
-        echo "    sudo cp -r $FRONTEND_DIR/dist/* $NGINX_DIST_DIR/"
+        echo "    sudo cp -r $WEB_DIST_DIR/* $NGINX_DIST_DIR/"
         echo "    sudo chown -R ${NGINX_USER}:${NGINX_USER} $NGINX_DIST_DIR"
         echo "    sudo chmod o+x / /var /var/www /var/www/broca   # 确保 nginx 可遍历"
         echo "    sudo chmod -R o+rX $NGINX_DIST_DIR"
         # 回退到 ~/.broca/
         NGINX_DIST_DIR="$BROCA_HOME/frontend-dist"
         mkdir -p "$NGINX_DIST_DIR"
-        cp -r "$FRONTEND_DIR/dist/"* "$NGINX_DIST_DIR/"
+        cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         warn "已回退部署到 $NGINX_DIST_DIR"
         echo "  如遇权限错误，运行: chmod o+x ~ ~/.broca $NGINX_DIST_DIR"
     fi
@@ -1169,7 +1138,7 @@ cat > "$BROCA_HOME/install.json" << JSONEOF
   "project_root": "$PROJECT_ROOT",
   "has_node": $HAS_NODE,
   "frontend_mode": $([ "$SKIP_FRONTEND" = true ] && echo '"none"' || echo '"nginx"'),
-  "frontend_dist": "$FRONTEND_DIR/dist",
+  "frontend_dist": "$WEB_DIST_DIR",
   "nginx_dist_dir": "$NGINX_DIST_DIR",
   "backend_port": ${BROCA_BACKEND_PORT},
   "frontend_port": $([ "$SKIP_FRONTEND" = true ] && echo 'null' || { [ "$ENABLE_HTTPS" = "true" ] && echo '8443' || echo '5166'; }),

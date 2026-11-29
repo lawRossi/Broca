@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional
 from broca.utils.datetime_util import serialize_dt
 from pydantic import ConfigDict
 from sqlalchemy import JSON, Column, Float, Integer, String
-from sqlmodel import Field, Relationship, SQLModel
+from sqlmodel import Field, Index, Relationship, SQLModel
 
 
 # 统一的 UTC 时间工厂函数（确保所有模型使用 timezone-aware datetime）
@@ -254,6 +254,18 @@ class Message(BaseModel, table=True):
     """统一的消息模型"""
 
     __tablename__ = "message"
+
+    # 复合索引：按 turn 查询/聚合消息（简洁模式 turn 摘要）的主路径
+    # 列顺序 (turn_id, message_type, sequence_number) 同时支撑
+    # 「按 turn 过滤 + 按类型 IN 过滤 + 按序列号排序」的读取模式。
+    __table_args__ = (
+        Index(
+            "ix_message_turn_id_type_seq",
+            "turn_id",
+            "message_type",
+            "sequence_number",
+        ),
+    )
 
     # 基础字段
     message_id: str = Field(

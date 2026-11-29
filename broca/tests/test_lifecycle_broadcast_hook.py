@@ -204,14 +204,32 @@ class TestTurnStart:
         assert message.data["content"] == "Hello"
 
     @pytest.mark.asyncio
-    async def test_skips_user_message_broadcast_for_agent_turns(self):
+    async def test_broadcasts_agent_sourced_turn_with_from_agent_flag(self):
+        """Agent 发起的 turn 也必须实时广播输入消息（否则刷新前 turn card 是空的）。
+
+        communicate 的 notify / request / delegate、编排 prompt、scheduler 触发的
+        turn 都走 `from_agent=True`；它们落库时会带 `data.from_agent`，广播必须
+        带上同一个标记，前端才会放进「来自 Agent」面板而不是当成真人输入。
+        """
         communicator = make_communicator()
         hook = LifecycleBroadcastHook(communicator, FakeConfig(), "sess-1")
 
-        await hook.on_turn_start(make_turn_ctx(from_agent=True))
+        ctx = make_turn_ctx(
+            from_agent=True,
+            raw_input="[Notify from Broca]: Task 2.2 done",
+        )
+        ctx.message_id = "msg_agent_generated"
+
+        await hook.on_turn_start(ctx)
 
         assert communicator.send_turn_start.await_count == 1
-        assert communicator.send_message.await_count == 0
+        message = communicator.send_message.await_args.args[0]
+        assert message.message_type == MessageType.USER_MESSAGE
+        assert message.message_id == "msg_agent_generated"
+        assert message.turn_id == "turn-1"
+        assert message.data["from_agent"] is True
+        assert message.data["content"] == "[Notify from Broca]: Task 2.2 done"
+        assert message.data["raw_input"] == "[Notify from Broca]: Task 2.2 done"
 
     @pytest.mark.asyncio
     async def test_skips_user_message_without_message_id(self):
@@ -242,11 +260,11 @@ class TestStepBroadcasts:
         assert message.subscription == "sess-1"
 
     @pytest.mark.asyncio
-    async def test_step_start_skipped_when_snapshot_tracking_disabled(self):
-        """Legacy parity (review m3): no snapshot tracking → no step_start event.
+    async def test_step_start_broadcast_without_snapshot_tracking(self):
+        """Sub-agents run without snapshot tracking but must still emit step_start.
 
-        Legacy ``_capture_step_start`` returned early without a snapshot
-        manager, so it neither persisted a STEP_START row nor broadcast one.
+        The turn card's step counter only advances on this event, so gating it on
+        snapshots left every agent-initiated turn stuck at "0 steps".
         """
         communicator = make_communicator()
         hook = LifecycleBroadcastHook(
@@ -255,16 +273,19 @@ class TestStepBroadcasts:
 
         await hook.on_step_start(make_step_ctx())
 
-        assert communicator.send_message.await_count == 0
+        assert communicator.send_message.await_count == 1
+        message = communicator.send_message.await_args.args[0]
+        assert message.message_type == MessageType.STEP_START
+        assert message.turn_id == "turn-1"
 
     @pytest.mark.asyncio
-    async def test_step_start_skipped_without_workspace(self):
+    async def test_step_start_broadcast_without_workspace(self):
         communicator = make_communicator()
         hook = LifecycleBroadcastHook(communicator, FakeConfig(workspace=""), "sess-1")
 
         await hook.on_step_start(make_step_ctx())
 
-        assert communicator.send_message.await_count == 0
+        assert communicator.send_message.await_count == 1
 
     @pytest.mark.asyncio
     async def test_step_end_still_broadcast_without_snapshot_tracking(self):

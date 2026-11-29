@@ -9,6 +9,7 @@ TurnService 单元测试
 以及 BaseService.get_batch 增强的 IN 查询支持。
 """
 
+import json
 from datetime import datetime, timedelta
 
 import pytest
@@ -451,3 +452,254 @@ class TestSubAgentTurnExclusion:
             session_id, include_internal_agents=True
         )
         assert count_all == 12, f"Expected count=12, got {count_all}"
+
+
+class TestTurnStatsUserMessageAttribution:
+    """`get_turn_stats` 必须区分真人用户消息与 Agent 触发的消息。
+
+    前端 Turn card 依赖 `user_messages_from_agent` 逐项对齐的标记，把
+    「真人输入」和「其他 Agent 的 request/delegate/编排 prompt」分开展示。
+    """
+
+    @pytest.mark.asyncio
+    async def test_user_messages_keep_author_flags_aligned(self, services):
+        session_svc = services["session"]
+        turn_svc = services["turn"]
+        msg_svc = services["message"]
+
+        session = await session_svc.create(
+            session_id="test_turn_stats_attr_session", title="Attribution"
+        )
+        turn = await turn_svc.create(
+            turn_id="test_turn_attr",
+            session_id=session.session_id,
+            agent_id="agent_x",
+            turn_description="Attribution turn",
+            sequence_number=1,
+        )
+        try:
+            await msg_svc.create(
+                message_id="attr_user_1",
+                message_type=MessageType.USER_MESSAGE,
+                turn_id=turn.turn_id,
+                session_id=session.session_id,
+                role="user",
+                data={"raw_input": "human hi", "from_agent": False},
+            )
+            await msg_svc.create(
+                message_id="attr_user_2",
+                message_type=MessageType.USER_MESSAGE,
+                turn_id=turn.turn_id,
+                session_id=session.session_id,
+                role="user",
+                data={
+                    "raw_input": "[Request from scout]: ping",
+                    "from_agent": True,
+                },
+            )
+            # tool-injected 内部消息必须被跳过，且不能破坏两数组的对齐
+            await msg_svc.create(
+                message_id="attr_user_injected",
+                message_type=MessageType.USER_MESSAGE,
+                turn_id=turn.turn_id,
+                session_id=session.session_id,
+                role="user",
+                data={"raw_input": "injected", "tool_injected": True},
+            )
+
+            stats = await turn_svc.get_turn_stats(turn.turn_id)
+
+            assert stats["user_messages"] == ["human hi", "[Request from scout]: ping"]
+            assert stats["user_messages_from_agent"] == [False, True]
+        finally:
+            for message_id in ("attr_user_1", "attr_user_2", "attr_user_injected"):
+                await msg_svc.delete(message_id)
+            await turn_svc.delete(turn.turn_id)
+            await session_svc.delete(session.session_id)
+
+
+class TestTurnPageSummaries:
+    """整页批量摘要（get_turn_page_summaries）的解析等价性与常数查询次数回归测试。
+
+    覆盖的解析边界（改动前 get_turn_stats 的既有语义）：
+    - 多段 AGENT_RESPONSE 的替换/拼接规则
+    - tool_injected 的 USER_MESSAGE 跳过（且不破坏 from_agent 对齐）
+    - 带大 result 的 TOOL_CALL（只取 tool_name/arguments，不读大字段做解析）
+    - TURN_END 的 changed_files 覆盖
+    - raw_input 优先、todo_management 错误态跳过、用户附件累积
+    """
+
+    @pytest_asyncio.fixture
+    async def rich_summary_data(self, services):
+        """创建含上述边界的 turn/message 数据；yield 后完整清理。"""
+        session_svc = services["session"]
+        turn_svc = services["turn"]
+        msg_svc = services["message"]
+
+        session = await session_svc.create(
+            session_id="test_turn_page_summaries_session",
+            title="Batch summary edges",
+        )
+        now = datetime.utcnow()
+        turn_ids = ["tps_rich", "tps_multi_agent", "tps_empty"]
+        messages: list[tuple[str, dict]] = []
+
+        # tps_rich: 覆盖 tool_injected / raw_input / from_agent / 大 TOOL_CALL /
+        #          todo_management 成功+错误 / 多段 AGENT_RESPONSE / changed_files
+        rich_specs = [
+            (1, MessageType.USER_MESSAGE, {"content": json.dumps({"content": "Q1"}),
+                                           "files": [{"name": "a.png"}]}),
+            (2, MessageType.USER_MESSAGE, {"tool_injected": True, "content": "injected"}),
+            (3, MessageType.USER_MESSAGE, {"raw_input": "RAW", "from_agent": True}),
+            (4, MessageType.STEP_START, {}),
+            (5, MessageType.STEP_START, {}),
+            (6, MessageType.TOOL_CALL, {"tool_name": "read_file",
+                                        "arguments": json.dumps({"path": "/a.py"}),
+                                        "result": "X" * 5000}),
+            (7, MessageType.TOOL_CALL, {"tool_name": "bash", "result": "Y" * 5000}),
+            (8, MessageType.TOOL_CALL, {"tool_name": "bash"}),
+            (9, MessageType.TOOL_CALL, {"tool_name": "todo_management",
+                                        "arguments": json.dumps({"todos": [{"name": "T", "status": "done"}]})}),
+            (10, MessageType.TOOL_CALL, {"tool_name": "todo_management", "status": "error",
+                                         "arguments": json.dumps({"todos": [{"name": "BAD"}]})}),
+            (11, MessageType.AGENT_RESPONSE, {"content": json.dumps({"content": "A1"})}),
+            (12, MessageType.AGENT_RESPONSE, {"content": "A2-plain"}),
+            (13, MessageType.TURN_END, {"changed_files": {"first_snapshot_hash": "h1",
+                                                           "last_snapshot_hash": "h2"}}),
+        ]
+        for seq, mt, data in rich_specs:
+            messages.append((f"tps_rich_{seq}", {
+                "message_id": f"tps_rich_{seq}", "message_type": mt,
+                "turn_id": "tps_rich", "session_id": session.session_id,
+                "sequence_number": seq, "role": "user", "data": data,
+            }))
+
+        # tps_multi_agent: 三段 AGENT_RESPONSE 连续，验证替换规则（同 message_id 拼接，
+        # 不同 message_id 重置）——这里三条 message_id 不同，最终应为最后一段
+        multi_specs = [
+            (1, MessageType.AGENT_RESPONSE, {"content": json.dumps({"content": "B1"})}),
+            (2, MessageType.AGENT_RESPONSE, {"content": json.dumps({"content": "B2"})}),
+            (3, MessageType.AGENT_RESPONSE, {"content": json.dumps({"content": "B3"})}),
+        ]
+        for seq, mt, data in multi_specs:
+            messages.append((f"tps_multi_{seq}", {
+                "message_id": f"tps_multi_{seq}", "message_type": mt,
+                "turn_id": "tps_multi_agent", "session_id": session.session_id,
+                "sequence_number": seq, "role": "assistant", "data": data,
+            }))
+
+        for i, tid in enumerate(turn_ids):
+            await turn_svc.create(
+                turn_id=tid, session_id=session.session_id, agent_id="tps_agent",
+                turn_description=f"batch {i}", sequence_number=i + 1, created_at=now,
+            )
+        for mid, kwargs in messages:
+            await msg_svc.create(**kwargs)
+
+        yield {
+            "session": session,
+            "turn_ids": turn_ids,
+        }
+
+        for mid, _ in messages:
+            await msg_svc.delete(mid)
+        for tid in turn_ids:
+            await turn_svc.delete(tid)
+        await session_svc.delete(session.session_id)
+
+    @pytest.mark.asyncio
+    async def test_batch_stats_equal_single_turn_stats_and_edge_values(
+        self, services, rich_summary_data
+    ):
+        """批量摘要每个 stats 字段与单 turn 入口一致，且边界值正确。"""
+        turn_svc = services["turn"]
+        ids = rich_summary_data["turn_ids"]
+
+        bundles = await turn_svc.get_turn_page_summaries(ids + ["tps_missing"])
+        assert set(bundles) == set(ids + ["tps_missing"])
+
+        # 每个 turn：批量结果与逐个调用 get_turn_stats 完全一致
+        for tid in ids + ["tps_missing"]:
+            single = await turn_svc.get_turn_stats(tid)
+            assert bundles[tid].stats == single, f"stats mismatch for {tid}"
+
+        # 空 turn / 不存在 turn：全默认 stats，且无内部键泄漏
+        for tid in ("tps_empty", "tps_missing"):
+            assert bundles[tid].stats["is_reverted"] is True
+            assert bundles[tid].stats["total_steps"] == 0
+            assert bundles[tid].stats["tool_call_stats"] == []
+            assert bundles[tid].end_time is None
+            assert "_last_agent_msg_id" not in bundles[tid].stats
+
+        rich = bundles["tps_rich"].stats
+        # tool_injected 跳过；raw_input 优先；from_agent 与文本按条数对齐
+        assert rich["user_messages"] == ["Q1", "RAW"]
+        assert rich["user_messages_from_agent"] == [False, True]
+        assert rich["user_files"] == [{"name": "a.png"}]
+        # 聚合：STEP_START 计数、tool_call_stats 按 count 降序、错误态 todo 跳过
+        assert rich["total_steps"] == 2
+        assert rich["tool_call_stats"] == [
+            {"tool_name": "bash", "count": 2},
+            {"tool_name": "todo_management", "count": 2},
+            {"tool_name": "read_file", "count": 1},
+        ]
+        assert rich["current_file_path"] == "/a.py"
+        assert rich["current_todo_list"] == [{"name": "T", "status": "done"}]
+        # 多段 AGENT_RESPONSE：不同 message_id → 重置为最后一段
+        assert rich["final_response"] == "A2-plain"
+        # TURN_END changed_files 覆盖
+        assert rich["changed_files"] == {"first_snapshot_hash": "h1", "last_snapshot_hash": "h2"}
+        assert rich["last_message_id"] == "tps_rich_13"
+        assert "_last_agent_msg_id" not in rich
+
+        multi = bundles["tps_multi_agent"].stats
+        assert multi["final_response"] == "B3"
+
+    @pytest.mark.asyncio
+    async def test_sql_count_constant_for_5_and_20_turns(self, services, rich_summary_data):
+        """整页 SQL 次数与 turn 数无关（≤6），且空列表不发 SQL。"""
+        turn_svc = services["turn"]
+        from broca.session.database import db_manager
+        from sqlalchemy import event
+
+        engine = db_manager.get_engine()
+
+        # 额外造 20 个空 turn（复用 rich fixture 的 session）
+        session_id = rich_summary_data["session"].session_id
+        twenty_ids = [f"tps_20_{i}" for i in range(20)]
+        for i, tid in enumerate(twenty_ids):
+            await turn_svc.create(
+                turn_id=tid, session_id=session_id, agent_id="tps_agent",
+                turn_description=f"count {i}", sequence_number=100 + i,
+                created_at=datetime.utcnow(),
+            )
+        try:
+            statements: list[str] = []
+
+            def before_cursor_execute(conn, cursor, statement, params, context, executemany):
+                statements.append(statement)
+
+            event.listen(engine.sync_engine, "before_cursor_execute", before_cursor_execute)
+            try:
+                await turn_svc.get_turn_page_summaries(twenty_ids[:5])
+                count_5 = len(statements)
+                statements.clear()
+
+                await turn_svc.get_turn_page_summaries(twenty_ids)
+                count_20 = len(statements)
+                statements.clear()
+
+                empty = await turn_svc.get_turn_page_summaries([])
+                count_empty = len(statements)
+            finally:
+                event.remove(engine.sync_engine, "before_cursor_execute", before_cursor_execute)
+
+            assert count_5 == count_20, (
+                f"SQL count grew with turn count: 5 turns={count_5}, 20 turns={count_20}"
+            )
+            assert count_20 <= 6, f"Expected ≤6 SQL for a whole page, got {count_20}"
+            assert empty == {}
+            assert count_empty == 0, f"Empty input should issue no SQL, got {count_empty}"
+        finally:
+            for tid in twenty_ids:
+                await turn_svc.delete(tid)

@@ -55,8 +55,11 @@ class PermissionProvider(BaseComponent, ABC):
         Session Deny.
 
         Args:
-            tool_name: Name of the tool requesting permission.
-            arguments: Tool arguments (JSON string). Truncated if >500 chars.
+            tool_name: Name of the tool requesting permission. Rendered in the
+                permission message (``工具 <name> 需要你授权。``).
+            arguments: Tool arguments (JSON string). Kept for interface
+                compatibility / auditing only — 工具参数不在权限弹窗中展示，
+                因为工具调用本身已展示参数。
 
         Returns:
             Tuple of ``(granted, session_action)``:

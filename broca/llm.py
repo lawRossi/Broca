@@ -230,7 +230,7 @@ class LiteLLMClient(LLMClientABC):
             source = data.get("source_agent") or "agent"
             if data.get("kind") == "delegate_receipt" and data.get("task_id"):
                 text_content = (
-                    f"[Delegate {data.get('task_id')} from {source}]: "
+                    f"[Delegate {data.get('task_id')} receipt from {source}]: "
                     f"{data.get('content', '')}"
                 )
             else:
@@ -247,6 +247,14 @@ class LiteLLMClient(LLMClientABC):
             content = text_content
         if isinstance(content, list):
             content.append({"type": "text", "text": text_content})
+        # ``raw_input`` is the *display* text consumed by the front-end turn card /
+        # message list.  AGENT_NOTIFY (notify / delegate receipt) and any other
+        # message type without an explicit ``data.raw_input`` must fall back to the
+        # rendered text: leaving it ``None`` used to be broadcast as JSON ``null``,
+        # which the UI rendered as the literal string "null" until a refresh
+        # reloaded the row from the DB (where the key is simply absent).
+        if raw_input is None:
+            raw_input = text_content
         return {"role": "user", "content": content, "raw_input": raw_input}
 
     async def get_stream_response(

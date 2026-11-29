@@ -56,19 +56,6 @@ class LifecycleBroadcastHook(LoopHook):
             self._communicator is not None
         )
 
-    @property
-    def _tracks_snapshots(self) -> bool:
-        """Legacy parity (review m3): is there a STEP_START row to pair with?
-
-        The legacy engine only broadcast ``step_start`` when snapshot tracking
-        actually ran (``_capture_step_start`` returned early without a snapshot
-        manager), so the event and the DB row always existed together.  Keep
-        that pairing instead of emitting a ``step_start`` with no persisted row.
-        """
-        if not getattr(self._config, "enable_snapshot_tracking", True):
-            return False
-        return bool(getattr(self._config, "workspace", "") or "")
-
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -80,7 +67,10 @@ class LifecycleBroadcastHook(LoopHook):
         await self._broadcast_user_message(ctx)
 
     async def on_step_start(self, ctx: StepContext) -> None:
-        if not self._enabled or not self._tracks_snapshots:
+        # Broadcast unconditionally (only ``interactive`` matters): the front-end
+        # increments the turn card's step counter from this event, so it must not
+        # depend on snapshot tracking being enabled for this agent.
+        if not self._enabled:
             return
         message = MessageProtocol.create_step_start(
             step_id=ctx.step_id, snapshot_hash=ctx.step_start_snapshot
@@ -134,7 +124,12 @@ class LifecycleBroadcastHook(LoopHook):
             logger.warning(f"Failed to broadcast turn start: {e}")
 
     async def _broadcast_user_message(self, ctx: TurnContext) -> None:
-        """Broadcast the persisted user message (skipped for agent-sourced turns).
+        """Broadcast the persisted user message.
+
+        Agent-sourced turns (inter-agent request/delegate/notify, orchestration
+        prompts, scheduler) are broadcast too — *with* ``data.from_agent = true``
+        so the front-end keeps them in the "来自 Agent" pane.  Skipping them left
+        the turn card empty until a refresh re-read the row from the DB.
 
         Uses ``raw_input`` (plain text) as the broadcast ``content`` so the
         front-end always receives a string.  When ``parse_message`` builds
@@ -142,7 +137,7 @@ class LifecycleBroadcastHook(LoopHook):
         of OpenAI-style parts — sending that to the UI renders as
         ``[object Object]``.
         """
-        if not ctx.message_id or ctx.from_agent:
+        if not ctx.message_id:
             return
         try:
             # Prefer raw_input (always a plain-text string after the
@@ -171,6 +166,11 @@ class LifecycleBroadcastHook(LoopHook):
                 message.data["files"] = ctx.files
             if ctx.raw_input:
                 message.data["raw_input"] = ctx.raw_input
+            # Lets the turn card keep agent-sourced turns in the "来自 Agent" pane
+            # instead of mislabelling them as human input (mirrors the persisted
+            # `data.from_agent` and the mid-turn injection broadcast).
+            if ctx.from_agent:
+                message.data["from_agent"] = True
             await self._communicator.send_message(message)
         except Exception as e:
             logger.warning(f"Failed to broadcast user message: {e}")

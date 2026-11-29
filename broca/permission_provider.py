@@ -153,15 +153,19 @@ class DefaultPermissionProvider(PermissionProvider):
     ) -> Tuple[bool, Optional[str]]:
         """Ask for tool execution permission. Returns (granted, session_action).
 
-        Builds the user-facing message internally, including argument
-        truncation for readability.
+        The user-facing dialog only names the tool: 工具参数属于工具调用本身的
+        展示内容（消息流/工具卡片里已有），权限弹窗里不再重复展示。
+
+        Args:
+            tool_name: Name of the tool requesting permission.
+            arguments: Tool arguments (JSON string). Accepted for interface
+                compatibility and auditing; deliberately NOT rendered in the
+                permission message.
+
+        Returns:
+            Tuple of ``(granted, session_action)``.
         """
-        detail = f"工具 `{tool_name}` 需要你授权。"
-        if arguments:
-            arg_str = str(arguments)
-            if len(arg_str) > 500:
-                arg_str = arg_str[:500] + f"…(truncated, {len(arg_str)} chars)"
-            detail += f"\n参数: {arg_str}"
+        detail = f"工具 {tool_name} 需要你授权。"
         return await self._request_permission_impl(
             message=detail, request_type="tool"
         )

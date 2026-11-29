@@ -115,3 +115,60 @@ class TestInjectUserMessageBroadcast:
 
         # 持久化仍然成功
         assert engine.session_manager.save_message.called
+
+    @pytest.mark.asyncio
+    async def test_broadcast_never_sends_null_raw_input(self):
+        """回归: communicate 注入的消息不能把 raw_input 广播成 JSON `null`。
+
+        前端 `extractUserMessageText` / `messageText` 会把 `String(null)` 渲染成
+        字面量 "null"（turn card 里那条 Agent 消息就变成 "null"，刷新后才正常）。
+        广播必须把缺失的 raw_input 收敛成空字符串。
+        """
+        engine = _make_engine()
+        # AGENT_NOTIFY: parse_message 曾经返回 raw_input=None
+        engine.llm_client.parse_message = MagicMock(
+            return_value={
+                "content": "[Notify from Broca]: Task 2.2 done",
+                "raw_input": None,
+            }
+        )
+
+        incoming = MagicMock(spec=Message)
+        incoming.message_id = "msg-notify-001"
+        incoming.message_type = MessageType.AGENT_NOTIFY
+        incoming.data = {"content": "Task 2.2 done", "source_agent": "Broca"}
+
+        await engine._inject_user_message(incoming)
+
+        broadcast_msg: Message = engine.communicator.send_message.call_args[0][0]
+        assert broadcast_msg.data["raw_input"] == ""
+        assert broadcast_msg.data["raw_input"] is not None
+        assert broadcast_msg.data["from_agent"] is True
+
+        # 落库的 data 不允许出现 `raw_input: None`（否则历史接口会把 JSON null 发给前端）
+        saved_data = engine.session_manager.save_message.await_args.kwargs["data"]
+        assert saved_data.get("raw_input") is None or isinstance(saved_data["raw_input"], str)
+        assert "raw_input" not in saved_data or saved_data["raw_input"] != ""
+
+    @pytest.mark.asyncio
+    async def test_broadcast_carries_from_agent_flag(self):
+        """广播 data 必须带 from_agent，前端才能把 Agent 触发消息与真人输入分开。"""
+        engine = _make_engine()
+
+        human = MagicMock(spec=Message)
+        human.message_id = "msg-human-001"
+        human.message_type = MessageType.USER_MESSAGE
+        human.data = {"content": "hi", "raw_input": "hi"}
+
+        await engine._inject_user_message(human)
+        human_msg: Message = engine.communicator.send_message.call_args[0][0]
+        assert human_msg.data["from_agent"] is False
+
+        cross_agent = MagicMock(spec=Message)
+        cross_agent.message_id = "msg-agent-001"
+        cross_agent.message_type = MessageType.AGENT_NOTIFY
+        cross_agent.data = {"content": "ping", "raw_input": "ping"}
+
+        await engine._inject_user_message(cross_agent)
+        agent_msg: Message = engine.communicator.send_message.call_args[0][0]
+        assert agent_msg.data["from_agent"] is True

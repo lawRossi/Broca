@@ -10,7 +10,7 @@ The injected ``image_url`` uses a lightweight ``ref://`` reference (see
 - If cloud storage (Cloudflare R2 / Supabase) is configured, the file is
   uploaded and the ref is ``kind="cloud"`` (with a public display URL).
 - Otherwise no upload happens and the ref is ``kind="local"`` (display URL
-  points at the backend ``/files/raw`` endpoint).
+  points at the backend ``/api/files/raw`` endpoint).
 
 The actual wire representation (base64 / files_api file_id) is produced later,
 only right before the request is sent to the LLM.
@@ -69,8 +69,13 @@ def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
 
 
 def _local_preview_url(abs_path: Path) -> str:
-    """Build a backend ``/files/raw`` URL for a local file (frontend display)."""
-    return f"/files/raw?path={quote(str(abs_path), safe='')}"
+    """Build a backend ``/api/files/raw`` URL for a local file (frontend display).
+
+    The API router is mounted under ``/api`` (``broca-web/backend/app/main.py``), so
+    the display URL must carry that prefix: the frontend puts it straight into
+    ``<img src>``, and a bare ``/files/raw`` 404s (vite proxies only ``/api``).
+    """
+    return f"/api/files/raw?path={quote(str(abs_path), safe='')}"
 
 
 
@@ -236,7 +241,7 @@ class ReadImage(Tool):
                 "size": size,
             }
         else:
-            # Local ref: no S3 upload. Display url points at backend /files/raw.
+            # Local ref: no S3 upload. Display url points at backend /api/files/raw.
             display_url = _local_preview_url(abs_path)
             ref_meta = {
                 "kind": "local",

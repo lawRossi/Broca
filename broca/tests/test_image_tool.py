@@ -292,7 +292,7 @@ class TestLocalRef:
 
         # data.files carries display url + local_path + sha256 + size
         f = extra["data"]["files"][0]
-        assert f["url"].startswith("/files/raw?path=")
+        assert f["url"].startswith("/api/files/raw?path=")
         assert f["local_path"] == str(img.resolve())
         assert f["sha256"] == expected_sha
         assert f["size"] == len(content)

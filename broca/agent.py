@@ -505,7 +505,7 @@ class Agent:
             try:
                 await self.messenger.notify(
                     comm.source_agent,
-                    f"[Delegate {task_id}] {receipt}",
+                    receipt,
                     task_id=task_id,
                     kind="delegate_receipt",
                 )

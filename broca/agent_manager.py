@@ -363,7 +363,6 @@ class DefaultAgentFactory(AgentFactoryABC):
         now = datetime.now()
         lines = [
             f"System: {platform.system()}",
-            f"Date: {now.strftime('%Y-%m-%d')}",
             f"Workspace: {config.workspace}",
         ]
 

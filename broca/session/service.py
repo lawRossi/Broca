@@ -7,10 +7,11 @@ Service类实现模块
 
 import json
 import uuid
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, Generic, List, Optional, Tuple, Type, TypeVar
+from typing import Any, Dict, Generic, List, Optional, Sequence, Tuple, Type, TypeVar
 
-from sqlalchemy import String, cast, desc, func, or_, select, text
+from sqlalchemy import String, case, cast, desc, func, or_, select, text
 from sqlalchemy import update as sql_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -255,6 +256,135 @@ class SessionService(BaseService[Session]):
             session_id,
             finished_at=datetime.now(timezone.utc),
         )
+
+
+def _empty_turn_stats() -> Dict[str, Any]:
+    """Turn 摘要 stats 的默认结构。
+
+    字段集合与历史 get_turn_stats 保持一致；`_last_agent_msg_id` 属于解析过程
+    的中间键，由 `_apply_content_messages` 动态添加，不会出现在默认值里。
+    """
+    return {
+        "is_reverted": True,
+        "user_message": None,
+        "user_messages": [],
+        "user_messages_from_agent": [],
+        "total_steps": 0,
+        "tool_call_stats": [],
+        "current_file_path": None,
+        "current_todo_list": [],
+        "final_response": "",
+        "last_message_id": None,
+        "changed_files": {},
+        "user_files": [],
+    }
+
+
+def _apply_content_messages(stats: Dict[str, Any], messages: List[Message]) -> None:
+    """把需要解析 JSON data 的消息合并进 stats（原地修改）。
+
+    本函数逐行照搬历史 get_turn_stats 中的 Python 解析逻辑，供单 turn 与整页
+    批量摘要共用，确保两者逐字段等价。
+    """
+    for m in messages:
+        if m.message_type == MessageType.USER_MESSAGE:
+            # Skip tool-injected internal messages (e.g., read_image)
+            if m.data and m.data.get("tool_injected"):
+                continue
+            data = m.data or {}
+            from_agent = bool(data.get("from_agent"))
+            # Texts this message contributes; at most one, but kept as a list so the
+            # author flags stay index-aligned with `user_messages`.
+            texts: list[str] = []
+
+            raw_input = data.get("raw_input")
+            if raw_input is not None:
+                texts.append(str(raw_input))
+            else:
+                raw = data.get("content")
+                if raw:
+                    try:
+                        parsed = json.loads(raw) if isinstance(raw, str) else raw
+                        if isinstance(parsed, dict):
+                            content = parsed.get("content")
+                            if isinstance(content, list):
+                                # multimodal: extract text parts
+                                content = "".join(
+                                    p.get("text", "")
+                                    for p in content
+                                    if isinstance(p, dict) and p.get("type") == "text"
+                                )
+                            texts.append(str(content) if content else str(parsed))
+                        else:
+                            texts.append(str(parsed))
+                    except (json.JSONDecodeError, TypeError):
+                        texts.append(str(raw))
+
+            stats["user_messages"].extend(texts)
+            stats["user_messages_from_agent"].extend([from_agent] * len(texts))
+
+            # 提取用户附件（图片/文件）— extend across all messages
+            files = m.data.get("files") if m.data else None
+            if files and isinstance(files, list) and len(files) > 0:
+                stats["user_files"].extend(files)
+
+        elif m.message_type == MessageType.TOOL_CALL:
+            tool_name = m.data.get("tool_name") if m.data else None
+            if tool_name in ("read_file", "edit_file", "write_file"):
+                args = m.data.get("arguments")
+                if args:
+                    try:
+                        parsed = json.loads(args) if isinstance(args, str) else args
+                        if isinstance(parsed, dict) and parsed.get("path"):
+                            stats["current_file_path"] = parsed["path"]
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+            if tool_name == "todo_management":
+                if not (m.data and m.data.get("status") == "error"):
+                    args = m.data.get("arguments") if m.data else None
+                    if args:
+                        try:
+                            parsed = json.loads(args) if isinstance(args, str) else args
+                            if isinstance(parsed, dict) and parsed.get("todos"):
+                                stats["current_todo_list"] = parsed["todos"]
+                        except (json.JSONDecodeError, TypeError):
+                            pass
+
+        elif m.message_type == MessageType.TURN_END:
+            if m.data and "changed_files" in m.data:
+                stats["changed_files"] = m.data["changed_files"]
+
+        elif m.message_type == MessageType.AGENT_RESPONSE:
+            content = m.data.get("content") if m.data else None
+            if content:
+                try:
+                    parsed = json.loads(content)
+                    if isinstance(parsed, dict) and parsed.get("content"):
+                        is_new_message = stats.get("_last_agent_msg_id") and stats["_last_agent_msg_id"] != m.message_id
+                        if is_new_message:
+                            stats["final_response"] = parsed["content"]
+                        else:
+                            stats["final_response"] += parsed["content"]
+                        stats["_last_agent_msg_id"] = m.message_id
+                except (json.JSONDecodeError, TypeError):
+                    is_new_message = stats.get("_last_agent_msg_id") and stats["_last_agent_msg_id"] != m.message_id
+                    if is_new_message:
+                        stats["final_response"] = str(content)
+                    else:
+                        stats["final_response"] += str(content)
+                    stats["_last_agent_msg_id"] = m.message_id
+
+    # Backward compatibility: user_message = first user message
+    stats["user_message"] = stats["user_messages"][0] if stats["user_messages"] else None
+
+
+@dataclass
+class TurnSummaryBundle:
+    """单个 turn 的摘要：起止时间 + stats 字典。"""
+
+    start_time: Optional[datetime] = None
+    end_time: Optional[datetime] = None
+    stats: Dict[str, Any] = field(default_factory=_empty_turn_stats)
 
 
 class TurnService(BaseService[Turn]):
@@ -552,196 +682,174 @@ class TurnService(BaseService[Turn]):
                 end_time = m.timestamp
         return start_time, end_time
 
-    async def get_turn_stats(self, turn_id: str) -> Dict[str, Any]:
-        """获取指定 turn 的统计信息（SQL 聚合优化版）
+    async def get_turn_page_summaries(
+        self, turn_ids: Sequence[str]
+    ) -> Dict[str, TurnSummaryBundle]:
+        """整页批量获取 turn 摘要（起止时间 + stats），SQL 次数与 turn 数无关。
 
-        使用 SQL 聚合查询获取可统计部分（total_steps, tool_call_stats, is_reverted），
-        仅对需要解析 JSON data 字段的消息类型做最小化加载。
-
-        返回：
-            is_reverted: 该 turn 的所有消息是否都已撤销
-            user_message: 用户问题原文或 None
-            total_steps: step_start 消息数量
-            tool_call_stats: [{tool_name, count}, ...]
-            current_file_path: 最后一个 read_file/edit_file/write_file 的 path
-            current_todo_list: [{name, status}, ...] 或空列表
-            final_response: 拼接后的 agent_response 内容
+        所有查询复用同一个 DB session；对每个传入的 turn_id 都返回一个 bundle，
+        即使该 turn 没有任何消息（此时返回全默认 stats）。
         """
-        from broca.session.database import db_manager
         from broca.session.models import Message as MsgModel
 
-        stats: Dict[str, Any] = {
-            "is_reverted": True,
-            "user_message": None,
-            "user_messages": [],
-            "total_steps": 0,
-            "tool_call_stats": [],
-            "current_file_path": None,
-            "current_todo_list": [],
-            "final_response": "",
-            "last_message_id": None,
-            "changed_files": {},
-            "user_files": [],
+        ids = list(dict.fromkeys(turn_ids))  # 去重且保序
+        if not ids:
+            return {}
+
+        bundles: Dict[str, TurnSummaryBundle] = {
+            turn_id: TurnSummaryBundle() for turn_id in ids
         }
 
-        async with db_manager.get_session() as session:
-            # 1. SQL 聚合：total_steps
-            total_steps = (
-                await session.execute(
-                    select(func.count(MsgModel.message_id))
-                    .where(MsgModel.turn_id == turn_id)
-                    .where(MsgModel.message_type == MessageType.STEP_START)
-                    .where(MsgModel.reverted == False)  # noqa: E712
-                )
-            ).scalar() or 0
-            stats["total_steps"] = total_steps
+        content_types = [
+            MessageType.USER_MESSAGE,
+            MessageType.AGENT_RESPONSE,
+            MessageType.TURN_END,
+            MessageType.TOOL_CALL,
+        ]
 
-            # 2. SQL 聚合：tool_call_stats (GROUP BY tool_name via json_extract)
+        async with db_manager.get_session() as session:
+            # 1. TURN_START / TURN_END 时间（不过滤 reverted，保持 get_turn_time_range 语义）。
+            # 旧实现按 timestamp asc 遍历、同类消息后者覆盖前者；这里按同样顺序遍历赋值。
+            time_rows = (
+                await session.execute(
+                    select(
+                        MsgModel.turn_id,
+                        MsgModel.message_type,
+                        MsgModel.timestamp,
+                    )
+                    .where(MsgModel.turn_id.in_(ids))
+                    .where(
+                        MsgModel.message_type.in_(
+                            [MessageType.TURN_START, MessageType.TURN_END]
+                        )
+                    )
+                    .order_by(MsgModel.timestamp.asc())
+                )
+            ).all()
+            for turn_id, message_type, timestamp in time_rows:
+                bundle = bundles.get(turn_id)
+                if bundle is None:
+                    continue
+                if message_type == MessageType.TURN_START:
+                    bundle.start_time = timestamp
+                elif message_type == MessageType.TURN_END:
+                    bundle.end_time = timestamp
+
+            # 2. 非撤销消息数（is_reverted）+ STEP_START 数（total_steps），单条聚合 SQL
+            count_rows = (
+                await session.execute(
+                    select(
+                        MsgModel.turn_id,
+                        func.count(MsgModel.message_id),
+                        func.sum(
+                            case(
+                                (MsgModel.message_type == MessageType.STEP_START, 1),
+                                else_=0,
+                            )
+                        ),
+                    )
+                    .where(MsgModel.turn_id.in_(ids))
+                    .where(MsgModel.reverted == False)  # noqa: E712
+                    .group_by(MsgModel.turn_id)
+                )
+            ).all()
+            for turn_id, active_count, step_count in count_rows:
+                bundle = bundles.get(turn_id)
+                if bundle is None:
+                    continue
+                bundle.stats["is_reverted"] = (active_count or 0) == 0
+                bundle.stats["total_steps"] = int(step_count or 0)
+
+            # 3. tool_call_stats：按 (turn_id, tool_name) 分组，逐 turn 按 count 降序
             tool_rows = (
                 await session.execute(
                     select(
+                        MsgModel.turn_id,
                         func.json_extract(MsgModel.data, "$.tool_name"),
                         func.count(MsgModel.message_id),
                     )
-                    .where(MsgModel.turn_id == turn_id)
+                    .where(MsgModel.turn_id.in_(ids))
                     .where(MsgModel.message_type == MessageType.TOOL_CALL)
                     .where(MsgModel.reverted == False)  # noqa: E712
-                    .group_by(func.json_extract(MsgModel.data, "$.tool_name"))
-                )
-            ).all()
-            stats["tool_call_stats"] = [
-                {"tool_name": row[0], "count": row[1]}
-                for row in sorted(tool_rows, key=lambda x: -x[1])
-                if row[0]
-            ]
-
-            # 3. SQL：is_reverted 和 last_message_id
-            active_count = (
-                await session.execute(
-                    select(func.count(MsgModel.message_id))
-                    .where(MsgModel.turn_id == turn_id)
-                    .where(MsgModel.reverted == False)  # noqa: E712
-                )
-            ).scalar() or 0
-            stats["is_reverted"] = active_count == 0
-
-            last_msg_id = (
-                await session.execute(
-                    select(MsgModel.message_id)
-                    .where(MsgModel.turn_id == turn_id)
-                    .where(MsgModel.reverted == False)  # noqa: E712
-                    .order_by(MsgModel.sequence_number.desc())
-                    .limit(1)
-                )
-            ).scalar_one_or_none()
-            stats["last_message_id"] = last_msg_id
-
-            # 4. 仅加载需要解析 JSON data 的消息（最小化 Python 处理）
-            content_types = [
-                MessageType.USER_MESSAGE,
-                MessageType.AGENT_RESPONSE,
-                MessageType.TURN_END,
-                MessageType.TOOL_CALL,
-            ]
-            content_messages = list(
-                (
-                    await session.execute(
-                        select(MsgModel)
-                        .where(MsgModel.turn_id == turn_id)
-                        .where(MsgModel.reverted == False)  # noqa: E712
-                        .where(MsgModel.message_type.in_(content_types))
-                        .order_by(MsgModel.sequence_number)
+                    .group_by(
+                        MsgModel.turn_id,
+                        func.json_extract(MsgModel.data, "$.tool_name"),
                     )
                 )
-                .scalars()
-                .all()
-            )
-
-        # 5. Python 解析（仅对需要的消息）
-        for m in content_messages:
-            if m.message_type == MessageType.USER_MESSAGE:
-                # Skip tool-injected internal messages (e.g., read_image)
-                if m.data and m.data.get("tool_injected"):
+            ).all()
+            tools_by_turn: Dict[str, List[Tuple[Any, int]]] = {}
+            for turn_id, tool_name, count in tool_rows:
+                tools_by_turn.setdefault(turn_id, []).append((tool_name, count))
+            for turn_id, rows in tools_by_turn.items():
+                bundle = bundles.get(turn_id)
+                if bundle is None:
                     continue
-                # Accumulate all user messages
-                raw_input = m.data.get("raw_input") if m.data else None
-                if raw_input is not None:
-                    stats["user_messages"].append(str(raw_input))
-                else:
-                    raw = m.data.get("content") if m.data else None
-                    if raw:
-                        try:
-                            parsed = json.loads(raw) if isinstance(raw, str) else raw
-                            if isinstance(parsed, dict):
-                                content = parsed.get("content")
-                                if isinstance(content, list):
-                                    # multimodal: extract text parts
-                                    content = "".join(
-                                        p.get("text", "")
-                                        for p in content
-                                        if isinstance(p, dict) and p.get("type") == "text"
-                                    )
-                                stats["user_messages"].append(str(content) if content else str(parsed))
-                            else:
-                                stats["user_messages"].append(str(parsed))
-                        except (json.JSONDecodeError, TypeError):
-                            stats["user_messages"].append(str(raw))
+                bundle.stats["tool_call_stats"] = [
+                    {"tool_name": name, "count": count}
+                    for name, count in sorted(rows, key=lambda x: -x[1])
+                    if name
+                ]
 
-                # 提取用户附件（图片/文件）— extend across all messages
-                files = m.data.get("files") if m.data else None
-                if files and isinstance(files, list) and len(files) > 0:
-                    stats["user_files"].extend(files)
+            # 4. last_message_id：每个 turn 最后一条未撤销消息的 message_id
+            ranked = (
+                select(
+                    MsgModel.turn_id.label("turn_id"),
+                    MsgModel.message_id.label("message_id"),
+                    func.row_number()
+                    .over(
+                        partition_by=MsgModel.turn_id,
+                        order_by=MsgModel.sequence_number.desc(),
+                    )
+                    .label("rn"),
+                )
+                .where(MsgModel.turn_id.in_(ids))
+                .where(MsgModel.reverted == False)  # noqa: E712
+                .subquery()
+            )
+            last_rows = (
+                await session.execute(
+                    select(ranked.c.turn_id, ranked.c.message_id).where(
+                        ranked.c.rn == 1
+                    )
+                )
+            ).all()
+            for turn_id, message_id in last_rows:
+                bundle = bundles.get(turn_id)
+                if bundle is not None:
+                    bundle.stats["last_message_id"] = message_id
 
-            elif m.message_type == MessageType.TOOL_CALL:
-                tool_name = m.data.get("tool_name") if m.data else None
-                if tool_name in ("read_file", "edit_file", "write_file"):
-                    args = m.data.get("arguments")
-                    if args:
-                        try:
-                            parsed = json.loads(args) if isinstance(args, str) else args
-                            if isinstance(parsed, dict) and parsed.get("path"):
-                                stats["current_file_path"] = parsed["path"]
-                        except (json.JSONDecodeError, TypeError):
-                            pass
-                if tool_name == "todo_management":
-                    if not (m.data and m.data.get("status") == "error"):
-                        args = m.data.get("arguments") if m.data else None
-                        if args:
-                            try:
-                                parsed = json.loads(args) if isinstance(args, str) else args
-                                if isinstance(parsed, dict) and parsed.get("todos"):
-                                    stats["current_todo_list"] = parsed["todos"]
-                            except (json.JSONDecodeError, TypeError):
-                                pass
+            # 5. content_messages：一条 SQL 取整页待解析消息，按 turn_id 分组后共用一个解析函数
+            content_rows = (
+                await session.execute(
+                    select(MsgModel)
+                    .where(MsgModel.turn_id.in_(ids))
+                    .where(MsgModel.reverted == False)  # noqa: E712
+                    .where(MsgModel.message_type.in_(content_types))
+                    .order_by(MsgModel.turn_id, MsgModel.sequence_number)
+                )
+            ).scalars().all()
+            content_by_turn: Dict[str, List[Message]] = {}
+            for msg in content_rows:
+                content_by_turn.setdefault(msg.turn_id, []).append(msg)
+            for turn_id, messages in content_by_turn.items():
+                bundle = bundles.get(turn_id)
+                if bundle is not None:
+                    _apply_content_messages(bundle.stats, messages)
 
-            elif m.message_type == MessageType.TURN_END:
-                if m.data and "changed_files" in m.data:
-                    stats["changed_files"] = m.data["changed_files"]
+        # `_last_agent_msg_id` 是解析中间键，不得泄漏到 API 响应
+        for bundle in bundles.values():
+            bundle.stats.pop("_last_agent_msg_id", None)
 
-            elif m.message_type == MessageType.AGENT_RESPONSE:
-                content = m.data.get("content") if m.data else None
-                if content:
-                    try:
-                        parsed = json.loads(content)
-                        if isinstance(parsed, dict) and parsed.get("content"):
-                            is_new_message = stats.get("_last_agent_msg_id") and stats["_last_agent_msg_id"] != m.message_id
-                            if is_new_message:
-                                stats["final_response"] = parsed["content"]
-                            else:
-                                stats["final_response"] += parsed["content"]
-                            stats["_last_agent_msg_id"] = m.message_id
-                    except (json.JSONDecodeError, TypeError):
-                        is_new_message = stats.get("_last_agent_msg_id") and stats["_last_agent_msg_id"] != m.message_id
-                        if is_new_message:
-                            stats["final_response"] = str(content)
-                        else:
-                            stats["final_response"] += str(content)
-                        stats["_last_agent_msg_id"] = m.message_id
+        return bundles
 
-        # Backward compatibility: user_message = first user message
-        stats["user_message"] = stats["user_messages"][0] if stats["user_messages"] else None
+    async def get_turn_stats(self, turn_id: str) -> Dict[str, Any]:
+        """获取指定 turn 的统计信息（兼容入口，委托给整页批量摘要）。
 
-        return stats
+        返回字段集合与历史实现一致；`_last_agent_msg_id` 解析中间键不再返回。
+        """
+        bundles = await self.get_turn_page_summaries([turn_id])
+        bundle = bundles.get(turn_id)
+        return bundle.stats if bundle is not None else _empty_turn_stats()
 
     async def get_file_diff(self, session_id: str, turn_id: str, file_path: str) -> Optional[str]:
         """获取 turn 中指定文件的 unified diff

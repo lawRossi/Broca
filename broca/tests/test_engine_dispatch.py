@@ -183,7 +183,12 @@ async def test_step_messages_persisted_when_snapshot_tracking_on():
 
 
 @pytest.mark.asyncio
-async def test_step_start_not_persisted_without_snapshot_tracking():
+async def test_step_messages_persisted_without_snapshot_tracking():
+    """Step rows are the turn-card step counter's source of truth.
+
+    Sub-agents run with ``enable_snapshot_tracking=False``; gating persistence on
+    snapshots made their turns report 0 steps both live and after a refresh.
+    """
     engine = _engine([_llm_ok(), _llm_ok()])
     engine.config.enable_snapshot_tracking = False
     engine.config.workspace = "/tmp/ws"
@@ -193,9 +198,9 @@ async def test_step_start_not_persisted_without_snapshot_tracking():
     types = [
         c.kwargs["message_type"] for c in engine.session_manager.save_message.await_args_list
     ]
-    assert MessageType.STEP_START not in types
+    assert MessageType.STEP_START in types
     # STEP_END uses the same gate as STEP_START (review 1.1).
-    assert MessageType.STEP_END not in types
+    assert MessageType.STEP_END in types
 
 
 @pytest.mark.asyncio

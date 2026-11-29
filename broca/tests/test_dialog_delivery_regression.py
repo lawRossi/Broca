@@ -472,3 +472,68 @@ class TestRequestCarriesTurnId:
         gate.set()
         await asyncio.gather(inflight, flush_now)
         assert order == ["start:A", "end:A"]
+
+
+# ---------------------------------------------------------------------------
+# 4. 权限弹窗内容：只展示工具名，不重复展示工具参数
+# ---------------------------------------------------------------------------
+
+
+class TestToolPermissionMessageContent:
+    """权限弹窗文案回归：工具参数不再进入弹窗文案。
+
+    工具调用的参数在消息流/工具卡片里已经完整展示，权限弹窗只需要告诉用户
+    "哪个工具需要授权"，否则写文件类工具会把大段正文塞进弹窗。
+    """
+
+    @staticmethod
+    async def _ask(tool_name: str, arguments: str | None) -> dict:
+        from broca.permission_provider import DefaultPermissionProvider
+
+        provider = DefaultPermissionProvider()
+        comm = MagicMock()
+        comm.send_permission_request = AsyncMock()
+        session_manager = MagicMock()
+        session_manager.save_message = AsyncMock()
+        config = MagicMock()
+        config.workspace = None
+        config.execution_config = MagicMock(permission_request_timeout=0.05)
+
+        await provider.initialize(
+            communicator=comm,
+            session_manager=session_manager,
+            config=config,
+            agent_id="agent-1",
+            session_id="sess-1",
+        )
+        await provider.request_tool_permission(tool_name, arguments)
+        return comm.send_permission_request.await_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_message_names_tool_without_arguments(self):
+        """文案只含工具名（纯文本，无反引号）；参数（含敏感路径/正文）不得出现在弹窗里。"""
+        kwargs = await self._ask(
+            "write_file", '{"path": "/tmp/demo.txt", "content": "hello"}'
+        )
+
+        assert kwargs["request_type"] == "tool"
+        assert kwargs["message"] == "工具 write_file 需要你授权。"
+        assert "`" not in kwargs["message"]  # 弹窗是纯文本渲染，不带 markdown 反引号
+        assert "参数" not in kwargs["message"]
+        assert "/tmp/demo.txt" not in kwargs["message"]
+        assert "hello" not in kwargs["message"]
+
+    @pytest.mark.asyncio
+    async def test_long_arguments_produce_identical_message(self):
+        """超长参数不再产生截断标记，文案与无参数时完全一致。"""
+        kwargs = await self._ask("bash", "x" * 900)
+
+        assert kwargs["message"] == "工具 bash 需要你授权。"
+        assert "truncated" not in kwargs["message"]
+        assert "xxxxx" not in kwargs["message"]
+
+    @pytest.mark.asyncio
+    async def test_missing_arguments_still_yields_same_message(self):
+        kwargs = await self._ask("read_file", None)
+
+        assert kwargs["message"] == "工具 read_file 需要你授权。"

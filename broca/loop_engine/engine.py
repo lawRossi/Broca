@@ -494,7 +494,14 @@ class DefaultLoopEngine(LoopEngine):
                         subscription=self.session_id,
                         data={
                             "content": message.data.get("content", ""),
-                            "raw_input": user_message.get("raw_input", ""),
+                            # Never broadcast ``None``: the front-end renders
+                            # ``String(null)`` as "null" (see messagesSlice /
+                            # turnUserMessages.extractUserMessageText).  Fall back to
+                            # the rendered text so live and history views agree.
+                            "raw_input": user_message.get("raw_input") or "",
+                            # Lets the turn card keep agent-sourced injections in the
+                            # "来自 Agent" pane instead of mislabelling them as human input.
+                            "from_agent": message_data.get("from_agent", False),
                         },
                     )
                     await self.communicator.send_message(broadcast_msg)
@@ -795,13 +802,23 @@ class DefaultLoopEngine(LoopEngine):
         return True
 
     async def _persist_step_start(self, step_ctx: StepContext) -> bool:
-        """Persist the STEP_START row (undo/redo depends on it).
+        """Persist the STEP_START row.
 
-        Legacy wrote it only when snapshot tracking was active; keep that gate.
+        Two independent consumers depend on this row:
+
+        * undo/redo (a STEP_START/STEP_END pair delimits a step), and
+        * the turn-card "步骤" counter — the front-end `totalSteps` comes from the
+          live ``step_start`` broadcast, and history (`GET /session/{id}/turns`)
+          reconstructs it by counting ``STEP_START`` rows.
+
+        It must therefore **not** be gated on snapshot tracking: sub-agents run
+        with ``enable_snapshot_tracking=False`` (they share the main agent's git
+        worktree), and gating here made every agent-initiated turn show "0 steps"
+        both live and after a refresh.  When tracking is off, ``snapshot_hash`` is
+        simply empty and the row carries no patch — which undo/redo already
+        tolerates (it only replays patches that exist).
         """
-        if not getattr(self.config, "enable_snapshot_tracking", True):
-            return False
-        if not getattr(self.config, "workspace", None):
+        if not step_ctx.step_id:
             return False
         return await self._save_step_message(
             MessageProtocol.create_step_start(
@@ -812,12 +829,10 @@ class DefaultLoopEngine(LoopEngine):
     async def _persist_step_end(self, step_ctx: StepContext) -> bool:
         """Persist the STEP_END row.
 
-        Uses the same gates as ``_persist_step_start`` so that a STEP_END
-        is never written without a matching STEP_START (review 1.1).
+        Shares ``_persist_step_start``'s (now snapshot-independent) gate so that a
+        STEP_END is never written without a matching STEP_START (review 1.1).
         """
-        if not getattr(self.config, "enable_snapshot_tracking", True):
-            return False
-        if not getattr(self.config, "workspace", None):
+        if not step_ctx.step_id:
             return False
         return await self._save_step_message(
             MessageProtocol.create_step_end(
