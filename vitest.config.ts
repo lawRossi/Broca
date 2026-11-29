@@ -33,9 +33,9 @@ const vscodeStubPlugin = {
     if (id !== VSCODE_STUB_ID) return undefined
     return `
 const calls = (globalThis.__vscodeHostCalls = globalThis.__vscodeHostCalls || [])
-const state = (globalThis.__vscodeHostState = globalThis.__vscodeHostState || { config: {}, quickPick: undefined, input: [], commands: {}, warningAnswer: undefined, openDialog: [], treeViewVisible: false, treeVisibilityListeners: [], infoAnswer: undefined })
+const state = (globalThis.__vscodeHostState = globalThis.__vscodeHostState || { config: {}, quickPick: undefined, input: [], commands: {}, warningAnswer: undefined, openDialog: [], treeViewVisible: false, treeVisibilityListeners: [], infoAnswer: undefined, webviewPanels: [], windowStateListeners: [], configListeners: [] })
 const record = (name, args) => { calls.push([name, ...args]) }
-export const __reset = () => { calls.length = 0; state.config = {}; state.input = []; state.quickPick = undefined; state.commands = {}; state.warningAnswer = undefined; state.openDialog = []; state.treeViewVisible = false; state.treeVisibilityListeners = []; state.infoAnswer = undefined }
+export const __reset = () => { calls.length = 0; state.config = {}; state.input = []; state.quickPick = undefined; state.commands = {}; state.warningAnswer = undefined; state.openDialog = []; state.treeViewVisible = false; state.treeVisibilityListeners = []; state.infoAnswer = undefined; state.webviewPanels = []; state.windowStateListeners = []; state.configListeners = [] }
 export const __state = state
 export const __calls = calls
 export class EventEmitter {
@@ -105,6 +105,48 @@ export const window = {
   createTextEditorDecorationType: () => disposable(),
   registerWebviewViewProvider: (id, provider) => { record('registerWebviewViewProvider', [id, provider]); return disposable() },
   registerTreeDataProvider: (id, provider) => { record('registerTreeDataProvider', [id, provider]); return disposable() },
+  /**
+   * Webview panels (chat / settings / crew / create-session).
+   *
+   * The returned object is a *behavioural* fake, not a bare spy: dispose() fires
+   * onDidDispose listeners like the real host does, __setVisible() fires
+   * onDidChangeViewState, and webview.postMessage records into panel.posted so
+   * tests can assert the downlink payloads.
+   */
+  createWebviewPanel: (viewType, title, viewColumn, options) => {
+    record('createWebviewPanel', [viewType, title, viewColumn, options])
+    const panel = {
+      viewType, title, viewColumn, options, visible: true, active: true, disposed: false,
+      posted: [], msgListeners: [], disposeListeners: [], viewStateListeners: [],
+      webview: {
+        html: '', cspSource: 'vscode-webview://stub', options,
+        posted: [],
+        postMessage: async (message) => { panel.webview.posted.push(message); return true },
+        onDidReceiveMessage: (listener) => { panel.msgListeners.push(listener); return { dispose: () => { panel.msgListeners = panel.msgListeners.filter((l) => l !== listener) } } },
+        asWebviewUri: (uri) => ({ ...uri, toString: () => 'vscode-webview://stub/' + (uri.path ?? uri.fsPath ?? '') }),
+        getState: () => undefined,
+        setState: async () => {},
+      },
+      onDidDispose: (listener) => { panel.disposeListeners.push(listener); return { dispose: () => { panel.disposeListeners = panel.disposeListeners.filter((l) => l !== listener) } } },
+      onDidChangeViewState: (listener) => { panel.viewStateListeners.push(listener); return { dispose: () => { panel.viewStateListeners = panel.viewStateListeners.filter((l) => l !== listener) } } },
+      reveal: () => { record('webview.reveal', [viewType, title]) },
+      dispose: () => {
+        if (panel.disposed) return
+        panel.disposed = true
+        record('webview.dispose', [viewType, title])
+        for (const listener of [...panel.disposeListeners]) listener({ webviewPanel: panel })
+      },
+      /** Test helper: deliver a message from the webview to the host. */
+      __emitMessage: async (message) => { for (const listener of [...panel.msgListeners]) await listener(message) },
+      /** Test helper: simulate the user switching to / away from the panel's tab. */
+      __setVisible: (visible) => { panel.visible = visible; for (const listener of [...panel.viewStateListeners]) listener({ webviewPanel: panel }) },
+    }
+    state.webviewPanels.push(panel)
+    return panel
+  },
+  /** Test helper: simulate Alt+Tab between VS Code and another app. */
+  onDidChangeWindowState: (listener) => { state.windowStateListeners.push(listener); return disposable() },
+  __setWindowFocused: (focused) => { for (const listener of [...state.windowStateListeners]) listener({ focused }) },
   activeTextEditor: undefined,
   visibleTextEditors: [],
   terminals: [],
@@ -118,7 +160,9 @@ export const workspace = {
     inspect: (key) => ({ key: section + '.' + key, globalValue: state.config[section + '.' + key], workspaceValue: undefined, workspaceFolderValue: undefined, defaultValue: undefined }),
     update: async (key, value) => { state.config[key] = value; state.config[section + '.' + key] = value; record('config.update', [key, value]) },
   }),
-  onDidChangeConfiguration: () => disposable(),
+  onDidChangeConfiguration: (listener) => { state.configListeners.push(listener); return disposable() },
+  /** Test helper: fire a workspace.onDidChangeConfiguration event for a section. */
+  __fireConfigChange: (section) => { for (const listener of [...state.configListeners]) listener({ affectsConfiguration: (s) => s === section || s.startsWith(section + '.') }) },
   onDidChangeWorkspaceFolders: () => disposable(),
   onDidSaveTextDocument: () => disposable(),
   openTextDocument: async (uri) => ({ uri, getText: () => '', fileName: uri.fsPath ?? String(uri) }),

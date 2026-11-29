@@ -161,7 +161,8 @@ describe('chat message list regressions (vs main)', () => {
     expect(done.text()).not.toContain('/repo/a.ts')
   })
 
-  it('mobile: compact card spacing + two-row header keep the agent name readable', () => {    const base = process.cwd().endsWith('packages/features')
+  it('mobile: compact card spacing + two-row header keep the agent name readable', () => {
+    const base = process.cwd().endsWith('packages/features')
       ? process.cwd()
       : resolve(process.cwd(), 'packages/features')
     const cardSource = readFileSync(resolve(base, 'src/components/message/TurnCard.vue'), 'utf8')

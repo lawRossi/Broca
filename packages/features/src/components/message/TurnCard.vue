@@ -183,11 +183,7 @@ const showChangedFiles = computed(() => {
   return Boolean(files && (files.totalAdded > 0 || files.totalDeleted > 0 || files.totalModified > 0))
 })
 const hasToolExecution = computed(
-  () =>
-    showToolStats.value ||
-    Boolean(currentToolText.value) ||
-    showTodoList.value ||
-    showChangedFiles.value,
+  () => showToolStats.value || Boolean(currentToolText.value) || showTodoList.value || showChangedFiles.value,
 )
 
 // ====== Changed files: one expansion state (counts row ⇄ grouped list) ======

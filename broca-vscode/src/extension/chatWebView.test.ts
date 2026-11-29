@@ -1,0 +1,332 @@
+/**
+ * 聊天 webview 管理器（`chatWebView.ts`）。
+ *
+ * 这里锁定的是**跨端产品契约**，不是实现细节：
+ *  - 面板 ↔ 会话 1:1：同一会话重复打开只能 reveal；在面板里切会话必须「新开目标面板 →
+ *    关掉旧面板」，否则旧会话的 socket / 轮询 / 历史都会残留；
+ *  - 离开页面超过 1 分钟再回来才自动刷新（切 VS Code 标签页、Alt+Tab 都算离开），
+ *    没离开过或者离开未超时都不许刷；
+ *  - 主题的唯一持久副本是 `broca.theme`，配置一变所有存活面板一起切；
+ *  - 注入 webview 的 HTML 必须带 CSP，且 token / sessionId 走不可执行的 JSON 脚本块。
+ *
+ * `vscode` 由 vitest.config.ts 里的虚拟模块提供（面板是行为化的假对象：
+ * `dispose()` 真的会触发 `onDidDispose`、`__setVisible()` 真的会触发
+ * `onDidChangeViewState`），所以下面断言的都是宿主侧可观察行为。
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import * as nodeFs from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as vscode from 'vscode'
+
+const { ChatWebViewManager } = await import('./chatWebView.ts')
+const { ApiClient } = await import('./api.ts')
+const { SocketClient } = await import('./socket.ts')
+
+type DownlinkMessage = { type: string; payload?: Record<string, unknown> }
+
+interface FakePanel {
+  viewType: string
+  title: string
+  viewColumn: unknown
+  visible: boolean
+  disposed: boolean
+  webview: { html: string; posted: DownlinkMessage[] }
+  dispose(): void
+  __emitMessage(message: unknown): Promise<void>
+  __setVisible(visible: boolean): void
+}
+
+interface FakeHost {
+  __reset(): void
+  __calls: Array<[string, ...unknown[]]>
+  __state: { webviewPanels: FakePanel[] }
+  window: { __setWindowFocused(focused: boolean): void }
+  workspace: { __fireConfigChange(section: string): void }
+}
+
+const host = vscode as unknown as FakeHost
+
+/** 一份最小的「构建产物」：`getWebviewContent` 会替换 `./assets/*` 并注入 CSP/init-data。 */
+const BUILT_HTML = `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><title>broca</title></head>
+<body><div id="app"></div><script type="module" src="./assets/index.js"></script></body>
+</html>`
+
+let extensionRoot = ''
+let extensionUri: vscode.Uri
+
+beforeAll(() => {
+  extensionRoot = mkdtempSync(join(tmpdir(), 'broca-chatwebview-'))
+  mkdirSync(join(extensionRoot, 'dist', 'webview'), { recursive: true })
+  for (const file of ['index.html', 'config.html', 'crew.html']) {
+    writeFileSync(join(extensionRoot, 'dist', 'webview', file), BUILT_HTML)
+  }
+  extensionUri = vscode.Uri.file(extensionRoot)
+
+  // `getWebviewContent()` 用 `require('fs')` 读构建产物 —— 扩展宿主里有 `require`，
+  // 纯 ESM 的测试进程里没有，所以补一个等价的只读实现（读上面的临时 fixture）。
+  ;(globalThis as unknown as { require: (id: string) => unknown }).require = (id: string) =>
+    id === 'fs' ? nodeFs : undefined
+})
+
+afterAll(() => {
+  if (extensionRoot) rmSync(extensionRoot, { recursive: true, force: true })
+})
+
+const makeConfig = (overrides: Record<string, unknown> = {}) =>
+  ({
+    theme: 'dark',
+    // 故意用不可解析的假后端：本文件只测宿主侧行为，任何真实 HTTP 都说明测试写错了。
+    serverUrl: 'http://backend.test',
+    get: (key: string) => (key === 'wsUrl' ? 'ws://backend.test' : 'http://backend.test'),
+    getAll: () => ({ serverUrl: 'http://backend.test' }),
+    setAll: async () => {},
+    ...overrides,
+  }) as never
+
+const makeContext = () =>
+  ({
+    extensionUri,
+    globalState: { get: () => undefined, update: async () => {} },
+    subscriptions: [],
+  }) as unknown as vscode.ExtensionContext
+
+const createManager = (config = makeConfig()) => {
+  const auth = { token: 'token-123', reconfigure: vi.fn() }
+  return new ChatWebViewManager(makeContext(), auth as never, config, undefined)
+}
+
+/** 会话标题由 `description` 决定：断言面板标题时用它区分不同会话。 */
+const sessionFor = (sessionId: string, category = 'normal') => ({
+  session_id: sessionId,
+  description: `S ${sessionId}`,
+  category,
+})
+
+const panels = () => host.__state.webviewPanels
+const refreshed = (panel: FakePanel) =>
+  panel.webview.posted.filter((message) => message.type === 'refreshSession').length
+
+beforeEach(() => {
+  host.__reset()
+  vi.spyOn(ApiClient.prototype, 'getSession').mockImplementation(
+    async (sessionId: string) => sessionFor(sessionId) as never,
+  )
+  vi.spyOn(ApiClient.prototype, 'getRunnerStatus').mockResolvedValue({ status: 'alive' } as never)
+  vi.spyOn(SocketClient.prototype, 'connect').mockResolvedValue(undefined as never)
+  vi.spyOn(SocketClient.prototype, 'subscribe').mockResolvedValue((async () => {}) as never)
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  host.__reset()
+})
+
+describe('ChatWebViewManager — panel lifecycle', () => {
+  it('opens one panel per session with CSP and non-executable init data', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1', 'exec-9')
+
+    expect(panels()).toHaveLength(1)
+    const panel = panels()[0]
+    expect(panel.viewType).toBe('broca.chat')
+    expect(panel.title).toBe('Broca: S sess-1')
+
+    const html = panel.webview.html
+    // CSP 必须存在，且相对资源路径已换成 webview URI（否则 webview 里加载不到脚本）
+    expect(html).toContain("default-src 'none'")
+    expect(html).toContain('vscode-webview://stub/')
+    expect(html).not.toContain('src="./assets/')
+
+    // token / sessionId 走 application/json 脚本块，不能是可执行 JS
+    const initJson = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(html)
+    expect(initJson).not.toBeNull()
+    expect(JSON.parse(initJson![1])).toMatchObject({
+      sessionId: 'sess-1',
+      token: 'token-123',
+      category: 'normal',
+      executionId: 'exec-9',
+    })
+
+    expect(manager.hasOpenPanels()).toBe(true)
+  })
+
+  it('reveals the existing panel instead of opening a second one for the same session', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await manager.openChat('sess-1')
+
+    expect(panels()).toHaveLength(1)
+    expect(host.__calls.some(([name]) => name === 'webview.reveal')).toBe(true)
+  })
+
+  it('reports a notification and opens nothing when the session cannot be loaded', async () => {
+    vi.spyOn(ApiClient.prototype, 'getSession').mockRejectedValue(new Error('session 404'))
+    const manager = createManager()
+
+    await manager.openChat('ghost-session')
+
+    expect(panels()).toHaveLength(0)
+    expect(manager.hasOpenPanels()).toBe(false)
+    const notified = host.__calls.find(([name]) => name === 'showErrorMessage')
+    expect(notified?.[1]).toContain('打开聊天失败')
+  })
+
+  it('closing a session disposes its chat and crew panels but leaves others open', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await manager.openCrewPanel('sess-1')
+    await manager.openChat('sess-2')
+
+    manager.closeSessionPanel('sess-1')
+
+    const disposed = panels()
+      .filter((panel) => panel.disposed)
+      .map((panel) => panel.title)
+    expect(disposed).toEqual(['Broca: S sess-1', 'Broca: 编排管理 - S sess-1'])
+    expect(manager.hasOpenPanels()).toBe(true)
+  })
+
+  it('drops the panel from the open-panel bookkeeping when the user closes it', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+
+    panels()[0].dispose()
+
+    expect(manager.hasOpenPanels()).toBe(false)
+    expect(manager.focusMostRecentChatPanel()).toBe(false)
+  })
+})
+
+describe('ChatWebViewManager — session switching', () => {
+  it('opens the target session in a fresh panel and disposes the old one', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage({ type: 'sessionChanged', payload: { sessionId: 'sess-2' } })
+
+    const target = panels().find((panel) => panel.title === 'Broca: S sess-2')
+    expect(target).toBeDefined()
+    expect(oldPanel.disposed).toBe(true)
+    expect(manager.hasOpenPanels()).toBe(true)
+  })
+
+  it('focusMostRecentChatPanel reveals the most recently opened chat session', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await manager.openChat('sess-2')
+    await manager.openConfigPage() // 设置页不算「聊天页面」
+
+    expect(manager.focusMostRecentChatPanel()).toBe(true)
+    const reveal = host.__calls.filter(([name]) => name === 'webview.reveal').at(-1)
+    expect(reveal?.[2]).toBe('Broca: S sess-2')
+  })
+})
+
+describe('ChatWebViewManager — leave / return refresh', () => {
+  it('refreshes only when the user comes back after more than a minute away', async () => {
+    vi.useFakeTimers()
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const panel = panels()[0]
+
+    // 离开 30s 就回来：不刷新
+    panel.__setVisible(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    panel.__setVisible(true)
+    expect(refreshed(panel)).toBe(0)
+
+    // 离开 61s 才回来：刷新一次
+    panel.__setVisible(false)
+    await vi.advanceTimersByTimeAsync(61_000)
+    panel.__setVisible(true)
+    expect(refreshed(panel)).toBe(1)
+  })
+
+  it('refreshes on window focus only when the user is looking at the panel', async () => {
+    vi.useFakeTimers()
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const panel = panels()[0]
+
+    // 面板被切到后台：Alt+Tab 回 VS Code 不算「回到页面」，不刷新但保留离开记录
+    panel.__setVisible(false)
+    host.window.__setWindowFocused(false)
+    await vi.advanceTimersByTimeAsync(120_000)
+    host.window.__setWindowFocused(true)
+    expect(refreshed(panel)).toBe(0)
+
+    // 再回到该标签页时，因为离开已超时，刷新一次
+    panel.__setVisible(true)
+    expect(refreshed(panel)).toBe(1)
+  })
+
+  it('does not refresh when the window was never really away', async () => {
+    vi.useFakeTimers()
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const panel = panels()[0]
+
+    host.window.__setWindowFocused(true)
+
+    expect(refreshed(panel)).toBe(0)
+  })
+})
+
+describe('ChatWebViewManager — theme', () => {
+  it('broadcasts the persisted theme preference to every live panel', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await manager.openConfigPage()
+
+    host.workspace.__fireConfigChange('broca.theme')
+
+    for (const panel of panels()) {
+      const themed = panel.webview.posted.filter((message) => message.type === 'themeChanged')
+      expect(themed).toHaveLength(1)
+      expect(themed[0].payload).toMatchObject({ theme: 'dark' })
+    }
+  })
+
+  it('ignores configuration changes that are not the theme', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+
+    host.workspace.__fireConfigChange('broca.serverUrl')
+
+    expect(panels()[0].webview.posted.some((message) => message.type === 'themeChanged')).toBe(false)
+  })
+})
+
+describe('ChatWebViewManager — create-session dialog', () => {
+  it('reports the new session id together with its category', async () => {
+    vi.spyOn(ApiClient.prototype, 'createSession').mockResolvedValue({ session_id: 'new-1' } as never)
+    const onCreated = vi.fn()
+    const manager = createManager()
+
+    await manager.openCreateSessionDialog(onCreated)
+    const panel = panels().at(-1)!
+    await panel.__emitMessage({ type: 'createSession', payload: { category: 'agent-orchestration' } })
+
+    expect(onCreated).toHaveBeenCalledWith({ sessionId: 'new-1', category: 'agent-orchestration' })
+    expect(panel.disposed).toBe(true)
+    expect(host.__calls.some(([name]) => name === 'showInformationMessage')).toBe(true)
+    expect(manager.hasOpenPanels()).toBe(false)
+  })
+
+  it('falls back to the normal category when the webview omits it', async () => {
+    vi.spyOn(ApiClient.prototype, 'createSession').mockResolvedValue({ session_id: 'new-2' } as never)
+    const onCreated = vi.fn()
+    const manager = createManager()
+
+    await manager.openCreateSessionDialog(onCreated)
+    await panels().at(-1)!.__emitMessage({ type: 'createSession', payload: {} })
+
+    expect(onCreated).toHaveBeenCalledWith({ sessionId: 'new-2', category: 'normal' })
+  })
+})
