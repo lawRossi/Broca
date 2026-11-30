@@ -284,7 +284,8 @@ const matrixRows = restDescriptors.map((descriptor) => ({
 if (matrixRows.some((row) => row.uplink_mode === 'missing')) {
   throw new Error(`REST op 缺少上行模式声明: ${matrixRows.filter((row) => row.uplink_mode === 'missing').map((row) => row.op).join(', ')}`)
 }
-const UPLINK_EXPECTED = { channel: 42, passthrough: 27, httpOnly: 4 }
+// Phase 2 / Task 2.2：新增 listExtensions + setExtensionEnabled（均为 passthrough）
+const UPLINK_EXPECTED = { channel: 42, passthrough: 29, httpOnly: 4 }
 for (const [mode, expected] of Object.entries(UPLINK_EXPECTED)) {
   const actual = matrixRows.filter((row) => row.uplink_mode === mode).length
   if (actual !== expected) {
@@ -296,7 +297,7 @@ const matrixCsv = [csvRow(MATRIX_HEADER), ...matrixRows.map((row) => csvRow(MATR
 // ---------------------------------------------------------------------------
 // 自检：分母与评审记录的 71/129/40/35/1/3 对齐，任何偏差直接失败（避免静默漏行）
 // ---------------------------------------------------------------------------
-const EXPECTED = { rest: 73, channel: 132, event: 40, signal: 35, subscription: 1, type: 3 }
+const EXPECTED = { rest: 75, channel: 132, event: 40, signal: 35, subscription: 1, type: 3 }
 for (const [kind, expected] of Object.entries(EXPECTED)) {
   const actual = rows.filter((row) => row.kind === kind).length
   if (actual !== expected) {

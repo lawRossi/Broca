@@ -19,7 +19,6 @@ import { installGuideExample } from './plugin.example'
 import { createNavigation } from './navigation'
 import { createTestPlatform } from './stores/testPlatform.ts'
 import ChatWorkspace from './screens/ChatWorkspace.vue'
-import FilesScreen from './screens/FilesScreen.vue'
 
 const VSCODE_FLAGS: CapabilityFlags = {
   nativeAudio: true,
@@ -125,19 +124,7 @@ describe('createBrocaPlugin capability wiring (entry level)', () => {
     expect(wrapper.find('[data-testid="attach-button"]').exists()).toBe(false)
   })
 
-  it('gates the file picker on nativeFilePicker', () => {
-    const vscode = mount(FilesScreen, {
-      props: { files: [] },
-      global: { plugins: [pluginFor(VSCODE_FLAGS)] },
-    })
-    expect(vscode.find('[data-testid="file-picker"]').exists()).toBe(true)
-    expect(vscode.find('[data-testid="file-picker-hidden"]').exists()).toBe(false)
-
-    const web = mount(FilesScreen, {
-      props: { files: [] },
-      global: { plugins: [pluginFor(WEB_FLAGS)] },
-    })
-    expect(web.find('[data-testid="file-picker"]').exists()).toBe(false)
-    expect(web.find('[data-testid="file-picker-hidden"]').exists()).toBe(true)
-  })
+  // 「原生文件选择器能力位门禁」那条用例随文件预览页一起迁到
+  // `extensions/file-preview/src/frontend/capabilities.test.ts`（Task 3.5）：
+  // 文件页不再由 `packages/features` 提供，能力位门禁的断言跟着实现走。
 })

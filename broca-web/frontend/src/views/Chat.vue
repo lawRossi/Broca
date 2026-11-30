@@ -6,7 +6,6 @@ import {
   AgentQueryDialog,
   AgentSidebar,
   ChatInfoSidebar,
-  ChatSearchDialog,
   ChatWorkspace,
   DiffDialog,
   PermissionDialog,
@@ -53,12 +52,11 @@ const shell = useChatShell({
   session: currentSession,
   stats: undefined,
   autoScroll: true,
-  showFilesEntry: true,
   onNavigate,
   onPreviewFile,
 })
 /** 需要 `v-model` 的对话框可见性：解构出来才是可写的顶层 ref（Vue 只解包顶层 ref）。 */
-const { searchVisible: searchDialogVisible, diffVisible, agentConfigVisible } = shell
+const { diffVisible, agentConfigVisible } = shell
 
 const showOrchestrationBanner = computed(
   () => chatStore.isAgentOrchestration && (isOrchestrationExecuting.value || !chatStore.runnerAlive),
@@ -334,12 +332,8 @@ async function removeSession(sessionId: string): Promise<void> {
         />
       </template>
       <template #dialogs>
-        <ChatSearchDialog
-          v-model:visible="searchDialogVisible"
-          :session-id="chatStore.sessionId"
-          :agents="agentStore.agents"
-          :mobile="shell.isMobile"
-        />
+        <!-- 消息搜索弹窗由 `@broca/ext-message-search` 通过 `dialogs` 槽贡献
+             （Task 3.5 之后宿主不再内建）。`DiffDialog` 仍是共享组件。 -->
         <DiffDialog
           v-model="diffVisible"
           :session-id="chatStore.sessionId"

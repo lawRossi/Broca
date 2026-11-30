@@ -97,13 +97,13 @@ describe('REST operation registry', () => {
       return bindings.channel ? 'channel' : bindings.passthrough ? 'passthrough' : 'httpOnly'
     })
     expect(modes.filter((mode) => mode === 'channel')).toHaveLength(42)
-    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(27)
+    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(29)
     expect(modes.filter((mode) => mode === 'httpOnly')).toHaveLength(4)
     for (const name of ['login', 'getUserInfo', 'addUserInfo', 'localLogin'] as RestOpName[]) {
       expect(restUplinkName(name), `${name} is web-only`).toBeUndefined()
     }
     const uplinkOps = (Object.keys(restOperations) as RestOpName[]).filter((op) => restUplinkName(op) !== undefined)
-    expect(uplinkOps).toHaveLength(69)
+    expect(uplinkOps).toHaveLength(71)
     expect([...restUplinkNames].sort()).toEqual(uplinkOps.map((op) => restUplinkName(op) as string).sort())
     const channelKeys = Object.keys(webViewToExtensionChannels)
     for (const op of uplinkOps) {

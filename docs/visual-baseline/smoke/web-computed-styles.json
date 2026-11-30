@@ -1,0 +1,24 @@
+{
+  "open-files": {
+    "display": "flex",
+    "width": "31px",
+    "height": "28px",
+    "padding": "0px 4px",
+    "color": "rgb(144, 147, 153)",
+    "backgroundColor": "rgba(0, 0, 0, 0)",
+    "borderRadius": "4px"
+  },
+  "files-screen": {
+    "display": "flex",
+    "width": "1416px",
+    "padding": "0px",
+    "fontSize": "16px",
+    "gridTemplateColumns": "none"
+  },
+  "chat-search-dialog": {
+    "position": "static",
+    "width": "1024px",
+    "top": "auto",
+    "maxHeight": "720px"
+  }
+}

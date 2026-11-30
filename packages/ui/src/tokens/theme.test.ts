@@ -10,6 +10,7 @@ import {
   registerTheme,
   resetThemes,
   resolveThemeCss,
+  unregisterTheme,
 } from './theme.ts'
 import { TOKEN_NAMES, isTokenName, tokenVar } from './tokens.ts'
 
@@ -142,6 +143,59 @@ describe('CSS-driven themes', () => {
     const loaded = await importTheme(specifier)
     expect(loaded.id).toBe('plugin')
     expect(listThemes().map((theme) => theme.id)).toContain('plugin')
+  })
+})
+
+/**
+ * Extension-provided themes are revocable: deactivating an extension must leave no
+ * trace, including `[data-broca-theme]` pointing at a now-missing id.
+ */
+describe('unregisterTheme', () => {
+  beforeEach(() => resetThemes())
+
+  it('unregister_theme_in_use_falls_back_to_light', () => {
+    registerTheme({
+      id: 'ext-theme',
+      label: 'Ext',
+      css: ":root[data-broca-theme='ext-theme'] { --broca-color-primary: #010203; }",
+      colorScheme: 'dark',
+    })
+    applyTheme('ext-theme')
+    expect(currentTheme()).toBe('ext-theme')
+    expect(document.documentElement.getAttribute('data-broca-theme')).toBe('ext-theme')
+
+    unregisterTheme('ext-theme')
+
+    expect(currentTheme()).toBe('light')
+    expect(document.documentElement.getAttribute('data-broca-theme')).toBe('light')
+    expect(getTheme('ext-theme')).toBeUndefined()
+    expect(listThemes().map((theme) => theme.id)).not.toContain('ext-theme')
+    // The fallback theme is really applied, not just recorded as an id.
+    expect(document.documentElement.getAttribute('style')).toBeNull()
+  })
+
+  it('is idempotent and leaves an unrelated current theme untouched', () => {
+    expect(() => unregisterTheme('missing')).not.toThrow()
+    expect(() => unregisterTheme('missing')).not.toThrow()
+    expect(listThemes().map((theme) => theme.id)).toEqual(['light', 'dark', 'vscode-follow'])
+
+    registerTheme({ id: 'idle', label: 'Idle', css: ':root{}', colorScheme: 'light' })
+    applyTheme('dark')
+    unregisterTheme('idle')
+    unregisterTheme('idle')
+    expect(currentTheme()).toBe('dark')
+    expect(document.documentElement.getAttribute('data-broca-theme')).toBe('dark')
+    expect(listThemes().map((theme) => theme.id)).not.toContain('idle')
+  })
+
+  it('clears the attribute when the active fallback theme itself is removed', () => {
+    // No base theme is left to fall back to, so the document must not keep pointing
+    // at a deleted id.
+    applyTheme('light')
+    unregisterTheme('light')
+    expect(currentTheme()).toBeUndefined()
+    expect(document.documentElement.hasAttribute('data-broca-theme')).toBe(false)
+    expect(listThemes().map((theme) => theme.id)).not.toContain('light')
   })
 })
 

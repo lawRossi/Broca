@@ -21,7 +21,7 @@
  * timings goes to gitignored `test-results/visual-artifacts/` so the blocking gate
  * never dirties the working tree.
  */
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'playwright/test'
 import type { Page } from 'playwright/test'
@@ -289,6 +289,12 @@ test('smoke: default session landing + session drawer, create and delete work en
   await page.locator('[data-testid="chat-workspace"]').waitFor()
   await page.locator('[data-testid="open-session-drawer"]').click()
   await page.locator('[data-testid="session-remove"]').first().click()
+  // 删除是不可恢复操作：Phase 1 起走共享确认框（`UiConfirmHost`），确认后才发 DELETE。
+  // 这条断言曾经因为「点了就删」而漏掉了确认步骤 —— 真实页面上它会一直等不到请求。
+  const confirm = page.locator('.ui-confirm')
+  await expect(confirm).toBeVisible()
+  await expect(confirm).toContainText('Smoke session')
+  await page.locator('.ui-confirm__accept').click()
   await expect.poll(() => log.calls.filter((call) => call.includes('DELETE /api/session/')).length).toBe(1)
 
   // I02 — 旧书签 /sessions 同样落到会话页，绝不会是空白页。
@@ -705,6 +711,163 @@ test('smoke: theme switch from settings updates the document attribute (I14)', a
   expect(tokens.stored, 'theme choice persisted for the next first frame').toBe('dark')
   expect(tokens.bg).toBe('#0f172a')
   expect(errors, 'theme switch: console errors').toEqual([])
+})
+
+/**
+ * Task 3.6（Phase 3）— 三个功能搬进 `extensions/*` 之后，「像素不回退」的机器断言。
+ *
+ * 迁移把三处 DOM 换了爹：📂 从 `ChatWorkspace` 的花括号块变成
+ * `@broca/ext-file-preview` 通过 `header-actions` 槽贡献的组件；`/files` 整页从
+ * `views/Files.vue` 变成 `ExtensionScreenRoute.vue` → 扩展的 `FilesPage`；搜索弹窗从
+ * 共享 `components/dialog/` 变成 `@broca/ext-message-search` 的 `dialogs` 槽贡献。
+ * 三者都**可以**功能全对而样式悄悄变（父级选择器没了、scoped 样式没生效、槽位包了一层
+ * 容器），jsdom 不算级联也看不见 —— 只有真实浏览器 + 计算样式能拦。
+ *
+ * 基线 `docs/visual-baseline/smoke/web-computed-styles.json` 是**迁移前**主干的实测值
+ * （迁移期间不得重采，否则「与基线一致」会变成自我证明）。7 + 5 + 4 个属性逐字段 `toBe`。
+ */
+const COMPUTED_STYLE_BASELINE = JSON.parse(
+  readFileSync(
+    fileURLToPath(new URL('../../../../docs/visual-baseline/smoke/web-computed-styles.json', import.meta.url)),
+    'utf8',
+  ),
+) as Record<string, Record<string, string>>
+
+/** Baseline keys are camelCase (`backgroundColor`); `getComputedStyle` reads CSS names. */
+const cssName = (key: string): string => key.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)
+
+/** Read the pinned properties of `selector` off the real page. */
+async function computedStylesOf(page: Page, selector: string, keys: readonly string[]) {
+  return page.evaluate(
+    ({ selector, keys }) => {
+      const node = document.querySelector(selector)
+      if (!node) throw new Error(`missing element: ${selector}`)
+      const computed = getComputedStyle(node) as unknown as Record<string, string>
+      return Object.fromEntries(keys.map((key) => [key, computed[key]]))
+    },
+    { selector, keys },
+  )
+}
+
+test('smoke: files & search dialog computed styles', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+
+  const measured: Record<string, Record<string, string>> = {}
+
+  // ① 📂：现在由扩展贡献到 `header-actions` 槽，宿主同名 class 的 `:deep` 规则仍须命中。
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="chat-workspace"]').waitFor()
+  const filesEntry = page.locator('[data-testid="open-files"]')
+  await expect(filesEntry).toHaveCount(1)
+  await expect(filesEntry).toBeVisible()
+  measured['open-files'] = await computedStylesOf(
+    page,
+    '[data-testid="open-files"]',
+    Object.keys(COMPUTED_STYLE_BASELINE['open-files'] ?? {}),
+  )
+
+  // ② 搜索弹窗：宿主不再内建，必须由 `@broca/ext-message-search` 的 `dialogs` 槽渲染。
+  await page.locator('[data-testid="open-search"]').click()
+  const dialog = page.locator('[data-testid="chat-search-dialog"]')
+  await expect(dialog).toBeVisible()
+  measured['chat-search-dialog'] = await computedStylesOf(
+    page,
+    '[data-testid="chat-search-dialog"]',
+    Object.keys(COMPUTED_STYLE_BASELINE['chat-search-dialog'] ?? {}),
+  )
+  await page.locator('[data-testid="search-close"]').click()
+  await expect(dialog).toHaveCount(0)
+
+  // ③ 文件页整屏：`ExtensionScreenRoute` → `<ExtensionScreen>` → 扩展的 `FilesPage`。
+  await page.goto(`${ORIGIN}/files`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="files-screen"]').waitFor()
+  await expect(page.locator('[data-testid="extension-screen-missing"]')).toHaveCount(0)
+  measured['files-screen'] = await computedStylesOf(
+    page,
+    '[data-testid="files-screen"]',
+    Object.keys(COMPUTED_STYLE_BASELINE['files-screen'] ?? {}),
+  )
+
+  for (const [element, keys] of Object.entries(COMPUTED_STYLE_BASELINE)) {
+    const actual = measured[element] ?? {}
+    for (const [key, expected] of Object.entries(keys)) {
+      expect(actual[key], `${element} ${cssName(key)}`).toBe(expected)
+    }
+  }
+
+  interactions.push({ name: 'computed-styles-vs-baseline', result: measured })
+  expect(errors, 'computed styles: console errors').toEqual([])
+  await expect(page.locator('.ui-toast--error')).toHaveCount(0)
+})
+
+/**
+ * Task 3.6（Phase 3）— **唯一**能证明「root 贡献真的挂到了页面上」的证据。
+ *
+ * 单测只能证明 `registry.roots()` 里有一条记录；`<ExtensionOutlet />` 挂没挂、挂在了
+ * 遮挡层之下的正确位置、热键有没有绑上、overlay 会不会真的出现 —— 只有真实页面知道。
+ * 截屏在 headless 里靠 `canvas.captureStream()` 伪造一路 `MediaStream`：
+ * `captureDisplayFrame()` 走的是完全真实的 `video.srcObject` → canvas → `toBlob` 链路，
+ * 只是把「用户选窗口」这一步换成了合成画面。
+ */
+test('smoke: screenshot overlay', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.addInitScript(() => {
+    /**
+     * 400×300 的合成「屏幕」：Chromium 能从 canvas 直接产出一路可解码的 MediaStream。
+     *
+     * 两个坑（都已实测）：
+     *  1. canvas 必须在 `captureStream()` **之后**继续绘制才会产帧 —— 只画一次再
+     *     captureStream，video 的 `readyState` 永远是 0（`视频宽度为 0` → 截图逻辑报错）；
+     *  2. 所以用 rAF 循环画十几帧，然后停下（不画无限循环，省得空转）。
+     */
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getDisplayMedia: async () => {
+          const canvas = document.createElement('canvas')
+          canvas.width = 400
+          canvas.height = 300
+          const context = canvas.getContext('2d')
+          const stream = canvas.captureStream(30)
+          let painted = 0
+          const paint = (): void => {
+            context.fillStyle = '#1d4ed8'
+            context.fillRect(0, 0, 400, 300)
+            context.fillStyle = '#f8fafc'
+            context.fillRect(40, 40, 120, 60)
+            painted += 1
+            if (painted < 20) requestAnimationFrame(paint)
+          }
+          requestAnimationFrame(paint)
+          return stream
+        },
+      },
+    })
+  })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="chat-workspace"]').waitFor()
+
+  const overlay = page.locator('[data-testid="screenshot-overlay"]')
+  // 静默前提：没按热键时页面里根本没有 overlay（root 贡献不是常驻遮罩）。
+  await expect(overlay).toHaveCount(0)
+
+  await page.keyboard.press('Control+Shift+X')
+  await expect(overlay).toBeVisible()
+  // 冻结帧真的解码出来了（overlay 的骨架是截图画面本身）。
+  await expect(page.locator('[data-testid="screenshot-frame"]')).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(overlay).toHaveCount(0)
+
+  interactions.push({ name: 'screenshot-overlay', result: { hotkey: 'Control+Shift+X', dismissedBy: 'Escape' } })
+  expect(errors, 'screenshot overlay: console errors').toEqual([])
+  await expect(page.locator('.ui-toast--error')).toHaveCount(0)
 })
 
 /**

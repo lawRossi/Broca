@@ -30,6 +30,7 @@ import { useSettingsStore } from '../stores/settings.ts'
 import type { DisplayMode } from '../stores/preferences.ts'
 import type { ClientPreferences } from '../components/settings/clientPreferences.ts'
 import type { ServerSettingsPanel, SettingsPanel } from '../components/settings/panels.ts'
+import type { ExtensionSettingsRow } from '../extensions/state'
 import type { NavigationRef } from '../navigation'
 
 /** `SettingsWorkspace.vue` 的 props 契约（单一事实源，与屏幕的 `defineProps` 同名同义）。 */
@@ -42,12 +43,17 @@ export interface SettingsWorkspaceProps {
   serverUrl: string
   wsUrl: string
   saving: boolean
+  /** Task 5.2 — 扩展列表（内置 + 外部），由宿主注入。 */
+  extensions: readonly ExtensionSettingsRow[]
+  extensionsBusy: boolean
 }
 
 /** `SettingsWorkspace.vue` 的 emits 契约。 */
 export interface SettingsWorkspaceHandlers {
   save: (panel: SettingsPanel, value: unknown) => void
   navigate: (ref: NavigationRef) => void
+  toggleExtension: (id: string, enabled: boolean) => void
+  reloadExtensions: () => void
 }
 
 /** Pinia store 实例（`<script setup>` store：成员已解包）。 */
@@ -89,9 +95,25 @@ export interface UseSettingsWorkspaceOptions {
   onClientPreferences?: (prefs: ClientPreferences) => void | Promise<void>
   /** 屏幕意图（返回聊天 / 其它屏）→ 宿主路由或面板退屏。 */
   onNavigate?: (ref: NavigationRef) => void
+  /**
+   * 扩展列表（内置 + 外部），Task 5.2。
+   *
+   * 数据源留在宿主：Web 是扩展 store（`useWebExtensions().rows`，含 loader 的失败
+   * 原因），VS Code 是扩展宿主的 `states` + `GET /api/extensions`。绑定层只透传。
+   */
+  extensions?: () => readonly ExtensionSettingsRow[]
+  /** 开关请求进行中（禁用所有开关，避免连点产生并发写）。 */
+  extensionsBusy?: () => boolean
+  /** 扩展启停：乐观更新 + 写后端 + 失败回弹都在宿主完成（含 toast）。 */
+  onToggleExtension?: (id: string, enabled: boolean) => void
+  /** 重新扫描扩展（Web 重跑 loader；VS Code 只重拉后端列表）。 */
+  onReloadExtensions?: () => void
   /** 测试注入用；缺省 `useSettingsStore()`。 */
   store?: SettingsStore
 }
+
+/** 无扩展时的稳定空数组（每次调用返回同一引用，避免 getter 造成无谓重渲染）。 */
+const EMPTY_EXTENSIONS: readonly ExtensionSettingsRow[] = []
 
 export interface SettingsWorkspaceBinding {
   readonly store: SettingsStore
@@ -192,6 +214,9 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
       void saveClientPreferences(value as ClientPreferences)
       return
     }
+    // 「扩展」不保存配置：开关走宿主的 `toggleExtension`（写 `extensions.json`）。少了这
+    // 一个分支，`savers[panel]` 会因联合类型未收窄而编译失败 —— 穷尽性检查在此生效。
+    if (panel === 'extensions') return
     void savers[panel](value)
   }
 
@@ -220,6 +245,12 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     get saving() {
       return store.saving
     },
+    get extensions() {
+      return options.extensions?.() ?? EMPTY_EXTENSIONS
+    },
+    get extensionsBusy() {
+      return options.extensionsBusy?.() ?? false
+    },
   }
 
   const workspaceHandlers: SettingsWorkspaceHandlers = {
@@ -228,6 +259,12 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     },
     navigate: (ref) => {
       options.onNavigate?.(ref)
+    },
+    toggleExtension: (id, enabled) => {
+      options.onToggleExtension?.(id, enabled)
+    },
+    reloadExtensions: () => {
+      options.onReloadExtensions?.()
     },
   }
 

@@ -11,6 +11,8 @@
  *   - 宿主绑了 `@send` 又绑 `@send-with-files` → 一条消息发两遍。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { defineComponent, h } from 'vue'
+import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { providePlatform, resetPlatformForTests, webViewToExtensionChannels } from '@broca/protocol'
 import { createTestPlatform } from '../stores/testPlatform.ts'
@@ -18,6 +20,9 @@ import type { TestPlatform } from '../stores/testPlatform.ts'
 import { useAgentStore } from '../stores/agent.ts'
 import { useChatStore } from '../stores/chat.ts'
 import { useChatShell } from './useChatShell.ts'
+import type { ChatShellBinding } from './useChatShell.ts'
+import { createExtensionRegistry } from '../extensions/registry'
+import { BrocaChatActionsKey } from '../extensions/keys'
 
 function setup() {
   resetPlatformForTests()
@@ -137,7 +142,7 @@ describe('useChatShell — 发送与动作', () => {
     expect(send).toHaveBeenCalledWith('redo', expect.anything())
   })
 
-  it('forwards the host callbacks (navigate / preview) and the search action', () => {
+  it('forwards the host callbacks (navigate / preview)', () => {
     const onNavigate = vi.fn()
     const onPreviewFile = vi.fn()
     const shell = useChatShell({ platform: ctx, onNavigate, onPreviewFile })
@@ -147,9 +152,51 @@ describe('useChatShell — 发送与动作', () => {
 
     shell.handlers.previewFile(uploadedFile() as never)
     expect(onPreviewFile).toHaveBeenCalledTimes(1)
+  })
+
+  /**
+   * Task 1.3 — an extension may take over a chat message action. `useChatShell` only
+   * sees the registry inside a component (inject), so the binding is created through a
+   * mounted harness — exactly how both hosts consume it.
+   */
+  function shellInHost(registry: ReturnType<typeof createExtensionRegistry>): ChatShellBinding {
+    let binding: ChatShellBinding | undefined
+    const Harness = defineComponent({
+      setup() {
+        binding = useChatShell({ platform: ctx })
+        return () => h('div')
+      },
+    })
+    mount(Harness, { global: { provide: { [BrocaChatActionsKey as symbol]: registry } } })
+    return binding as ChatShellBinding
+  }
+
+  it('extension_chat_action_is_the_only_owner_of_a_message_action', () => {
+    const registry = createExtensionRegistry()
+    const handler = vi.fn()
+    registry.addChatAction('message-search', 'search', handler)
+    const shell = shellInHost(registry)
 
     shell.handlers.action({} as never, 'search')
-    expect(shell.searchVisible.value).toBe(true)
+
+    expect(handler).toHaveBeenCalledTimes(1)
+    // Unrelated actions are not intercepted.
+    shell.handlers.action({} as never, 'undo')
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+
+  it('released_extension_action_is_a_silent_no_op', () => {
+    const registry = createExtensionRegistry()
+    const handler = vi.fn()
+    registry.addChatAction('message-search', 'search', handler)
+    const shell = shellInHost(registry)
+
+    registry.removeExtension('message-search')
+
+    // Disabling the extension must not resurrect a built-in search (there is none since
+    // Task 3.5) and must not throw into the chat shell either.
+    expect(() => shell.handlers.action({} as never, 'search')).not.toThrow()
+    expect(handler).not.toHaveBeenCalled()
   })
 
   it('stops / undoes / paginates through the shared store', () => {

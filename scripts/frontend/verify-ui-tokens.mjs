@@ -79,10 +79,13 @@ if (!/:where\(\[data-broca-ui\]\)[\s\S]*min-height:\s*var\(--broca-touch-min/.te
   fail('web-base.css lost the gated touch target rule (min-height: var(--broca-touch-min, 44px))')
 }
 
-const scanRoots = ['packages/ui/src', 'broca-web/frontend/src', 'broca-vscode/src/webview/src']
+const scanRoots = ['packages/ui/src', 'broca-web/frontend/src', 'broca-vscode/src/webview/src', 'extensions']
 const { readdirSync, statSync } = await import('node:fs')
 const walk = (dir, out = []) => {
   for (const name of readdirSync(join(root, dir))) {
+    // Task 3.1: 扩展包里有 node_modules（workspace 软链）和 dist（构建产物），
+    // 不跳过就会走进软链、把产物里的 inline 变量也当成源码报错。
+    if (name === 'node_modules' || name === 'dist') continue
     const rel = `${dir}/${name}`
     if (statSync(join(root, rel)).isDirectory()) walk(rel, out)
     else if (/\.(ts|tsx|vue|js|mjs|css|html)$/.test(name)) out.push(rel)

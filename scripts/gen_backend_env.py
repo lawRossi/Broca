@@ -56,6 +56,16 @@ STRAY_ENV_FILES = (".env.local", ".env.production", ".env.development")
 FRONTEND_HTTP_PORT = 5166
 FRONTEND_HTTPS_PORT = 8443
 
+# 生成的 .env 必须含有的键（缺一个就是静默退化，见 assert_required_keys）。
+REQUIRED_ENV_KEYS = (
+    "ENV",
+    "BROCA_CONFIG",
+    "BROCA_EXTENSIONS_DIR",
+    "SQLITE_DATABASE_PATH",
+    "JWT_SECRET",
+    "CORS_ALLOW_ORIGINS",
+)
+
 
 def default_cors_origins() -> str:
     """nginx 同域反代下的默认 CORS 白名单。
@@ -120,6 +130,10 @@ def render_env(
         f"PORT={port}\n"
         f"BROCA_SOCKETIO_PORT={socketio_port}\n"
         f"BROCA_CONFIG={broca_home}/configs/configs.json\n"
+        # 扩展根目录必须写进 .env：后端 Settings 只读 .env 文件、不读 os.environ，
+        # 写在 shell 里无效。缺这个键时后端按布局推导（~/.broca/web/extensions 恰好
+        # 就是推导结果，但一旦有人改动布局就会静默不发现扩展），所以显式写死 + 自检。
+        f"BROCA_EXTENSIONS_DIR={broca_home}/web/extensions\n"
         f"SQLITE_DATABASE_PATH=sqlite:///{broca_home}/data/backend.db\n"
         f"JWT_SECRET={jwt_secret}\n"
         f"CORS_ALLOW_ORIGINS={cors_origins}\n"
@@ -143,6 +157,26 @@ def assert_not_dev_config(content: str) -> None:
                 "这会让生产实例使用 dev 数据目录/DEBUG 日志，必须指向 "
                 "~/.broca/configs/configs.json"
             )
+
+
+def assert_required_keys(content: str) -> None:
+    """断言渲染出的 .env 含全部必需键。
+
+    只靠「文件里出现过某个字符串」不够：少一个键不会报错，只会静默退化 ——
+    例如缺 BROCA_EXTENSIONS_DIR 时后端改走布局推导，`~/.broca` 布局下一旦推导
+    错位，所有后端扩展会**静默不发现**（dev / pytest 全绿，线上什么都没有）。
+
+    Raises:
+        RuntimeError: 缺少必需键。
+    """
+    present = {
+        line.strip().partition("=")[0].strip()
+        for line in content.splitlines()
+        if "=" in line and not line.strip().startswith("#")
+    }
+    missing = [key for key in REQUIRED_ENV_KEYS if key not in present]
+    if missing:
+        raise RuntimeError(f"生成的配置缺少必需键: {', '.join(missing)}")
 
 
 def purge_stray_env_files(env_path: Path) -> list[Path]:
@@ -228,6 +262,8 @@ def generate(
     )
     # 写盘前先拦：生产配置绝不能指向 dev 配置
     assert_not_dev_config(content)
+    # 以及在写盘前拦住「少键」：缺 BROCA_EXTENSIONS_DIR 时后端会静默不走扩展目录
+    assert_required_keys(content)
 
     # 清理残留的高优先级 env 文件（.env.local 等）必须在**自检之前**：
     # pydantic-settings 会把这些文件一并加载且优先级高于 `.env`，

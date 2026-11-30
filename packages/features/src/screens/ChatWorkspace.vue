@@ -6,14 +6,13 @@ import ChatInput from '../components/input/ChatInput.vue'
 import type { AsrAdapter, AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
 import type { CompletionSource } from '../components/input/completion.ts'
 import MessageList from '../components/message/MessageList.vue'
-import ScreenshotOverlay from '../components/screenshot/ScreenshotOverlay.vue'
-import { useScreenshot } from '../components/screenshot/useScreenshot.ts'
 import AgentSidebar from '../components/session/AgentSidebar.vue'
 import ChatInfoSidebar from '../components/session/ChatInfoSidebar.vue'
 import type { DisplayMode } from '../stores/preferences.ts'
 import type { TurnSummary } from '../stores/turnsSlice.ts'
 import { askUser, todoItems, writeFileContent } from '../components/message/messageModel.ts'
 import type { NavigationPort } from '../navigation'
+import ExtensionSlot from '../extensions/ExtensionSlot.vue'
 import { useScreenNavigation } from './navigation'
 
 const props = withDefaults(
@@ -61,11 +60,6 @@ const props = withDefaults(
     showLeftSidebar?: boolean
     showRightSidebar?: boolean
     /**
-     * 右上角「文件预览」入口。文件浏览页（`files` 屏）只有 Web 端有，
-     * VS Code webview 没有该屏，因此默认关闭、由宿主显式开启。
-     */
-    showFilesEntry?: boolean
-    /**
      * 满高贴边布局（VS Code webview）：左右两侧栏直接贴窗口边缘、三栏之间只用
      * 1px 分隔线，没有卡片外边距。Web 端保持默认的卡片式留白布局。
      */
@@ -100,7 +94,6 @@ const props = withDefaults(
     isOrchestration: false,
     showLeftSidebar: true,
     showRightSidebar: true,
-    showFilesEntry: false,
     flush: false,
   },
 )
@@ -155,18 +148,6 @@ const showRight = () => (props.mobile ? (props.showRightSidebar ? 'flex' : 'none
 const agentNames = computed<Record<string, string>>(() =>
   Object.fromEntries(props.agents.map((agent) => [agent.agent_id, agent.name || agent.agent_id])),
 )
-
-/**
- * Screenshot: `Ctrl/Cmd + Shift + X` freezes the screen, the user crops a region
- * and the PNG lands on the clipboard (never in the input box). The hotkey is only
- * bound when the host can capture, so VS Code keeps its own `Ctrl+Shift+X`.
- */
-const {
-  frame: screenshotFrame,
-  busy: screenshotBusy,
-  confirm: confirmScreenshot,
-  cancel: cancelScreenshot,
-} = useScreenshot()
 </script>
 
 <template>
@@ -220,19 +201,11 @@ const {
           >{{ displayMode === 'concise' ? '简洁' : '明细' }}</UiButton
         >
       </div>
-      <!-- 右：搜索 / 移动端侧栏开关 / 文件预览入口（右上角）。
+      <!-- 右：移动端侧栏开关 + 扩展贡献的功能入口（右上角）。
+           搜索（🔍, message-search）与文件预览（📂, file-preview）都由 `header-actions`
+           槽提供（Task 5.2 把 🔍 也迁进扩展：停用扩展后入口必须真的消失）。
            附件入口只保留输入框里的 📎（头部重复的「附件」按钮已移除）。 -->
       <div class="broca-chat-workspace__actions">
-        <UiButton
-          class="broca-chat-workspace__icon-button"
-          size="small"
-          text
-          aria-label="搜索"
-          title="搜索消息"
-          data-testid="open-search"
-          @click="$emit('action', {} as Message, 'search')"
-          >🔍</UiButton
-        >
         <!-- Mobile sidebar toggles -->
         <template v-if="mobile">
           <UiButton
@@ -254,18 +227,8 @@ const {
             >📊</UiButton
           >
         </template>
-        <!-- 文件预览入口：跳转文件浏览页（宿主支持 `files` 屏时才渲染）。 -->
-        <UiButton
-          v-if="showFilesEntry"
-          class="broca-chat-workspace__icon-button"
-          size="small"
-          text
-          aria-label="文件预览"
-          title="文件预览"
-          data-testid="open-files"
-          @click="nav.go('files')"
-          >📂</UiButton
-        >
+        <!-- 功能入口（📂 等）由扩展通过 `header-actions` 槽贡献；宿主不再内建任何一项。 -->
+        <ExtensionSlot name="header-actions" />
       </div>
     </header>
 
@@ -406,15 +369,7 @@ const {
     </div>
 
     <slot name="dialogs" />
-
-    <!-- Screenshot crop overlay: mounted only after a capture succeeded. -->
-    <ScreenshotOverlay
-      v-if="screenshotFrame"
-      :frame="screenshotFrame"
-      :busy="screenshotBusy"
-      @confirm="confirmScreenshot"
-      @cancel="cancelScreenshot"
-    />
+    <ExtensionSlot name="dialogs" />
   </div>
 </template>
 

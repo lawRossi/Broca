@@ -28,6 +28,8 @@ import type { ComponentToken } from '@broca/ui'
 import { BrocaNavigationKey, type NavigationPort } from './navigation'
 import { DEFAULT_MEDIA_BASE, MEDIA_BASE_KEY } from './components/message/mediaUrl'
 import { ThemeProvider } from './themes/ThemeProvider'
+import type { ExtensionHost } from './extensions/host'
+import { BrocaChatActionsKey, BrocaExtensionHostKey, BrocaExtensionsKey } from './extensions/keys'
 
 /** Same injection key as @broca/protocol; no second inject system. */
 export const BrocaFeedbackKey: InjectionKey<FeedbackPort> = Symbol.for('broca.feedback')
@@ -69,10 +71,19 @@ export interface CreateBrocaPluginOptions {
    * `` `${serverUrl}/api` `` in a VS Code webview (different origin).
    */
   readonly mediaBaseUrl?: string
+  /**
+   * Extension host (Task 1.3). When present, its contribution registry is provided
+   * under `BrocaExtensionsKey` / `BrocaChatActionsKey` and its component registry is
+   * the one `createUIPlugin` provides — so `contributions.component()` overrides are
+   * visible to `useComponent()` and revocable when the extension is disabled.
+   */
+  readonly extensions?: ExtensionHost
 }
 
 export type BrocaPlugin = Plugin & {
   readonly usePlatform: () => PlatformContext
+  /** Same host instance that was passed in, so callers can activate extensions. */
+  readonly extensions?: ExtensionHost
 }
 
 /**
@@ -86,10 +97,13 @@ export type BrocaPlugin = Plugin & {
  */
 export function createBrocaPlugin(options: CreateBrocaPluginOptions): BrocaPlugin {
   const capabilities = capabilityProviderFrom(options.capabilities ?? options.platform.capabilities)
+  const extensions = options.extensions
   const uiPlugin = createUIPlugin({
     themes: options.themes,
     components: options.components,
     capabilities,
+    // Shared instance: an extension's token override is the app's token override.
+    ...(extensions ? { registry: extensions.componentRegistry } : {}),
   })
   const plugin: BrocaPlugin = {
     install(app: App) {
@@ -99,9 +113,18 @@ export function createBrocaPlugin(options: CreateBrocaPluginOptions): BrocaPlugi
       app.provide(BrocaNavigationKey, options.navigation)
       app.provide(BrocaFeedbackKey, options.platform.feedback)
       app.provide(MEDIA_BASE_KEY, options.mediaBaseUrl ?? DEFAULT_MEDIA_BASE)
+      if (extensions) {
+        // Both keys carry the same registry: it is the contribution table *and* the
+        // chat-action handler table (Task 1.2).
+        app.provide(BrocaExtensionsKey, extensions.registry)
+        app.provide(BrocaChatActionsKey, extensions.registry)
+        // Task 5.2: the settings panel needs `states` / `setEnabled`, not just the registry.
+        app.provide(BrocaExtensionHostKey, extensions)
+      }
       app.use(ThemeProvider)
     },
     usePlatform: () => protocolUsePlatform(),
+    extensions,
   }
   return plugin
 }

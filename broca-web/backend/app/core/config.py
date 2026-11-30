@@ -85,6 +85,23 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 2880
 
+    # --- 扩展目录 ---
+    # 后端扩展根目录；留空则按 repo 标记自动推导（见 app/extensions/paths.py）。
+    # 注意 settings_customise_sources 已移除 env source → 只认 .env 文件、不读
+    # os.environ，所以生产环境必须由 gen_backend_env.py 把 BROCA_EXTENSIONS_DIR
+    # 写进 .env。
+    extensions_dir: str = Field(
+        default="",
+        validation_alias=AliasChoices("extensions_dir", "BROCA_EXTENSIONS_DIR", "EXTENSIONS_DIR"),
+    )
+
+    @property
+    def extensions_root(self) -> Path:
+        """扩展根目录（显式 extensions_dir 优先，否则按 dev / 生产布局推导）。"""
+        from app.extensions.paths import resolve_extensions_root
+
+        return resolve_extensions_root(BACKEND_DIR, explicit=self.extensions_dir or None)
+
     # --- Broca 配置路径 ---
     # 指向 configs.json 的路径（传给 broca.configs.get_configs()）
     # 相对路径以 backend 目录为基准解析，见 resolve_broca_config_path()

@@ -1,0 +1,145 @@
+/**
+ * VS Code 宿主的三项功能归属（Phase 6 端到端验收第 8 步的自动化守卫）。
+ *
+ * 为什么需要这个文件：端到端验收里「VS Code 上重复第 4/6 步」只能靠人眼看 webview，
+ * 而 Web 端有 `screens.test.ts` 盯住「🔍/📂 不是核心模板的一部分」，VS Code 端却
+ * 一条断言都没有 —— 恰好是「两项功能在 VS Code 静默消失」最不容易被发现的地方。
+ *
+ * 这里用**真实的三个内置扩展**在 `host: 'vscode'` 的 ExtensionHost 上激活，然后断言
+ * 贡献点归属（不做 SFC 挂载：本 project 的 SFC 挂载不予支持，见 `app.wiring.test.ts` 头注）：
+ *
+ * | 断言 | 守的是哪条 |
+ * |---|---|
+ * | `header-actions` 里唯一贡献来自 `message-search` | 🔍 在 VS Code 由扩展提供，扩展一停就消失 |
+ * | `dialogs` 里唯一贡献来自 `message-search`（+ `chatAction('search')` 可派发） | 弹窗与打开动作同生共死 |
+ * | 没有任何 `open-files` 贡献 | VS Code 从来就没有文件浏览页（`file-preview` 只服务 web） |
+ * | 没有 `getDisplayMedia` 时截图扩展不产生 root 贡献 + 一条 warn | 与迁移前 `isScreenshotSupported()` 的行为一致（vscode webview 不提供屏幕捕获） |
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as vue from 'vue'
+import { createPinia } from 'pinia'
+import * as ui from '@broca/ui'
+import * as protocol from '@broca/protocol'
+import { providePlatform, resetPlatformForTests, type Message } from '@broca/protocol'
+import { createMockPlatform } from '@broca/protocol/testing'
+import * as features from '@broca/features'
+import {
+  createExtensionHost,
+  createNavigation,
+  type ExtensionHost,
+  type ExtensionRuntimeGlobals,
+} from '@broca/features'
+import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
+import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
+import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
+
+/** 宿主自己消费的 `@broca/ui` 成员（与 `webview/src/main.ts` 一致，不是整包名字空间）。 */
+const uiPort = {
+  ComponentRegistry: ui.ComponentRegistry,
+  registerTheme: ui.registerTheme,
+  unregisterTheme: ui.unregisterTheme,
+}
+
+const globals = (): ExtensionRuntimeGlobals => ({ vue, ui, features, protocol })
+
+let host: ExtensionHost
+
+beforeEach(() => {
+  providePlatform(createMockPlatform())
+  host = createExtensionHost({
+    platform: createMockPlatform(),
+    navigation: createNavigation(),
+    host: 'vscode',
+    vue,
+    ui: uiPort,
+    sharedGlobals: globals,
+    // webview 没有页面路由 —— 与 `webview/src/main.ts` 一致
+    screenHost: false,
+  })
+})
+
+afterEach(() => {
+  host.disposeAll()
+  resetPlatformForTests()
+})
+
+/** 与 `webview/src/main.ts::activateBuiltins()` 同序装配。 */
+async function activateBuiltins(): Promise<void> {
+  await host.activate(screenshotExtension, screenshotManifest)
+  await host.activate(messageSearchExtension, messageSearchManifest)
+  await host.activate(filePreviewExtension, filePreviewManifest)
+}
+
+describe('VS Code webview: 三项功能的贡献点归属', () => {
+  it('the 🔍 entry and the search dialog are message-search contributions', async () => {
+    await activateBuiltins()
+    const registry = host.registry
+
+    const headerActions = registry.contributionsFor('header-actions')
+    expect(headerActions).toHaveLength(1)
+    expect(headerActions[0]).toMatchObject({ extensionId: 'message-search', id: 'search-entry' })
+
+    const dialogs = registry.contributionsFor('dialogs')
+    expect(dialogs).toHaveLength(1)
+    expect(dialogs[0]).toMatchObject({ extensionId: 'message-search', id: 'search-dialog' })
+
+    // 打开弹窗的唯一路径是扩展注册的 chat action（点 🔍 → `chatActionFor('search')`）
+    expect(registry.chatActionFor('search')).toBeTypeOf('function')
+
+    // 停用即消失：贡献点与动作一起撤销
+    registry.removeExtension('message-search')
+    expect(registry.contributionsFor('header-actions')).toHaveLength(0)
+    expect(registry.contributionsFor('dialogs')).toHaveLength(0)
+    expect(registry.chatActionFor('search')).toBeUndefined()
+  })
+
+  it('the chat action really toggles the dialog the slot renders', async () => {
+    await activateBuiltins()
+    const registry = host.registry
+    const Wrapper = vue.defineComponent({
+      setup: () => () => vue.h(features.ExtensionSlot, { name: 'dialogs' }),
+    })
+    const app = vue.createApp(Wrapper)
+    // `SearchRoot` 从共享 store 读 sessionId / agents / mobile —— 与生产同一份 store，
+    // 这里只装一个独立 pinia 实例（与 `extensions/message-search` 的用例同一手法）。
+    app.use(createPinia())
+    app.provide(features.BrocaExtensionsKey as symbol, registry)
+    const root = document.createElement('div')
+    document.body.append(root)
+    app.mount(root)
+
+    expect(root.querySelector('[role="dialog"]')).toBeNull()
+    registry.chatActionFor('search')!({} as Message)
+    await vue.nextTick()
+    await vue.nextTick()
+    expect(root.querySelector('[role="dialog"]')).not.toBeNull()
+
+    app.unmount()
+    root.remove()
+  })
+
+  it('the webview never contributes the 📂 file entry (VS Code has no files screen)', async () => {
+    await activateBuiltins()
+    const registry = host.registry
+
+    // file-preview 在 vscode 宿主上激活成功但不贡献任何东西
+    expect(host.states.value.find((entry) => entry.id === 'file-preview')?.status).toBe('active')
+    expect(registry.contributionsFor('header-actions').some((entry) => entry.extensionId === 'file-preview')).toBe(
+      false,
+    )
+    expect(registry.contributionsFor('dialogs').some((entry) => entry.extensionId === 'file-preview')).toBe(false)
+    expect(registry.roots().some((entry) => entry.extensionId === 'file-preview')).toBe(false)
+  })
+
+  it('screenshot registers nothing when the host cannot capture the screen', async () => {
+    // jsdom 与真实 vscode webview 一样没有 `navigator.mediaDevices.getDisplayMedia`
+    expect(navigator.mediaDevices?.getDisplayMedia).toBeUndefined()
+
+    await activateBuiltins()
+    const registry = host.registry
+    // 截图扩展：不产生 root 贡献（不可能出现的 overlay 不进页面树）
+    expect(registry.roots().some((entry) => entry.extensionId === 'screenshot')).toBe(false)
+    // 但扩展本身是 active 的（这是「宿主能力不足」，不是「扩展坏了」）
+    expect(host.states.value.find((entry) => entry.id === 'screenshot')?.status).toBe('active')
+  })
+})

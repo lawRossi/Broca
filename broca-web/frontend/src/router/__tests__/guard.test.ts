@@ -21,7 +21,10 @@ vi.mock('@/views/Home.vue', () => ({ default: { name: 'Home', render: () => null
 vi.mock('@/views/Crews.vue', () => ({ default: { name: 'Crews', render: () => null } }))
 vi.mock('@/views/Jobs.vue', () => ({ default: { name: 'Jobs', render: () => null } }))
 vi.mock('@/views/Tasks.vue', () => ({ default: { name: 'Tasks', render: () => null } }))
-vi.mock('@/views/Files.vue', () => ({ default: { name: 'Files', render: () => null } }))
+// `/files` 现在由扩展提供内容（`ExtensionScreenRoute.vue` 是宿主侧的路由壳）。
+vi.mock('@/views/ExtensionScreenRoute.vue', () => ({
+  default: { name: 'ExtensionScreenRoute', render: () => null },
+}))
 vi.mock('@/views/Settings.vue', () => ({ default: { name: 'Settings', render: () => null } }))
 vi.mock('@/views/Auth.vue', () => ({ default: { name: 'Auth', render: () => null } }))
 

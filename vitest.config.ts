@@ -1,3 +1,5 @@
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { defineConfig } from 'vitest/config'
@@ -190,8 +192,59 @@ export const tasks = { registerTaskProvider: () => disposable() }
 /** Legacy assertions resolve fixtures from `process.cwd()`; keep per-project cwd. */
 const cwdEnv = (path: string) => ({ BROCA_TEST_PROJECT_ROOT: fromHere(path) })
 
+/**
+ * Task 3.1 — **内置扩展的 project 按目录自动生成，不写任何 id 字面量。**
+ *
+ * 规则只有一条：`extensions/<id>/` 里有 `extension.json` 就是一个扩展 → 一个 jsdom
+ * project（只收集该包 `src` 下的单元测试，共享 `setupFiles`，自己的
+ * `BROCA_TEST_PROJECT_ROOT`）。于是「新建一个扩展」= 建目录，**不需要动这个文件**，
+ * 也就不会有「测试写了但 CI 从没跑过」的漏网（包级 `vitest.config.ts` 只服务于单跑）。
+ *
+ * 目录不存在时返回空数组：`extensions/` 在本任务之前并不存在，配置不能因此崩。
+ */
+const EXTENSIONS_DIR = fromHere('./extensions')
+const extensionIds = (existsSync(EXTENSIONS_DIR) ? readdirSync(EXTENSIONS_DIR, { withFileTypes: true }) : [])
+  .filter((entry) => entry.isDirectory() && existsSync(join(EXTENSIONS_DIR, entry.name, 'extension.json')))
+  .map((entry) => entry.name)
+  .sort()
+const extensionProjects = extensionIds.map((id) => ({
+  plugins: [vue()],
+  test: {
+    name: `ext-${id}`,
+    root: join(EXTENSIONS_DIR, id),
+    include: ['src/**/*.test.ts'],
+    environment: 'jsdom' as const,
+    css: true,
+    setupFiles,
+    env: cwdEnv(`./extensions/${id}/`),
+    clearMocks: true,
+  },
+}))
+
 export default defineConfig({
   test: {
+    /**
+     * One on-disk transform cache for the whole run is **unsafe** here, so it is off.
+     *
+     * Vitest keeps a single cache bucket (`node_modules/.vite/vitest`) for every project,
+     * but projects compile the same shared file differently: `@vitejs/plugin-vue` derives
+     * the `data-v-*` scope id from the path *relative to the project root*, so
+     * `packages/features/src/components/session/SessionCard.vue` has one id under
+     * `root: packages/features` and another under `root: extensions/<id>`. The poisoned
+     * cache then hands a project the other's transform: the component keeps scope id A
+     * while its injected CSS carries id B, the stylesheet silently stops matching and every
+     * `getComputedStyle` assertion reads the initial value. Symptom it caused:
+     * `packages/features/src/components/session/session.test.ts`
+     * (`text-overflow: ellipsis`) red whenever the `extensions/*` projects joined the run —
+     * green alone, green with `--no-cache`, red in the full suite.
+     *
+     * Per-project `cacheDir` cannot fix it (vitest ignores Vite's per-project `cacheDir` and
+     * hashes everything into that one bucket), and making `root` uniform breaks `vue`
+     * resolution for the extension packages. Correctness wins, and it is free here: the
+     * transform step is not the bottleneck (full run 16.4 s either way), whereas a scope-id
+     * mismatch is a gate that lies permanently.
+     */
+    cache: false,
     setupFiles,
     projects: [
       {
@@ -275,6 +328,8 @@ export default defineConfig({
           clearMocks: true,
         },
       },
+      // 内置扩展：一个含 `extension.json` 的目录 = 一个 project（见文件上方注释）。
+      ...extensionProjects,
     ],
     coverage: {
       provider: 'v8',
@@ -286,6 +341,7 @@ export default defineConfig({
         'packages/features/src/**/*.{ts,vue}',
         'broca-web/frontend/src/**/*.{ts,vue}',
         'broca-vscode/src/**/*.{ts,vue}',
+        'extensions/*/src/**/*.{ts,vue}',
       ],
       exclude: ['**/*.test.ts', '**/*.spec.ts', '**/*.d.ts', '**/node_modules/**', '**/dist/**'],
       // Task 5.1 AC. `pnpm verify:coverage` enforces these. Review R3.4 (Phase 5
@@ -299,6 +355,9 @@ export default defineConfig({
         'packages/features/src/**': { lines: 70, statements: 70, functions: 70, branches: 70 },
         'broca-web/frontend/src/**': { lines: 50, statements: 50, functions: 50, branches: 50 },
         'broca-vscode/src/**': { lines: 50, statements: 50, functions: 50, branches: 50 },
+        // Task 3.1: 扩展是新包，起点低一档（骨架期只有占位实现），但必须**有**阈值，
+        // 否则「新增扩展」会成为绕过覆盖率约束的通道。
+        'extensions/*/src/**': { lines: 60, statements: 60, functions: 60, branches: 60 },
       },
     },
   },

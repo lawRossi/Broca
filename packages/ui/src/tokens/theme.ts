@@ -112,6 +112,30 @@ export function currentTheme(): string | undefined {
   return currentThemeId
 }
 
+/** Built-in base theme every document can fall back to. */
+const FALLBACK_THEME_ID = 'light'
+
+/**
+ * Remove a registered theme (revocation path for extension-provided themes).
+ *
+ * A theme that is currently active is deactivated first, so `[data-broca-theme]`
+ * never keeps pointing at a deleted id: the document falls back to `light`. Removing
+ * `light` itself while it is active clears the attribute instead (nothing left to
+ * fall back to). Unknown ids are a silent no-op, which makes `dispose()` idempotent.
+ */
+export function unregisterTheme(id: string): void {
+  if (!registry.has(id)) return
+  if (currentThemeId === id) {
+    if (id === FALLBACK_THEME_ID) {
+      currentThemeId = undefined
+      if (typeof document !== 'undefined') document.documentElement.removeAttribute(BROCA_THEME_ATTRIBUTE)
+    } else {
+      applyTheme(FALLBACK_THEME_ID)
+    }
+  }
+  registry.delete(id)
+}
+
 /** Load a third-party theme module on demand (Vite/Node ESM). */
 export async function importTheme(specifier: string): Promise<ThemeDefinition> {
   const loaded = (await import(/* @vite-ignore */ specifier)) as ThemeModule

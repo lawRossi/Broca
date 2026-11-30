@@ -1,0 +1,13 @@
+{
+  "id": "file-preview",
+  "name": "文件预览",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web"],
+  "description": "文件浏览页：目录树 + 文本/图片/音视频内容预览",
+  "author": "broca",
+  "backend": {
+    "entry": "backend/extension.py"
+  }
+}

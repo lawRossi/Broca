@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -21,7 +19,6 @@ import SettingsWorkspace from './SettingsWorkspace.vue'
 import CrewWorkspace from './CrewWorkspace.vue'
 import TaskListScreen from './TaskListScreen.vue'
 import JobListScreen from './JobListScreen.vue'
-import FilesScreen from './FilesScreen.vue'
 
 const session: Session = {
   session_id: 's-1',
@@ -252,9 +249,9 @@ describe('ChatWorkspace', () => {
     expect(brand.text()).toContain('Broca')
   })
 
-  it('header 布局：设置图标紧跟 Broca，简洁/明细切换居中，文件预览入口在右上角', async () => {
+  it('header 布局：设置图标紧跟 Broca，简洁/明细切换居中', async () => {
     const wrapper = mount(ChatWorkspace, {
-      props: { messages: [], session, showFilesEntry: true },
+      props: { messages: [], session },
       global: { provide: globalProvides() },
     })
     // 设置：品牌组内的图标按钮（Broca 右侧），不再是右侧的文字按钮
@@ -277,30 +274,21 @@ describe('ChatWorkspace', () => {
       expect.arrayContaining(['ui-button--small', 'broca-chat-workspace__mode-toggle']),
     )
 
-    // 文件预览入口在右侧操作区末尾（右上角）
-    const actionIds = wrapper
-      .get('.broca-chat-workspace__actions')
-      .findAll('button')
-      .map((btn) => btn.attributes('data-testid'))
-    expect(actionIds[actionIds.length - 1]).toBe('open-files')
-    expect(wrapper.get('[data-testid="open-files"]').text()).toBe('📂')
-
-    // 搜索 / 设置 / 文件预览统一为无边框图标按钮（搜索此前带边框，视觉不一致）
-    expect(wrapper.get('[data-testid="open-search"]').classes()).toEqual(
-      expect.arrayContaining(['ui-button--text', 'broca-chat-workspace__icon-button']),
-    )
+    // 设置是无边框图标按钮；🔍 已迁进 `extensions/message-search`（Task 5.2），
+    // 核心不再渲染它 —— 它的类名契约由扩展自己的测试守护。
+    expect(wrapper.find('[data-testid="open-search"]').exists()).toBe(false)
     expect(settings.classes()).toEqual(expect.arrayContaining(['ui-button--text', 'broca-chat-workspace__icon-button']))
-
-    await wrapper.get('[data-testid="open-files"]').trigger('click')
-    expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ screen: 'files' })
   })
 
-  it('文件预览入口默认不渲染（VS Code webview 没有 files 屏），由宿主显式开启', () => {
-    const off = mount(ChatWorkspace, {
+  it('header 不再内建「文件预览」入口（Task 3.5：📂 由扩展贡献到 header-actions 槽）', () => {
+    const wrapper = mount(ChatWorkspace, {
       props: { messages: [] },
       global: { provide: globalProvides() },
     })
-    expect(off.find('[data-testid="open-files"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="open-files"]').exists()).toBe(false)
+    // 槽位本身必须在（`ExtensionSlot` 不产生包裹元素，所以按组件名断言），
+    // 否则扩展无处贡献入口。
+    expect(wrapper.findComponent({ name: 'ExtensionSlot' }).exists()).toBe(true)
   })
 
   it('keeps the mobile class and no longer renders a duplicate 附件 entry in the header', () => {
@@ -726,7 +714,7 @@ describe('remaining screens', () => {
     expect(wrapper.emitted('navigate')?.at(-1)?.[0]).toEqual({ screen: 'chat', params: { session_id: 's-1' } })
   })
 
-  it('Task/Job/Files screens navigate without a router', async () => {
+  it('Task/Job screens navigate without a router', async () => {
     const nav = createNavigation()
     const provides = globalProvides({ navigation: nav })
     const tasks = mount(TaskListScreen, { props: { tasks: [task] }, global: { provide: provides } })
@@ -736,59 +724,5 @@ describe('remaining screens', () => {
     const jobs = mount(JobListScreen, { props: { jobs: [job] }, global: { provide: provides } })
     await jobs.find('[data-testid="job-open"]').trigger('click')
     expect(jobs.emitted('navigate')?.[0]?.[0]).toEqual({ screen: 'jobDetail', params: { job_id: 'j1' } })
-
-    const files = mount(FilesScreen, {
-      props: { files: [{ name: 'a.txt', path: '/tmp/a.txt', is_dir: false }] },
-      global: { provide: provides },
-    })
-    await files.find('[data-testid="file-open"]').trigger('click')
-    expect(files.emitted('navigate')?.[0]?.[0]).toEqual({ screen: 'filePreview', params: { path: '/tmp/a.txt' } })
-    expect(nav.current.screen).toBe('filePreview')
-  })
-
-  it('FilesScreen opens files/dirs from the whole row without per-row action buttons', async () => {
-    const wrapper = mount(FilesScreen, {
-      props: {
-        files: [
-          { name: 'a.txt', path: '/tmp/a.txt', is_dir: false },
-          { name: 'src', path: '/tmp/src', is_dir: true },
-        ],
-      },
-      global: { provide: globalProvides() },
-    })
-    // No more 查看/进入 buttons: clicking anywhere on the row is the action.
-    expect(wrapper.find('[data-testid="file-preview"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="file-enter"]').exists()).toBe(false)
-    expect(wrapper.find('.col-actions').exists()).toBe(false)
-
-    await wrapper.findAll('[data-testid="file-row"]')[0]!.trigger('click')
-    expect(wrapper.emitted('open')).toEqual([['/tmp/a.txt', false]])
-    expect(wrapper.emitted('navigate')?.[0]?.[0]).toEqual({ screen: 'filePreview', params: { path: '/tmp/a.txt' } })
-
-    await wrapper.findAll('[data-testid="file-row"]')[1]!.trigger('click')
-    expect(wrapper.emitted('open')).toEqual([
-      ['/tmp/a.txt', false],
-      ['/tmp/src', true],
-    ])
-    // Directories navigate to the listing, never to a preview dialog.
-    expect(wrapper.emitted('navigate')).toHaveLength(1)
-  })
-
-  it('FilesScreen hides the native picker entry when the capability is missing', () => {
-    const wrapper = mount(FilesScreen, {
-      props: { files: [] },
-      global: { provide: globalProvides({ capabilities: [] }) },
-    })
-    expect(wrapper.find('[data-testid="file-picker"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="file-picker-hidden"]').exists()).toBe(true)
-  })
-
-  it('FilesScreen keeps only the name column on narrow screens', () => {
-    const source = readFileSync(resolve(process.cwd(), 'src/screens/FilesScreen.vue'), 'utf8')
-    const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(source)?.[1] ?? ''
-    // 多列 + nowrap 在 375px 下会把文件名挤成单字竖排；操作已由整行点击承载。
-    expect(mobile).toMatch(/\.col-size,\s*\.col-time,\s*\.col-perm\s*\{[^}]*display:\s*none/)
-    expect(mobile).toMatch(/\.broca-files__table-wrap\s*\{[^}]*overflow-x:\s*auto/)
-    expect(mobile).toMatch(/\.broca-files__search\s*\{[^}]*flex:\s*1 1 100%/)
   })
 })

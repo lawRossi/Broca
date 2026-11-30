@@ -4,7 +4,7 @@
  * All domain state and UI come from @broca/features; only host actions
  * (diff/editor/undo/crew panel) are injected through slots and events.
  */
-import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { UiButton, UiConfirmHost, UiToastHost } from '@broca/ui'
 import type { CreateSessionParams, Message, SessionStats } from '@broca/protocol'
 import {
@@ -13,10 +13,10 @@ import {
   AgentSidebar,
   BrocaNavigationKey,
   ChatInfoSidebar,
-  ChatSearchDialog,
   ChatWorkspace,
   CreateTaskDialog,
   DiffDialog,
+  ExtensionOutlet,
   JobDetailScreen,
   JobListScreen,
   PermissionDialog,
@@ -25,10 +25,12 @@ import {
   TaskDetailScreen,
   TaskListScreen,
   resetNavigationHooks,
+  createExtensionSettingsState,
   setNavigationHooks,
   useAgentStore,
   useChatShell,
   useChatStore,
+  useExtensionHostOrNull,
   useJobWorkspace,
   usePlatform,
   useSessionStore,
@@ -153,7 +155,7 @@ const shell = useChatShell({
   },
 })
 /** 需要 `v-model` 的对话框可见性：解构出来才是可写的顶层 ref（Vue 只解包顶层 ref）。 */
-const { searchVisible, diffVisible, agentConfigVisible } = shell
+const { diffVisible, agentConfigVisible } = shell
 
 /**
  * 设置屏的绑定层（与 Web `views/Settings.vue`、独立设置面板 `ConfigApp.vue` 共用）。
@@ -165,6 +167,36 @@ const { searchVisible, diffVisible, agentConfigVisible } = shell
  *     （它决定拉「明细消息」还是「精简 turn」），设置页只做代理；
  *   - `onClientPreferences`：连接地址写进扩展的 `broca.*` 设置。
  */
+/**
+ * Task 5.2 — 扩展启停。
+ *
+ * webview 没有 runtime loader（没有 HTTP 源可 `fetch` 内置扩展目录），但「开关」这条
+ * 路径与 Web 完全一致：列表来自 `GET /api/extensions`（`passthrough` op 直接转 HTTP），
+ * 状态来自扩展宿主的 `states`。逻辑本身在 `createExtensionSettingsState`（共享实现），
+ * 这一层只负责「成功后提示需重启 / 失败后 toast」。
+ */
+const extensionHost = useExtensionHostOrNull()
+const extensionSettings = extensionHost ? createExtensionSettingsState({ host: extensionHost, platform }) : null
+const togglingExtensions = ref(false)
+
+async function toggleExtension(extensionId: string, enabled: boolean): Promise<void> {
+  if (!extensionSettings) return
+  togglingExtensions.value = true
+  try {
+    const result = await extensionSettings.setEnabled(extensionId, enabled)
+    if (
+      result?.restartRequired &&
+      extensionSettings.summaries.value.find((row) => row.id === extensionId)?.has_backend
+    ) {
+      platform.feedback.info('后端扩展路由变更需重启服务生效')
+    }
+  } catch (error) {
+    platform.feedback.error(`切换扩展失败：${error instanceof Error && error.message ? error.message : String(error)}`)
+  } finally {
+    togglingExtensions.value = false
+  }
+}
+
 const settingsWorkspace = useSettingsWorkspace({
   active: () => screen.value === 'settings',
   displayMode: () => chat.displayMode,
@@ -184,6 +216,20 @@ const settingsWorkspace = useSettingsWorkspace({
   onNavigate: () => {
     navigation?.back()
   },
+  extensions: () => extensionSettings?.rows.value ?? [],
+  extensionsBusy: () => togglingExtensions.value,
+  onToggleExtension: (id, enabled) => {
+    void toggleExtension(id, enabled)
+  },
+  onReloadExtensions: () => {
+    // 没有 loader：重新对齐后端真源即可（外部扩展在 webview 里不存在）。
+    void extensionSettings?.syncFromBackend()
+  },
+})
+
+/** 面板长驻，切进设置屏时对齐一次扩展状态（与 `active` 补拉配置同因）。 */
+watch(screen, (value) => {
+  if (value === 'settings') void extensionSettings?.syncFromBackend()
 })
 
 onMounted(() => {
@@ -363,12 +409,7 @@ function openCrewPanel(): void {
           @update:visible="chat.agentQueryDialog.visible = $event"
           @answer="shell.respondUserAnswer"
         />
-        <ChatSearchDialog
-          v-model:visible="searchVisible"
-          :session-id="chat.sessionId"
-          :agents="agents.agents"
-          :mobile="shell.isMobile"
-        />
+        <!-- 消息搜索弹窗由 `@broca/ext-message-search` 通过 `dialogs` 槽贡献（Task 3.5）。 -->
         <DiffDialog
           v-model="diffVisible"
           :session-id="chat.sessionId"
@@ -451,6 +492,10 @@ function openCrewPanel(): void {
       @update:visible="agentConfigVisible = $event"
       :save-handler="shell.saveAgentConfig"
     />
+
+    <!-- Root extension mounts (e.g. the screenshot overlay): above the chat UI, below
+         the toast / confirm hosts. Renders nothing when no extension contributes. -->
+    <ExtensionOutlet />
 
     <!-- Shared overlay hosts: toasts (HTTP/feedback errors) and confirm dialogs (undo). -->
     <UiToastHost />

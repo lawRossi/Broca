@@ -18,7 +18,7 @@
  *   - VS Code 在右栏多塞了一个 `#actions` 入口（Web 没有）。
  * 单一绑定层 + 契约测试让"一边漏接/接错"不再可能。
  */
-import { computed, ref, unref } from 'vue'
+import { computed, getCurrentInstance, inject, ref, unref } from 'vue'
 import type { MaybeRef, Ref } from 'vue'
 import type {
   Agent,
@@ -38,6 +38,7 @@ import type { NavigationRef } from '../navigation'
 import { useChatCompletionSources } from '../components/input/completionSources.ts'
 import type { AsrAdapter, AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
 import type { CompletionSource } from '../components/input/completion.ts'
+import { BrocaChatActionsKey } from '../extensions/keys'
 
 /** `ChatWorkspace.vue` 的 props 契约（单一事实源，与屏幕的 `defineProps` 同名同义）。 */
 export interface ChatWorkspaceProps {
@@ -64,7 +65,6 @@ export interface ChatWorkspaceProps {
   isOrchestration: boolean
   showLeftSidebar: boolean
   showRightSidebar: boolean
-  showFilesEntry: boolean
   flush: boolean
   attachmentAdapter?: AttachmentAdapter
   asr?: AsrAdapter
@@ -114,7 +114,6 @@ export interface UseChatShellOptions {
   /** 自动滚到底部；两端默认开启。 */
   autoScroll?: boolean
   /** 右上角文件预览入口（只有 Web 有 files 屏）。 */
-  showFilesEntry?: boolean
   /** 测试注入用；缺省 `usePlatform()`。 */
   platform?: PlatformContext
 }
@@ -129,8 +128,6 @@ export interface ChatShellBinding {
   readonly asrAdapter: AsrAdapter | undefined
   readonly draftStorage: StoragePort | undefined
   readonly completionSources: readonly CompletionSource[]
-  /** 搜索对话框（两端都是共享 `ChatSearchDialog`）。 */
-  readonly searchVisible: Ref<boolean>
   /** diff 对话框（两端都是共享 `DiffDialog`）。 */
   readonly diffVisible: Ref<boolean>
   readonly diffTurnId: string
@@ -141,7 +138,6 @@ export interface ChatShellBinding {
   readonly agentConfigName: string
   /** 动作（模板事件 / 宿主回调复用）。 */
   openDiff: (turnId: string, filePath: string) => void
-  openSearch: () => void
   openAgentConfig: (agentId: string) => void
   closeAgentConfig: () => void
   saveAgentConfig: (payload: {
@@ -158,6 +154,12 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
   const platform = options.platform ?? usePlatform()
   const chat = useChatStore()
   const agentStore = useAgentStore()
+  /**
+   * Extension chat actions (Task 1.3): an extension may take over a message action
+   * such as `'search'`. `inject` only works inside a component, and this composable is
+   * also called directly by tests, so the lookup is guarded instead of warning.
+   */
+  const chatActions = getCurrentInstance() ? inject(BrocaChatActionsKey, null) : null
 
   const session = computed(() => unref(options.session) ?? undefined)
   const stats = computed<SessionStats | null>(() => unref(options.stats) ?? null)
@@ -201,7 +203,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
   })
 
   // ── 对话框状态（两端结构一致，收口后只剩一份） ──────────────────────
-  const searchVisible = ref(false)
   const diffVisible = ref(false)
   const diffTurnId = ref('')
   const diffFilePath = ref('')
@@ -216,10 +217,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     diffTurnId.value = turnId
     diffFilePath.value = filePath
     diffVisible.value = true
-  }
-
-  function openSearch(): void {
-    searchVisible.value = true
   }
 
   function openAgentConfig(agentId: string): void {
@@ -346,7 +343,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     get showRightSidebar() {
       return chat.showRightSidebar
     },
-    showFilesEntry: options.showFilesEntry ?? false,
     flush: options.flush ?? false,
     attachmentAdapter,
     asr: asrAdapter,
@@ -373,10 +369,12 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     toggleDisplayMode: () => {
       chat.toggleDisplayMode()
     },
-    // 消息头部 🔍：两端都是共享 `ChatSearchDialog`；撤销/重做在 MessageItem/TurnCard
-    // 内部直接从 store 走，不再需要宿主转发。
+    // 消息头部 🔍 / 撤销 / 重做这类动作由**扩展**注册 `chatAction(name)` 提供
+    // （搜索就是 `@broca/ext-message-search`）。宿主只做转发：
+    // 没有处理器时静默 no-op —— 这正是「扩展被停用」的语义，不会再出现内置回退导致
+    // 「两个搜索弹窗」或「搜了两次」。
     action: (_message, action) => {
-      if (action === 'search') openSearch()
+      chatActions?.chatActionFor(action)?.(_message)
     },
     undo: (message) => {
       void chat.undoMessage(message)
@@ -417,7 +415,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     asrAdapter,
     draftStorage,
     completionSources,
-    searchVisible,
     diffVisible,
     get diffTurnId() {
       return diffTurnId.value
@@ -433,7 +430,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
       return agentConfigName.value
     },
     openDiff,
-    openSearch,
     openAgentConfig,
     closeAgentConfig,
     saveAgentConfig,

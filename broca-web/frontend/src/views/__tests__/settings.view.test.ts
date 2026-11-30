@@ -42,7 +42,34 @@ const mock = vi.hoisted(() => {
   const userStore = { isLoggedIn: true }
   const router = { push: vi.fn(() => Promise.resolve()), replace: vi.fn(() => Promise.resolve()) }
   const route = { query: {} as Record<string, string | undefined> }
-  return { workspaceProps, workspaceHandlers, binding, options, chatStore, userStore, router, route }
+  /** Task 5.2 — 扩展 store（真实实现在 `@/extensions/state`，这里是受控替身）。 */
+  const webExtensions = {
+    rows: { value: [{ id: 'message-search', name: '消息搜索', has_backend: true }] },
+    summaries: { value: [{ id: 'message-search', name: '消息搜索', has_backend: true }] },
+    setEnabled: vi.fn(() => Promise.resolve({ restartRequired: true })),
+    syncFromBackend: vi.fn(() => Promise.resolve()),
+    reload: vi.fn(() => Promise.resolve()),
+  }
+  const platform = { feedback: { success: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() } }
+  return {
+    workspaceProps,
+    workspaceHandlers,
+    binding,
+    options,
+    chatStore,
+    userStore,
+    router,
+    route,
+    webExtensions,
+    platform,
+  }
+})
+
+vi.mock('@/extensions/state', () => ({ useWebExtensions: () => mock.webExtensions }))
+
+vi.mock('@broca/protocol', async () => {
+  const actual = await vi.importActual<Record<string, unknown>>('@broca/protocol')
+  return { ...actual, usePlatform: () => mock.platform }
 })
 
 vi.mock('vue-router', () => ({
@@ -94,6 +121,10 @@ type Options = {
   canEnter: () => boolean
   onDisplayModeChange: (mode: string) => Promise<void> | void
   onNavigate: (ref: { screen: string }) => void
+  extensions: () => readonly { id: string; name: string; has_backend: boolean }[]
+  extensionsBusy: () => boolean
+  onToggleExtension: (id: string, enabled: boolean) => void
+  onReloadExtensions: () => void
 }
 
 const options = () => mock.options as unknown as Options
@@ -104,6 +135,10 @@ beforeEach(() => {
   mock.userStore.isLoggedIn = true
   mock.chatStore.sessionId = 's-1'
   mock.chatStore.displayMode = 'detail'
+  mock.webExtensions.setEnabled.mockReset()
+  mock.webExtensions.setEnabled.mockImplementation(() => Promise.resolve({ restartRequired: true }))
+  mock.webExtensions.reload.mockReset()
+  mock.webExtensions.syncFromBackend.mockReset()
 })
 
 describe('Settings view (host wiring)', () => {
@@ -157,5 +192,42 @@ describe('Settings view (host wiring)', () => {
 
     options().onNavigate({ screen: 'settings' })
     expect(mock.router.push).toHaveBeenLastCalledWith('/settings')
+  })
+})
+
+describe('Settings view — extension management (Task 5.2)', () => {
+  it('挂载时对齐一次后端真源，列表由扩展 store 提供', () => {
+    mount(Settings)
+    expect(mock.webExtensions.syncFromBackend).toHaveBeenCalledTimes(1)
+    expect(options().extensions()).toEqual([{ id: 'message-search', name: '消息搜索', has_backend: true }])
+    expect(options().extensionsBusy()).toBe(false)
+  })
+
+  it('切换开关只调 store（乐观更新与回弹都在那里），成功后提示需重启', async () => {
+    mount(Settings)
+    options().onToggleExtension('message-search', false)
+
+    expect(mock.webExtensions.setEnabled).toHaveBeenCalledWith('message-search', false)
+    await vi.waitFor(() => {
+      expect(mock.platform.feedback.info).toHaveBeenCalledWith('后端扩展路由变更需重启服务生效')
+    })
+    expect(mock.platform.feedback.error).not.toHaveBeenCalled()
+  })
+
+  it('切换失败时 toast 错误（开关已由 store 回弹）', async () => {
+    mock.webExtensions.setEnabled.mockImplementationOnce(() => Promise.reject(new Error('PUT 500')))
+    mount(Settings)
+    options().onToggleExtension('message-search', false)
+
+    await vi.waitFor(() => {
+      expect(mock.platform.feedback.error).toHaveBeenCalledWith('切换扩展失败：PUT 500')
+    })
+    expect(mock.platform.feedback.info).not.toHaveBeenCalled()
+  })
+
+  it('重新扫描走 store 的 reload（重跑 loader）', () => {
+    mount(Settings)
+    options().onReloadExtensions()
+    expect(mock.webExtensions.reload).toHaveBeenCalledTimes(1)
   })
 })

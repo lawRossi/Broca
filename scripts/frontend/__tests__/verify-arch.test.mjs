@@ -124,7 +124,10 @@ describe('strict guard and unified test topology', () => {
     expect(source('scripts/frontend/vitest-setup.mjs')).toContain('process.chdir(projectRoot)')
     const pkg = JSON.parse(source('package.json'))
     expect(pkg.scripts['test:all']).toBe('vitest run --config vitest.config.ts')
-    expect(pkg.scripts['verify:test']).toBe('pnpm test:all')
+    // Phase 4：后端扩展的路由与测试住在 `extensions/<id>/backend/`，`broca-web/backend`
+    // 的 pytest 收不到它们 —— `verify:test` 必须显式把扩展那部分也跑一遍。
+    expect(pkg.scripts['test:backend']).toBe('node scripts/backend/run-pytest.mjs')
+    expect(pkg.scripts['verify:test']).toBe('pnpm test:all && pnpm test:backend')
   })
 
   it('no test source uses a real home directory or a real backend port', () => {
@@ -142,6 +145,74 @@ describe('strict guard and unified test topology', () => {
       .filter((file) => homePattern.test(readFileSync(file, 'utf8')) || portPattern.test(readFileSync(file, 'utf8')))
       .map((file) => file.replace(`${ROOT}/`, ''))
     expect(offenders).toEqual([])
+  })
+})
+
+describe('Task 3.1 — extensions/** 进入架构门禁', () => {
+  it('extensions 里的显式 any 判失败（any 规则不会因为加进 APPS 就自动覆盖）', () => {
+    put('extensions/probe/src/frontend/bad.ts', 'export const bad: any = 1\n')
+    const result = runArch()
+    expect(result.status, result.stdout + result.stderr).toBe(1)
+    expect(result.stderr).toContain('explicit any is forbidden in extensions/**')
+  })
+
+  it('packages/** 反向依赖 @broca/ext-* 判失败（依赖方向 features → extensions → app）', () => {
+    put('packages/features/src/leak.ts', "import '@broca/ext-probe'\nexport const ok = 1\n")
+    const result = runArch()
+    expect(result.status, result.stdout + result.stderr).toBe(1)
+    expect(result.stderr).toContain('packages/** must not depend on an extension')
+    expect(result.stderr).toContain('@broca/ext-probe')
+  })
+
+  it('extensions 的测试文件同样受测试隔离/any 规则约束', () => {
+    put('extensions/probe/src/frontend/leak.test.ts', 'export const bad: any = 1\n')
+    const result = runArch()
+    expect(result.status, result.stdout + result.stderr).toBe(1)
+    expect(result.stderr).toContain('explicit any is forbidden in test sources')
+  })
+})
+
+describe('Task 3.1 — 扩展 project 按目录生成（不写 id 字面量）', () => {
+  const PROBE_ID = 'zz-guards-probe'
+
+  it('vitest.config.ts 不含任何 extensions/<id> 字面量，只按 extension.json 枚举目录', () => {
+    const config = source('vitest.config.ts')
+    // 目录名出现在配置里就意味着「新增扩展要改 CI」，这正是本任务要消灭的东西。
+    for (const id of ['screenshot', 'file-preview', 'message-search']) {
+      expect(config, `vitest.config.ts 不得出现 extensions/${id}`).not.toContain(`extensions/${id}`)
+    }
+    expect(config).toContain('readdirSync(')
+    expect(config).toContain("'extension.json'")
+    // 覆盖率约束也要跟上，否则新包是一个绕过阈值的通道。
+    expect(config).toContain("'extensions/*/src/**/*.{ts,vue}'")
+    expect(config).toContain("'extensions/*/src/**': { lines: 60")
+  })
+
+  it('新建一个含 extension.json 的目录无需改配置即被收集（真跑一次 vitest list）', () => {
+    const dir = join(ROOT, 'extensions', PROBE_ID)
+    try {
+      mkdirSync(join(dir, 'src/frontend'), { recursive: true })
+      writeFileSync(
+        join(dir, 'extension.json'),
+        `${JSON.stringify({ id: PROBE_ID, name: 'probe', version: '1.0.0', apiVersion: 1, loading: 'builtin' })}\n`,
+      )
+      writeFileSync(
+        join(dir, 'src/frontend/probe.test.ts'),
+        "import { describe, expect, it } from 'vitest'\n\ndescribe('probe', () => {\n  it('collected_without_config_change', () => {\n    expect(1).toBe(1)\n  })\n})\n",
+      )
+      // 起一个子进程而不是在当前 vitest 里动态注册：要证明的是「CI 那份根配置会收集它」。
+      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')))
+      const result = spawnSync(
+        process.execPath,
+        [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--config', 'vitest.config.ts', '--project', `ext-${PROBE_ID}`],
+        { cwd: ROOT, encoding: 'utf8', env, timeout: 120_000 },
+      )
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+      expect(result.stdout).toContain(`[ext-${PROBE_ID}]`)
+      expect(result.stdout).toContain('collected_without_config_change')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 

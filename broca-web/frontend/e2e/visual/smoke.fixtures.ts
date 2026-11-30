@@ -129,6 +129,49 @@ export interface ApiLog {
   readonly calls: string[]
 }
 
+/**
+ * The three built-in extensions as `GET /api/extensions` reports them.
+ *
+ * Needed since Task 5.1: the Web entry reconciles every page load (`syncFromBackend`), and
+ * an unknown path falls through to `{}` — which made the settings page's extension panel
+ * render an empty list in the smoke suite. `enabled: true` is the shipped default.
+ */
+const EXTENSIONS = [
+  {
+    id: 'screenshot',
+    name: '截图',
+    version: '1.0.0',
+    loading: 'builtin',
+    hosts: ['web', 'vscode'],
+    description: '对话页截图（快捷键）',
+    enabled: true,
+    error: null,
+    has_backend: false,
+  },
+  {
+    id: 'message-search',
+    name: '消息搜索',
+    version: '1.0.0',
+    loading: 'builtin',
+    hosts: ['web', 'vscode'],
+    description: '会话内消息搜索',
+    enabled: true,
+    error: null,
+    has_backend: true,
+  },
+  {
+    id: 'file-preview',
+    name: '文件预览',
+    version: '1.0.0',
+    loading: 'builtin',
+    hosts: ['web'],
+    description: '文件浏览与预览页',
+    enabled: true,
+    error: null,
+    has_backend: true,
+  },
+] as const
+
 const SESSION = {
   session_id: 's-1',
   description: 'Smoke session',
@@ -217,6 +260,13 @@ export function apiPayload(pathname: string, overrides: ApiPayloadOverrides = {}
   }
   if (pathname.endsWith('/crews')) return { executions: [], total: 0 }
   if (pathname.endsWith('/crews/configs')) return { configs: [] }
+  // Extension management (Task 5.1): `GET /api/extensions` on every page load, and
+  // `PUT /api/extensions/{id}` from the settings panel (routers are rebuilt at startup,
+  // hence the constant `restartRequired: true` — same as the real backend).
+  if (pathname.endsWith('/extensions')) return { extensions: EXTENSIONS }
+  if (/\/extensions\/[^/]+$/u.test(pathname)) {
+    return { id: pathname.split('/').pop(), enabled: true, restartRequired: true }
+  }
   return {}
 }
 

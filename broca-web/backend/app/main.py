@@ -198,6 +198,15 @@ async def setup() -> None:
     except Exception:
         logger.exception("Failed to initialize RunnerManager")
 
+    # === 3. 启动扩展（单个扩展抛异常不影响服务启动）===
+    try:
+        from app.extensions.host import get_extension_host
+
+        app.state.extension_host = get_extension_host()
+        await app.state.extension_host.startup()
+    except Exception:
+        logger.exception("Failed to start extensions")
+
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
@@ -217,6 +226,14 @@ async def shutdown() -> None:
             logger.info(f"Stopped {stopped} session runners")
     except Exception:
         logger.exception("Failed to shutdown runners")
+
+    # === 3. 释放扩展 ===
+    extension_host = getattr(app.state, "extension_host", None)
+    if extension_host is not None:
+        try:
+            await extension_host.shutdown()
+        except Exception:
+            logger.exception("Failed to shutdown extensions")
 
 
 @app.get("/api/health")

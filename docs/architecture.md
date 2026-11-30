@@ -76,6 +76,21 @@ class MySandboxExecutor(ToolExecutor):
 | [Tailwind CSS](https://tailwindcss.com/) | 样式 |
 | [Socket.IO Client](https://socket.io/) | 实时通信 |
 
+### 前端扩展平台（`extensions/`）
+
+三项产品级功能（对话页截图 / 消息搜索弹窗 / 文件预览页）不是核心代码，而是**扩展**：
+宿主只保留插槽与渲染位，功能本体（含后端路由）在扩展目录里，可在「设置 → 扩展」里停用。
+
+| 路径 | 职责 | 关键文件 |
+|------|------|----------|
+| `extensions/<id>/` | 每个扩展一个 workspace 包：`extension.json`（唯一清单）+ `src/frontend/`（Vue 贡献点）+ `backend/extension.py`（FastAPI router，可选）。**后端代码必须在 `backend/`，不能进 `src/`**（生产 rsync 排除 `src/`）。 | [扩展开发指南](extensions-development.md) |
+| `broca-web/backend/app/extensions/` | 后端扩展宿主：`discover()`（扫描 + 校验清单）→ `load()`（按文件路径 import，异常隔离）→ 装配 router 与 `startup/shutdown()`；`state.py` 读写 `<configs 同目录>/extensions.json` 的启停状态。管理面 `GET/PUT /api/extensions` 永远注册。 | 契约唯一事实源 |
+| `broca-web/frontend/src/extensions/` | Web 端的运行期装配：`loader.ts`（读 `public/extensions/index.json` → 校验 → 注入 `<script>` → 交给 `ExtensionHost.activate()`）、`state.ts`（设置页状态单例）、`globals.ts`（共享运行时 `window.__brocaExtensionGlobals`） | 外部扩展加载的**唯一**入口 |
+
+> 与 Broca 核心的 Python 组件插件（`broca/components/` + `ComponentRegistry` + entry point）**不是同一套机制**：
+> 后者替换的是内核组件（LLM 客户端、工具执行器等），见 [插件开发指南](plugin-development-guide.md)。
+> 共享内核在 `packages/features/src/extensions/`（契约、`ExtensionHost`、注册表），两端宿主都只是接线。
+
 ### TUI 终端界面
 
 | 技术　　　　　　　　　　　　　　　 | 用途　　　　　 |

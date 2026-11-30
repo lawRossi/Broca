@@ -303,7 +303,7 @@ describe('shared settings panels (C10)', () => {
     expect(wrapper.emitted('save')).toBeUndefined()
   })
 
-  it('exposes all five panels, slots and the HostActions token', () => {
+  it('exposes all six panels, slots and the HostActions token', () => {
     const wrapper = mount(SettingsPanels, {
       props: { general, llm, toolPermission: tools, mcp },
       slots: { 'general-extra': '<span data-testid="custom-setting">custom</span>' },
@@ -313,8 +313,40 @@ describe('shared settings panels (C10)', () => {
     expect(wrapper.find('[data-testid="llm-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="tool-permission-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="mcp-panel"]').exists()).toBe(true)
+    // Task 5.2 — 第 6 个 tab：扩展（启停面板由宿主注入数据）。
+    expect(wrapper.find('[data-testid="extensions-panel"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="custom-setting"]').exists()).toBe(true)
     expect(wrapper.find('[data-testid="settings-panels"]').text()).toContain('客户端')
+    expect(wrapper.find('[data-testid="settings-panels"]').text()).toContain('扩展')
+  })
+
+  it('forwards extension rows and toggle/reload events without touching savers', async () => {
+    const rows = [
+      {
+        id: 'message-search',
+        name: '消息搜索',
+        version: '1.0.0',
+        loading: 'builtin' as const,
+        hosts: ['web'],
+        description: '',
+        enabled: true,
+        error: null,
+        has_backend: true,
+        status: 'active' as const,
+      },
+    ]
+    const wrapper = mount(SettingsPanels, {
+      props: { general, llm, toolPermission: tools, mcp, extensions: rows },
+    })
+
+    expect(wrapper.findAll('[data-testid="extension-row"]')).toHaveLength(1)
+    await wrapper.find('[data-testid="extension-toggle"]').trigger('click')
+    // 扩展启停有自己的事件：`save` 只承载 configs.json 的四个面板。
+    expect(wrapper.emitted('toggleExtension')).toEqual([['message-search', false]])
+    expect(wrapper.emitted('save')).toBeUndefined()
+
+    await wrapper.find('[data-testid="extensions-reload"]').trigger('click')
+    expect(wrapper.emitted('reloadExtensions')).toHaveLength(1)
   })
 
   it('documents every C10 field on both platforms', () => {

@@ -18,7 +18,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 const toasts = { info: vi.fn(), warning: vi.fn(), error: vi.fn(), success: vi.fn() }
-vi.mock('@broca/ui', () => ({ toast: toasts, confirm: async () => true }))
+// Partial mock (`importOriginal`): only the toast/confirm sinks are faked. A wholesale
+// replacement would hide every other export of `@broca/ui` from the shared barrels this
+// test imports transitively (`@broca/features` re-exports `CAPABILITIES`, for instance).
+vi.mock('@broca/ui', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@broca/ui')>()),
+  toast: toasts,
+  confirm: async () => true,
+}))
 
 const push = vi.fn(async () => {})
 const currentRoute = { value: { path: '/chat' } }

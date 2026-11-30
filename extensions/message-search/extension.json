@@ -1,0 +1,14 @@
+{
+  "id": "message-search",
+  "name": "消息搜索",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web", "vscode"],
+  "description": "聊天页 🔍 打开消息搜索弹窗：关键字 + 筛选 + 排序 + 分页，点开直达消息",
+  "author": "broca",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/session"
+  }
+}

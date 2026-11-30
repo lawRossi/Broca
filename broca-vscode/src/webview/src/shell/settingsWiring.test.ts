@@ -60,6 +60,18 @@ describe('settings screen wiring', () => {
     expect(source('ConfigApp.vue')).not.toContain('onDisplayModeChange')
   })
 
+  it('扩展 tab 的启停只在「面板内设置屏」接线（Task 5.2）', () => {
+    const app = source('App.vue')
+    // 列表/状态来自扩展宿主，启停走共享实现 —— 宿主只剩「提示需重启 / 失败 toast」。
+    expect(app).toContain('useExtensionHostOrNull()')
+    expect(app).toContain('createExtensionSettingsState({ host: extensionHost, platform })')
+    expect(app).toContain('extensions: () => extensionSettings?.rows.value ?? []')
+    expect(app).toContain('onToggleExtension:')
+    expect(app).toContain('onReloadExtensions:')
+    // 独立设置面板（ConfigApp）没有扩展宿主，不得再长一份接线。
+    expect(source('ConfigApp.vue')).not.toContain('onToggleExtension')
+  })
+
   it('连接地址只由两个 VS Code 入口写进 IDE 配置（Web 没有该字段）', () => {
     for (const file of ['App.vue', 'ConfigApp.vue']) {
       const code = source(file)

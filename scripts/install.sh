@@ -646,6 +646,22 @@ else
     exit 1
 fi
 
+# ---- 部署扩展（extensions/<id>/）----
+# 扩展是「前后端同目录」的：前端源码在 src/，后端代码在 backend/。
+# 安装目录只收运行期需要的文件，所以排除 node_modules / dist / src。
+# 后端代码**不许**放 src/ 下（会被下面的 --exclude 'src' 吃掉），必须在
+# extensions/<id>/backend/。仓库里还没有 extensions/ 时不得让安装失败 → -d 守卫。
+EXTENSIONS_SRC="$PROJECT_ROOT/extensions"
+if [[ -d "$EXTENSIONS_SRC" ]]; then
+    rsync -a --delete \
+      --exclude 'node_modules' --exclude 'dist' --exclude 'src' \
+      "$EXTENSIONS_SRC/" "$BROCA_WEB_DIR/extensions/"
+    info "扩展已部署: $BROCA_WEB_DIR/extensions/"
+else
+    mkdir -p "$BROCA_WEB_DIR/extensions"
+    warn "未发现扩展目录，跳过: $EXTENSIONS_SRC"
+fi
+
 # 生成后端 .env 文件（纯文件配置，替代环境变量注入）
 #
 # 注意：生成内容必须满足 app/core/config.py 的生产护栏 ——

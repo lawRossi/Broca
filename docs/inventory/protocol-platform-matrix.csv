@@ -72,3 +72,5 @@ localLogin,yes,no,httpOnly,
 editFile,yes,yes,passthrough,editFile
 getAvailableTools,yes,yes,passthrough,getAvailableTools
 getAvailableSkills,yes,yes,passthrough,getAvailableSkills
+listExtensions,yes,yes,passthrough,listExtensions
+setExtensionEnabled,yes,yes,passthrough,setExtensionEnabled

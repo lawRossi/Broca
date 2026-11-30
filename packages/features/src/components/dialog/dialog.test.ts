@@ -1,12 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { providePlatform, requestResolvedEvent, resetPlatformForTests } from '@broca/protocol'
-import type { ApiClient } from '@broca/protocol'
 import { createTestPlatform, type TestPlatform } from '../../stores/testPlatform.ts'
 import PermissionDialog from './PermissionDialog.vue'
 import AgentQueryDialog from './AgentQueryDialog.vue'
-import ChatSearchDialog from './ChatSearchDialog.vue'
 
 let platform: TestPlatform
 
@@ -148,31 +146,6 @@ describe('shared dialogs (C04)', () => {
     expect(mobile.find('textarea').attributes('rows')).toBe('2')
   })
 
-  it('opens with the main-branch web layout and auto-searches', async () => {
-    const call = vi.fn(async () => ({ messages: [], total: 0 }))
-    const apiClient = { call } as unknown as ApiClient
-    const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient },
-    })
-    await flushPromises()
-    expect(wrapper.text()).toContain('消息搜索')
-    expect(wrapper.find('[data-testid="search-reset"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="search-close"]').exists()).toBe(true)
-    expect(call).toHaveBeenCalledWith('searchSessionMessages', expect.objectContaining({ session_id: 's-1' }))
-  })
-
-  it('supports Escape close and focus restoration for dismissible dialogs', async () => {
-    const outside = document.createElement('button')
-    document.body.appendChild(outside)
-    outside.focus()
-    const wrapper = mount(ChatSearchDialog, { props: { visible: true }, attachTo: document.body })
-    await nextTick()
-    await wrapper.find('[role="dialog"]').trigger('keydown', { key: 'Escape' })
-    expect(wrapper.emitted('update:visible')?.[0]).toEqual([false])
-    await wrapper.setProps({ visible: false })
-    await nextTick()
-    expect(document.activeElement).toBe(outside)
-    wrapper.unmount()
-    outside.remove()
-  })
+  // 消息搜索弹窗的两条用例（web 布局 + Escape 焦点恢复）随组件一起迁到
+  // `extensions/message-search/src/frontend/dialog.test.ts`（Task 3.3 已复制，Task 3.5 删原件）。
 })

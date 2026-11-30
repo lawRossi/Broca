@@ -4,7 +4,7 @@
 
 ## 0. 四条不变量
 
-1. 依赖方向只能 `@broca/protocol` → `@broca/ui` → `@broca/features` → app；共享包不得反向依赖 Vue/Pinia/axios/vscode/平台 API。
+1. 依赖方向只能 `@broca/protocol` → `@broca/ui` → `@broca/features` → `extensions/*` → app；共享包不得反向依赖 Vue/Pinia/axios/vscode/平台 API。
 2. 协议表是 REST / socket / webview channel 的**唯一事实源**；app 只调用 `platform.apiClient.call(op, params)`，不写后端路径字面量。
 3. 禁止 Element Plus、`el-*` 标签、`ElMessage|ElMessageBox`、显式 `any`、未登记 channel；`pnpm verify:arch` 默认全仓 error。
 4. 每个 bug 修复必须带失败→通过回归用例；测试与生产隔离（fake home / mock 传输，不读真实 `~/.broca/`、不占真实端口）。
@@ -17,6 +17,21 @@
 | **平台原生能力**（VS Code diff editor / 原生选择器 / 语音） | **注册表 token**：`DiffViewer`/`AudioInput`/`FilePicker`/`Feedback`/`SessionPanel`/`HostActions`，在 `createBrocaPlugin({ components })` 注册 | 不要在共享组件里 `import 'vscode'` 或写平台分支；token 列表不可私增 |
 | **能力有无**（按钮是否显示） | **CapabilityGate** + `PlatformContext.capabilities`：`nativeAudio`/`nativeFilePicker`/`treeView`/`diffEditor`/`clipboard` | 不要用 `<button v-if="platform === 'vscode'">`，能力位由平台上下文声明 |
 | **通用 UI / token** | 直接用 `@broca/ui` 的 `Ui*` 与 `TOKEN_NAMES` 中的 `--broca-*` CSS 变量 | 不要新增 Element Plus 或本地同款组件 |
+
+### 何时用 slot / 运行时扩展 / 组件 token
+
+这张表回答「我要加的东西到底该放哪」，按**从小到大**排列：
+
+| 想要的东西 | 用哪个机制 | 放哪里 | 例子 |
+|---|---|---|---|
+| 某页多一个按钮/横幅/浮层 | **slot 贡献点**（`ctx.contributions.slot`） | `extensions/<id>/src/frontend/`，或 core 组件里的 `<ExtensionSlot :name>` 渲染位 | 聊天页右上角的 🔍（`header-actions`）、📂 |
+| 一整个页面/弹窗/热键+遮罩 | **运行时扩展**（`screen` / `dialogs` 槽 / `root`） | `extensions/<id>/`（清单 + 入口 + 可选后端 router） | 截图、消息搜索、文件预览页 |
+| 替换平台原生实现 | **组件 token**（`component(token, impl)`，token 只能来自 `COMPONENT_TOKENS`） | app 的 `createBrocaPlugin({ components })` 或扩展 | VS Code 的 `DiffViewer` / `AudioInput` |
+| 换个配色/主题 | **`theme()` 贡献点** | `extensions/<id>/` 或 app 的 `themes` 参数 | 自定义主题 |
+| 平台是否具备某能力 | **能力位**（`PlatformContext.capabilities` + `<CapabilityGate>`） | 平台适配层 | `nativeAudio` / `clipboard` |
+
+判断口诀：**能进 `extensions/` 的产品功能就别进 `packages/features`** —— 放进去意味着它不能再被关掉，
+而「关掉即消失」正是扩展平台存在的意义（G2）。完整契约见 [扩展开发指南](extensions-development.md)。
 
 ### 能力位的声明与消费（显式约定）
 

@@ -11,11 +11,13 @@ import type { GeneralConfig, LLMWireConfig, McpConfig, ToolPermissionConfig } fr
 import { UiTabPane, UiTabs } from '@broca/ui'
 import type { DisplayMode } from '../../stores/preferences.ts'
 import type { SettingsPanel } from './panels.ts'
+import type { ExtensionSettingsRow } from '../../extensions/state'
 import ClientConfigPanel from './ClientConfigPanel.vue'
 import GeneralConfigPanel from './GeneralConfigPanel.vue'
 import LLMConfigPanel from './LLMConfigPanel.vue'
 import ToolPermissionPanel from './ToolPermissionPanel.vue'
 import McpConfigPanel from './McpConfigPanel.vue'
+import ExtensionsPanel from './ExtensionsPanel.vue'
 
 withDefaults(
   defineProps<{
@@ -27,12 +29,18 @@ withDefaults(
     serverUrl?: string
     wsUrl?: string
     saving?: boolean
+    /** Task 5.2 — 扩展列表由宿主注入（内置 + 外部，含实时状态）。 */
+    extensions?: readonly ExtensionSettingsRow[]
+    extensionsBusy?: boolean
   }>(),
-  { displayMode: 'detail', serverUrl: '', wsUrl: '', saving: false },
+  { displayMode: 'detail', serverUrl: '', wsUrl: '', saving: false, extensions: () => [], extensionsBusy: false },
 )
 
 const emit = defineEmits<{
   save: [panel: SettingsPanel, value: unknown]
+  /** 扩展启停不走 `save`：它写的是 `extensions.json`，不是 `configs.json`。 */
+  toggleExtension: [id: string, enabled: boolean]
+  reloadExtensions: []
 }>()
 
 const active = ref('general')
@@ -80,6 +88,15 @@ const active = ref('general')
         >
           <template #client-extra="scope"><slot name="client-extra" v-bind="scope" /></template>
         </ClientConfigPanel>
+      </UiTabPane>
+      <UiTabPane name="extensions" label="扩展">
+        <slot name="extensions-extra" />
+        <ExtensionsPanel
+          :extensions="extensions"
+          :busy="extensionsBusy"
+          @toggle="(id, enabled) => emit('toggleExtension', id, enabled)"
+          @reload="emit('reloadExtensions')"
+        />
       </UiTabPane>
     </UiTabs>
   </div>

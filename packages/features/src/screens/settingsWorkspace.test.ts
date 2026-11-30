@@ -184,6 +184,19 @@ describe('useSettingsWorkspace', () => {
     ])
   })
 
+  it('「扩展」面板不落任何 save op（它写 extensions.json，不写 configs.json）', async () => {
+    const call = api(ctx)
+    mountBinding({})
+    await flushPromises()
+    call.mockClear()
+
+    current().savePanel('extensions', undefined)
+    await flushPromises()
+
+    // 少接这个分支时 `savers[panel]` 会直接编译失败（穷尽性检查），运行期则必须静默。
+    expect(call.mock.calls).toEqual([])
+  })
+
   it('workspaceHandlers.save 与 savePanel 等价（宿主只摊 handler 对象）', async () => {
     const call = api(ctx)
     mountBinding({})

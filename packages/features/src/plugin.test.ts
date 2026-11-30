@@ -1,11 +1,22 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createApp, h, inject } from 'vue'
+import * as vue from 'vue'
+import * as ui from '@broca/ui'
+import * as protocol from '@broca/protocol'
 import { BrocaPlatformKey as ProtocolPlatformKey, resetPlatformForTests, type PlatformContext } from '@broca/protocol'
 import { BrocaRegistryKey, BrocaThemeKey, themeApi as uiThemeApi, type ComponentToken } from '@broca/ui'
 import { createBrocaPlugin, BrocaFeedbackKey, usePlatform } from './plugin'
 import { DEFAULT_MEDIA_BASE, MEDIA_BASE_KEY } from './components/message/mediaUrl'
 import { BrocaNavigationKey, createNavigation } from './navigation'
 import { ThemeApiKey } from './themes/ThemeProvider'
+import * as features from './index'
+import { createExtensionHost } from './extensions/host'
+import {
+  BrocaChatActionsKey,
+  BrocaExtensionsKey,
+  useExtensionRegistry,
+  useExtensionRegistryOrNull,
+} from './extensions/keys'
 
 function platform(): PlatformContext {
   return {
@@ -104,5 +115,59 @@ describe('Task 3.7 createBrocaPlugin', () => {
       injected?.back()
       expect(nav.current.screen).toBe('chat')
     })
+  })
+
+  /**
+   * Task 1.3 — the extension host is provided under both keys, and its component
+   * registry is the same instance `createUIPlugin` hands to `useComponent()`. Sharing
+   * one instance is what makes an extension's token override visible to the app *and*
+   * revocable when the extension is disabled.
+   */
+  it('provides the extension host registry under both extension keys', () => {
+    const ctx = platform()
+    const nav = createNavigation()
+    const extensions = createExtensionHost({
+      platform: ctx,
+      navigation: nav,
+      host: 'web',
+      vue,
+      ui: {
+        ComponentRegistry: ui.ComponentRegistry,
+        registerTheme: ui.registerTheme,
+        unregisterTheme: ui.unregisterTheme,
+      },
+      screenHost: true,
+      sharedGlobals: () => ({ vue, ui, features, protocol }),
+    })
+    const app = createApp({ render: () => h('div') })
+    app.use(createBrocaPlugin({ platform: ctx, navigation: nav, extensions }))
+
+    let extensionsKey: unknown
+    let chatActionsKey: unknown
+    app.runWithContext(() => {
+      extensionsKey = inject(BrocaExtensionsKey)
+      chatActionsKey = inject(BrocaChatActionsKey)
+    })
+    expect(extensionsKey).toBe(extensions.registry)
+    expect(chatActionsKey).toBe(extensions.registry)
+    // Reference equality through the public helper, not just the raw key.
+    expect(app.runWithContext(() => useExtensionRegistry())).toBe(extensions.registry)
+
+    let uiRegistry: unknown
+    app.runWithContext(() => {
+      uiRegistry = inject(BrocaRegistryKey)
+    })
+    expect(uiRegistry).toBe(extensions.componentRegistry)
+  })
+
+  it('leaves extension keys unprovided when no host is installed', () => {
+    const app = createApp({ render: () => h('div') })
+    app.use(createBrocaPlugin({ platform: platform(), navigation: createNavigation() }))
+
+    let registry: unknown = 'sentinel'
+    app.runWithContext(() => {
+      registry = useExtensionRegistryOrNull()
+    })
+    expect(registry).toBeNull()
   })
 })

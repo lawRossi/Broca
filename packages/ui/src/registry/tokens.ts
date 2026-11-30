@@ -19,6 +19,7 @@ export const SLOT_NAMES = [
   'message-actions',
   'turn-footer',
   'diff-viewer',
+  'header-actions',
 ] as const
 
 export type FixedSlotName = (typeof SLOT_NAMES)[number]

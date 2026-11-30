@@ -13,6 +13,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { createApp, defineComponent, h, nextTick } from 'vue'
+import { BrocaExtensionsKey, ExtensionOutlet, createExtensionRegistry } from '@broca/features'
 
 function read(relative: string): string {
   const root = process.cwd().endsWith('broca-vscode') ? process.cwd() : resolve(process.cwd(), 'broca-vscode')
@@ -367,5 +369,113 @@ describe('会话管理抽屉的「只看当前项目」筛选（VS Code 默认�
     expect(webChat).not.toMatch(/default-workspace/)
     expect(webChat).not.toMatch(/filter-by-workspace/)
     expect(webChat).not.toMatch(/setWorkspaceScope/)
+  })
+})
+
+/**
+ * Task 1.3 — `<ExtensionOutlet />` 是 `root` 贡献在 VS Code webview 的唯一渲染入口。
+ *
+ * **为什么这里不整棵挂载 `App.vue`（方案 A，已与用户对齐）**：`broca-vscode` 的 vitest
+ * project 没有 `@vue/test-utils`（webview 侧 0 处 SFC 挂载），而 webview 的 `App.vue`
+ * 依赖 `usePlatform()` 注入、vscode messenger、三个 store、`WebviewScreen` 导航状态与
+ * `useCurrentSession` 的宿主桥——整棵挂载会变成「平台桩集成测试」，反而看不出
+ * 「outlet 到底挂没挂」。因此拆成两条互补证据：
+ *   ① 源码契约：`App.vue` 里有 `<ExtensionOutlet />`，位置在 `<UiToastHost />` 之前
+ *      （overlay 盖住页面、但在 toast/confirm 之下），且 `main.ts` 绑定了共享运行时；
+ *   ② 行为契约：用真实注册表挂载 `<ExtensionOutlet />` 本身 —— 注册 `root` 贡献后出现
+ *      节点、移除后消失、无贡献时完全不产生 `[data-testid="extension-outlet"]`。
+ * 两端根组件用的是同一个组件、同一份注册表，Web 侧的整棵 `App.vue` 挂载由
+ * `broca-web/frontend/src/views/__tests__/app.wiring.test.ts` 覆盖。
+ */
+describe('root 贡献通过宿主 outlet 渲染（VS Code webview）', () => {
+  const appSource = read('src/webview/src/App.vue')
+  const mainSource = read('src/webview/src/main.ts')
+
+  it('挂载 outlet 并把共享运行时绑定在入口', () => {
+    expect(appSource).toMatch(/import \{[^}]*\bExtensionOutlet\b[^}]*\} from '@broca\/features'/)
+    expect(appSource).toContain('<ExtensionOutlet />')
+    // 顺序契约：在聊天 UI 之后、toast/confirm 之前。
+    expect(appSource.indexOf('<ExtensionOutlet />')).toBeGreaterThan(appSource.indexOf('<ChatWorkspace'))
+    expect(appSource.indexOf('<ExtensionOutlet />')).toBeLessThan(appSource.indexOf('<UiToastHost />'))
+    expect(mainSource).toContain('bindSharedGlobals(')
+    expect(mainSource).toContain('sharedGlobals: () => window.__brocaExtensionGlobals')
+    // 没有页面路由，screen() 在此宿主是 no-op。
+    expect(mainSource).toContain('screenHost: false')
+  })
+
+  it('root_contribution_renders_through_host_outlet', async () => {
+    const RootProbe = defineComponent({
+      name: 'RootProbe',
+      setup: () => () => h('div', { 'data-testid': 'root-probe' }, 'root'),
+    })
+    const registry = createExtensionRegistry()
+    const host = document.createElement('div')
+    const app = createApp({ render: () => h(ExtensionOutlet) })
+    app.provide(BrocaExtensionsKey, registry)
+    app.mount(host)
+
+    // 无贡献：不产生包裹元素（只剩 Vue 的空注释占位），宿主 DOM 与未插桩时一致。
+    expect(host.querySelector('[data-testid="extension-outlet"]')).toBeNull()
+    expect(host.children).toHaveLength(0)
+
+    registry.addRoot('overlay-probe', RootProbe)
+    await nextTick()
+    expect(host.querySelector('[data-testid="extension-outlet"]')).not.toBeNull()
+    expect(host.querySelectorAll('[data-testid="root-probe"]')).toHaveLength(1)
+
+    registry.removeExtension('overlay-probe')
+    await nextTick()
+    expect(host.querySelectorAll('[data-testid="root-probe"]')).toHaveLength(0)
+    expect(host.querySelector('[data-testid="extension-outlet"]')).toBeNull()
+
+    app.unmount()
+  })
+})
+
+/**
+ * Task 3.5 — 三项功能迁出宿主后，webview 的「功能不回退」按两条互补证据锁定（同上一节
+ * 的理由：本 project 没有 Vue 插件，不能整棵挂载 `App.vue`）：
+ *   ① 入口契约：`main.ts` 静态装配三个内置扩展，且在 `mount()` 之前 `await` 激活 ——
+ *      webview 没有运行时加载器，漏装配就等于该功能在 VS Code 里彻底消失；
+ *   ② 外壳契约：`App.vue` 里不再有搜索弹窗、📂 入口与文件页 —— 它们由扩展贡献，
+ *      宿主只保留 `#dialogs` 槽给共享弹窗（权限 / 追问 / diff）。
+ * 「点击 🔍 真的打开弹窗」的行为链路由 features project 的 `useChatShell.test.ts`
+ * （`extension_chat_action_is_the_only_owner_of_a_message_action`）覆盖：webview 与 Web
+ * 用的是同一份绑定层，这一点由本文件上一节「两端外壳共用 useChatShell」守住。
+ */
+describe('三项功能由扩展提供（VS Code webview，Task 3.5）', () => {
+  const appSource = read('src/webview/src/App.vue')
+  const mainSource = read('src/webview/src/main.ts')
+
+  it('main.ts 装配三个内置扩展，并在挂载前 await 激活', () => {
+    for (const pkg of ['@broca/ext-screenshot', '@broca/ext-message-search', '@broca/ext-file-preview']) {
+      expect(mainSource).toContain(pkg)
+    }
+    // 顺序：截图 overlay → 搜索弹窗 → 文件页（与 Web 入口一致）。
+    const order = ['ext-screenshot', 'ext-message-search', 'ext-file-preview'].map((pkg) => mainSource.indexOf(pkg))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+
+    expect(mainSource).toMatch(/await extensions\.activate\(\s*\w+,\s*\w+Manifest,?\s*\)/)
+    // 首帧就要有贡献：激活早于 mount（激活只让出微任务，不影响首屏）。
+    expect(mainSource.indexOf('activateBuiltins()')).toBeLessThan(mainSource.indexOf("app.mount('#app')"))
+  })
+
+  it('聊天页不再内建搜索弹窗与「文件预览」入口', () => {
+    // 按扩展侧真实的 testid / 状态名断言（不写组件名：宿主里出现组件名本身就要红灯，
+    // 那条规则由 `scripts/frontend/__tests__/no-feature-residue.test.mjs` 守）。
+    expect(appSource).not.toContain('chat-search-dialog')
+    expect(appSource).not.toContain('searchVisible')
+    expect(appSource).not.toContain('open-files')
+    expect(appSource).not.toContain('showFilesEntry')
+    // 槽位仍在：扩展要靠它把搜索弹窗挂进聊天页。
+    expect(appSource).toMatch(/<template #dialogs>/)
+    expect(appSource).toMatch(/<PermissionDialog\b/)
+    expect(appSource).toMatch(/<DiffDialog\b/)
+  })
+
+  it('webview 没有文件页（无页面路由 → screen 贡献是 no-op）', () => {
+    expect(appSource).not.toContain('files-screen')
+    expect(appSource).not.toContain('ExtensionScreen')
+    expect(mainSource).toContain('screenHost: false')
   })
 })

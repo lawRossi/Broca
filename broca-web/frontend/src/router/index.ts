@@ -19,7 +19,12 @@ const routes: RouteRecordRaw[] = [
   { path: '/crews', name: 'Crews', component: () => import('@/views/Crews.vue'), meta: { requiresAuth: true } },
   { path: '/jobs', name: 'Jobs', component: () => import('@/views/Jobs.vue'), meta: { requiresAuth: true } },
   { path: '/tasks', name: 'Tasks', component: () => import('@/views/Tasks.vue'), meta: { requiresAuth: true } },
-  { path: '/files', name: 'Files', component: () => import('@/views/Files.vue'), meta: { requiresAuth: true } },
+  {
+    path: '/files',
+    name: 'Files',
+    component: () => import('@/views/ExtensionScreenRoute.vue'),
+    meta: { requiresAuth: true },
+  },
   {
     path: '/settings',
     name: 'Settings',

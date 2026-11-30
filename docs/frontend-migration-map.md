@@ -1,5 +1,10 @@
 # 前端迁移对照表（Task 5.3）
 
+> **Phase 3 之后的归属变化**：截图 / 消息搜索 / 文件预览页三项功能已从 `@broca/features`
+> 进一步迁入 `extensions/{screenshot,message-search,file-preview}/`（内置扩展、默认启用逻辑 = 设置页
+> 「扩展」开关）。本表是迁移当时的 D 记录，凡涉及这三个功能的行，**最终归属以
+> [§1.0 扩展归属](#10-三项功能的最终归属phase-3-之后)为准**。
+>
 > 事实源：计划 §文件所有权矩阵 / §现有 API 模块处置表 / §契约清单；`docs/inventory/protocol-ops.csv`、
 > `settings-field-map.csv`（`el-to-ui-map.csv` 已随 Element Plus 移除退役）；以及工作树 `git status --short` 的 D 记录
 > （Web 67 + VS Code 41，含 3 个旧 lockfile/workspace 文件）。本表只做索引，不改任何源码。
@@ -18,10 +23,10 @@
 | 6 | `broca-vscode/src/webview/src/components/ChatInput.vue` | `@broca/features` ChatInput | 4.2 删除 webview 组件副本 |
 | 7 | `broca-vscode/src/webview/src/components/ChatMessageItem.vue` | `@broca/features` MessageItem | 4.2 删除 webview 组件副本 |
 | 8 | `broca-vscode/src/webview/src/components/ChatMessageList.vue` | `@broca/features` MessageList | 4.2 删除 webview 组件副本 |
-| 9 | `broca-vscode/src/webview/src/components/ChatSearchDialog.vue` | `@broca/features` ChatSearchDialog | 4.2 删除 webview 组件副本 |
+| 9 | `broca-vscode/src/webview/src/components/ChatSearchDialog.vue` | `extensions/message-search`（经 `@broca/features` 插槽渲染） | 4.2 删除 webview 组件副本；Phase 3 起本体在扩展内（见 §1.0） |
 | 10 | `broca-vscode/src/webview/src/components/ChatTurnCard.vue` | `@broca/features` TurnCard | 4.2 删除 webview 组件副本 |
 | 11 | `broca-vscode/src/webview/src/components/ErrorToast.vue` | `@broca/ui` UiToastHost + `platform/feedback.ts` | 4.2 删除 webview 组件副本 |
-| 12 | `broca-vscode/src/webview/src/components/FilePreview.vue` | `@broca/features` FilesScreen + `platform/hostBridge.ts` | 4.2 删除 webview 组件副本 |
+| 12 | `broca-vscode/src/webview/src/components/FilePreview.vue` | `extensions/file-preview`（`screen('files')`）+ `platform/hostBridge.ts` | 4.2 删除 webview 组件副本；Phase 3 起本体在扩展内（见 §1.0） |
 | 13 | `broca-vscode/src/webview/src/components/JobPage.vue` | `@broca/features` JobListScreen | 4.2 删除 webview 组件副本 |
 | 14 | `broca-vscode/src/webview/src/components/LoadingOverlay.vue` | `@broca/ui` UiProgress / 共享屏幕 loading 态 | 4.2 删除 webview 组件副本 |
 | 15 | `broca-vscode/src/webview/src/components/MultiSelect.vue` | `UiSelect` + `@broca/protocol` `multiSelect` 逻辑（C11） | 4.2 删除 webview 组件副本；共享 `MultiSelect.vue` 于收尾清理中一并退役（无产品调用点） |
@@ -72,13 +77,13 @@
 | 60 | `broca-web/frontend/src/components/ChatInput.vue` | `@broca/features` ChatInput（C01） | 旧 view/component 删除，改挂共享实现 |
 | 61 | `broca-web/frontend/src/components/ChatMessageItem.vue` | `@broca/features` MessageItem | 旧 view/component 删除，改挂共享实现 |
 | 62 | `broca-web/frontend/src/components/ChatMessageList.vue` | `@broca/features` MessageList | 旧 view/component 删除，改挂共享实现 |
-| 63 | `broca-web/frontend/src/components/ChatSearchDialog.vue` | `@broca/features` ChatSearchDialog（I09） | 旧 view/component 删除，改挂共享实现 |
+| 63 | `broca-web/frontend/src/components/ChatSearchDialog.vue` | `extensions/message-search`（I09，`dialogs` 槽） | 旧 view/component 删除；Phase 3 起本体在扩展内（见 §1.0） |
 | 64 | `broca-web/frontend/src/components/ChatTurnCard.vue` | `@broca/features` TurnCard（C02） | 旧 view/component 删除，改挂共享实现 |
 | 65 | `broca-web/frontend/src/components/CreateSessionDialog.vue` | `@broca/features` SessionDrawer / ChatWorkspace 创建会话分支 | 旧 view/component 删除，改挂共享实现 |
 | 66 | `broca-web/frontend/src/components/CrewProgressDag.vue` | `@broca/features` CrewDagCanvas | 旧 view/component 删除，改挂共享实现 |
 | 67 | `broca-web/frontend/src/components/CrewYamlEditor.vue` | `@broca/features` CrewYamlEditor | 旧 view/component 删除，改挂共享实现 |
-| 68 | `broca-web/frontend/src/components/FileBrowser.vue` | `@broca/features` FilesScreen | 旧 view/component 删除，改挂共享实现 |
-| 69 | `broca-web/frontend/src/components/FilePreview.vue` | `@broca/features` FilesScreen + `platform/hostBridge`（无独立同组件） | 旧 view/component 删除，改挂共享实现 |
+| 68 | `broca-web/frontend/src/components/FileBrowser.vue` | `extensions/file-preview`（`screen('files')`） | 旧 view/component 删除；Phase 3 起本体在扩展内（见 §1.0） |
+| 69 | `broca-web/frontend/src/components/FilePreview.vue` | `extensions/file-preview` + `platform/hostBridge`（无独立同组件） | 旧 view/component 删除；Phase 3 起本体在扩展内（见 §1.0） |
 | 70 | `broca-web/frontend/src/components/JobDetail.vue` | `@broca/features` JobListScreen（详情内联） | 旧 view/component 删除，改挂共享实现 |
 | 71 | `broca-web/frontend/src/components/JobList.vue` | `@broca/features` JobListScreen | 旧 view/component 删除，改挂共享实现 |
 | 72 | `broca-web/frontend/src/components/LoadingOverlay.vue` | `@broca/ui` UiProgress / UiDialog loading 态（无独立同组件） | 旧 view/component 删除，改挂共享实现 |
@@ -119,14 +124,28 @@
 | 107 | `broca-web/frontend/src/views/settings/McpConfigPanel.vue` | `@broca/features/src/components/settings/McpConfigPanel.vue` | C10 配置面板共享 |
 | 108 | `broca-web/frontend/src/views/settings/ToolPermissionPanel.vue` | `@broca/features/src/components/settings/ToolPermissionPanel.vue` | C10 配置面板共享 |
 
+### 1.0 三项功能的最终归属（Phase 3 之后）
+
+| 功能 | 迁移前 | 迁移中（R3 系列） | **最终归属** |
+|---|---|---|---|
+| 对话页框选截图（`Ctrl/Cmd+Shift+X`） | `@broca/features` 的 `components/screenshot/` | 同上 | `extensions/screenshot/`（`loading: builtin`，贡献 `root` 遮罩 + 快捷键；`requires: ["clipboard"]`） |
+| 消息搜索弹窗（头部 🔍） | `packages/features/src/components/ChatSearchDialog.vue` + `ChatWorkspace` 里的按钮 | `@broca/features` 共享弹窗 | `extensions/message-search/`（贡献 `dialogs` 槽 + `header-actions` 的 🔍 + `chatAction('search')`；后端 `/api/session/{id}/messages/search`） |
+| 文件浏览/预览页（`/files`） | `broca-web/frontend/src/views/Files.vue` → `packages/features/src/screens/FilesScreen.vue` | 同上 | `extensions/file-preview/`（贡献 `screen('files')` + `header-actions` 的 📂；后端 `/api/files/{info,preview,edit}`） |
+
+三者的共同点：核心 `@broca/features` / app 里只剩**插槽与渲染位**，功能本体与后端路由都在扩展目录内，
+因此「停用扩展」能真的让入口、弹窗、整页与后端路由一起消失（设置 → 扩展）。
+完整契约见 [扩展开发指南](extensions-development.md)。
+
 ### 1.1 组件 / 屏幕高频映射摘要
 
 | 旧组件族 | 新组件 / 屏幕 |
 |---|---|
 | `ChatInput`（两端）、`ChatMessageItem/List`、`ChatTurnCard` | `@broca/features` `ChatInput` / `MessageItem` / `MessageList` / `TurnCard` |
-| `AgentSidebar`、`AgentQueryDialog`、`ChatInfoSidebar`、`PermissionDialog`、`ChatSearchDialog` | `@broca/features` 同名共享组件 |
+| `AgentSidebar`、`AgentQueryDialog`、`ChatInfoSidebar`、`PermissionDialog` | `@broca/features` 同名共享组件 |
+| `ChatSearchDialog` | `extensions/message-search`（`@broca/features` 只提供 `dialogs` 插槽） |
 | `SessionList/Card/SearchFilter/Actions`、`views/Sessions.vue` | `@broca/features` `SessionDrawer` 屏幕 + 同名会话组件 |
-| `TaskList/TaskDetail`、`JobList/JobDetail`、`FileBrowser/FilePreview` | `@broca/features` `TaskListScreen` / `JobListScreen` / `FilesScreen` |
+| `TaskList/TaskDetail`、`JobList/JobDetail` | `@broca/features` `TaskListScreen` / `JobListScreen` |
+| `FileBrowser/FilePreview` | `extensions/file-preview` 的 `FilesScreen`（贡献 `screen('files')`） |
 | `CrewProgressDag`、`CrewYamlEditor` | `@broca/features` `CrewDagCanvas` / `CrewYamlEditor` |
 | 三端 settings 面板（Web 3 + VS Code 5） | `@broca/features/src/components/settings/*` 五面板 + `SettingsPanels` |
 | `LoadingOverlay`、`ErrorToast`、`settings.css` | `@broca/ui` `UiProgress`/`UiToastHost` + `tokens.css`（Web 基础层 `web-base.css` 仅 Web） |

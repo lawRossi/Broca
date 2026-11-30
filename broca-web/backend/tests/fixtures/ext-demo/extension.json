@@ -1,0 +1,13 @@
+{
+  "id": "ext-demo",
+  "name": "扩展示例",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web", "vscode"],
+  "description": "Phase 2 fixture：后端导出 GET /demo/ping 的 router",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/demo"
+  }
+}

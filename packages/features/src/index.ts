@@ -6,6 +6,23 @@ export { default as ThemeSelector } from './themes/ThemeSelector.vue'
 // Task 3.7 — unified plugin contract and shared navigation.
 export * from './navigation'
 export * from './plugin'
+// Task 1.2 — extension surface: contract, manifest validation, contribution registry
+// and the three mount components (root outlet / named slot / whole screen).
+export * from './extensions/contract'
+export * from './extensions/manifest'
+export * from './extensions/registry'
+export * from './extensions/keys'
+export * from './extensions/host'
+// Task 5.1/5.2 — extension management state (backend truth + live lifecycle).
+export * from './extensions/state'
+// Task 1.3 — the shared extension runtime contract (symbol name / shape / idempotency).
+// Pure: hosts pass the object to publish to (`window`), so the kernel never touches DOM.
+export * from './extensions/globals'
+export { default as ExtensionOutlet } from './extensions/ExtensionOutlet.vue'
+export { default as ExtensionSlot } from './extensions/ExtensionSlot.vue'
+export { default as ExtensionScreen } from './extensions/ExtensionScreen.vue'
+// Task 5.2 — the shared settings panel for enabling / disabling extensions.
+export { default as ExtensionsPanel } from './components/settings/ExtensionsPanel.vue'
 // Task 3.1/3.2 — shared stores, models and components (barrel for Phase 4)
 export * from './stores/context'
 export { useAgentStore } from './stores/agent'
@@ -35,19 +52,9 @@ export { default as TurnCard } from './components/message/TurnCard.vue'
 export { default as MessageItem } from './components/message/MessageItem.vue'
 // 图片放大预览（共享唯一实现；消息组件内部已使用，宿主也可单独复用）
 export { default as ImageLightbox } from './components/message/ImageLightbox.vue'
-// 文件内容预览（文本 / 图片 / 音视频），文件浏览器与宿主共用同一实现
-export { default as FilePreviewDialog } from './components/file/FilePreviewDialog.vue'
-export {
-  fileBaseName,
-  fileExtension,
-  formatFileSize,
-  guessMimeType,
-  previewEncoding,
-  previewKind,
-  textLines,
-  toDataUrl,
-  type FilePreviewKind,
-} from './components/file/filePreview.ts'
+// 文件内容预览（预览弹窗 + 预览状态机）已随 Task 3.5 迁入 `@broca/ext-file-preview`：
+// 宿主不再有这份实现，`features` 也不反向依赖扩展。`DiffDialog` 唯一需要的那点路径
+// 处理留在 `components/message/pathUtil.ts`。
 export { imageGallery, isImageAttachment } from './components/message/imageGallery.ts'
 export type { GalleryImage, LightboxImage } from './components/message/imageGallery.ts'
 export type {
@@ -63,48 +70,10 @@ export type { AsrAdapter, AsrAdapterEvent, AttachmentAdapter, UploadedFileData }
 export type { CompletionSource, CompletionOption, CompletionTrigger } from './components/input/completion.ts'
 export { useChatCompletionSources } from './components/input/completionSources.ts'
 export type { ChatCompletionSourcesOptions } from './components/input/completionSources.ts'
-// Chat screenshot: `Ctrl/Cmd+Shift+X` → crop overlay → PNG on the clipboard.
-export { default as ScreenshotOverlay } from './components/screenshot/ScreenshotOverlay.vue'
-export { useScreenshot, isUserCancellation } from './components/screenshot/useScreenshot.ts'
-export type {
-  ScreenshotNotifyType,
-  ScreenshotPhase,
-  UseScreenshotOptions,
-} from './components/screenshot/useScreenshot.ts'
-export {
-  captureDisplayFrame,
-  copyImageToClipboard,
-  cropFrame,
-  downloadBlob,
-  formatSize,
-  grabVideoFrame,
-  isImageClipboardSupported,
-  isScreenshotSupported,
-  releaseFrame,
-  unsupportedReason,
-  type CapturedFrame,
-} from './components/screenshot/capture.ts'
-export {
-  DEFAULT_SCREENSHOT_HOTKEY,
-  MIN_SELECTION_SIZE,
-  clampRect,
-  computeContainFit,
-  hasArea,
-  isScreenshotHotkey,
-  normalizeRect,
-  selectionRect,
-  sourceBounds,
-  toSourceRect,
-  type FitRect,
-  type HotkeyEvent,
-  type HotkeySpec,
-  type Point,
-  type Rect,
-  type Size,
-} from './components/screenshot/geometry.ts'
+// 截图（hotkey → crop overlay → 剪贴板）已随 Task 3.5 整体迁入
+// `@broca/ext-screenshot`；宿主侧不再导出任何截图符号。
 export { default as PermissionDialog } from './components/dialog/PermissionDialog.vue'
 export { default as AgentQueryDialog } from './components/dialog/AgentQueryDialog.vue'
-export { default as ChatSearchDialog } from './components/dialog/ChatSearchDialog.vue'
 export { default as SessionList } from './components/session/SessionList.vue'
 export { default as SessionDrawer } from './components/session/SessionDrawer.vue'
 export { default as AgentSidebar } from './components/session/AgentSidebar.vue'
@@ -201,7 +170,6 @@ export type {
 } from './screens/useSettingsWorkspace.ts'
 export { default as TaskListScreen } from './screens/TaskListScreen.vue'
 export { default as JobListScreen } from './screens/JobListScreen.vue'
-export { default as FilesScreen } from './screens/FilesScreen.vue'
 // R3.2 — detail screens declared by `ScreenName` (taskDetail/jobDetail).
 export { default as TaskDetailScreen } from './screens/TaskDetailScreen.vue'
 export { default as JobDetailScreen } from './screens/JobDetailScreen.vue'

@@ -13,7 +13,14 @@ import { fileURLToPath } from 'node:url'
 const rootArg = process.argv.indexOf('--root')
 const ROOT = rootArg >= 0 ? path.resolve(process.argv[rootArg + 1] ?? '.') : fileURLToPath(new URL('../..', import.meta.url))
 const PACKAGES = path.join(ROOT, 'packages')
-const APPS = [path.join(ROOT, 'broca-web/frontend/src'), path.join(ROOT, 'broca-vscode/src')]
+/**
+ * Task 3.1 — 内置扩展（`extensions/<id>/src`）和两个 app 一样按 **app 规则**扫描：
+ * 深链 import、重复协议类型、`types.ts` 单一事实源、以及由 `TEST_ROOTS` 派生的测试
+ * 隔离扫描都自动覆盖到它。**注意**：`any` 规则不在 `APPS` 这条链上（现有 `anyType`
+ * 只遍历 `PACKAGES`），所以下面另起一段独立的 `extensions` 扫描。
+ */
+const EXTENSIONS = path.join(ROOT, 'extensions')
+const APPS = [path.join(ROOT, 'broca-web/frontend/src'), path.join(ROOT, 'broca-vscode/src'), EXTENSIONS]
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.git', '.turbo', 'coverage'])
 // Two-stage guard: Phase 2–3 = packages strict / apps baseline; Phase 4.1+ flips to全仓 error.
 // Phase 4.1 done: strict is now the default; set BROCA_STRICT_LINT=0 only as an explicit escape hatch.
@@ -82,6 +89,35 @@ for (const file of packageFiles) {
         violations.push(`${rel}: forbidden dependency ${spec} from @broca/${pkg}`)
       }
     }
+  }
+}
+
+// --- 1-zero. extensions/** : same no-explicit-any rule as packages/** (Task 3.1) ---
+// Adding `extensions` to `APPS` does **not** cover `any`: `anyType` is evaluated over
+// `packageFiles`, whose walk root is `PACKAGES`. Extensions are first-class source
+// packages, so they get an independent scan instead of a silently missing rule.
+const extensionFiles = walk(EXTENSIONS, ['.ts', '.vue', '.tsx'])
+for (const file of extensionFiles) {
+  const source = withoutComments(fs.readFileSync(file, 'utf8'))
+  const rel = relative(file)
+  if (anyType.test(source)) {
+    violations.push(`${rel}: explicit any is forbidden in extensions/**`)
+  }
+  if (/element-plus|@element-plus|<el-|\bElMessage(?:Box)?\b/.test(source)) {
+    violations.push(`${rel}: extensions/** must not reference Element Plus`)
+  }
+}
+
+// --- 1-zero-b. dependency direction: packages/** must never depend on an extension ---
+// 方向固定为 `protocol → ui → features → extensions → app`。共享包反向 import 一个扩展会
+// 让「停用/卸载扩展」在构建期就不成立（共享包离不开它），而这类错误不会让任何用例变红：
+// 扩展还在，import 照样解析得到。
+const EXTENSION_IMPORT = /(?:from\s+|import\s+)['"](@broca\/ext-[^'"]*)['"]/
+for (const file of packageFiles) {
+  const source = withoutComments(fs.readFileSync(file, 'utf8'))
+  const match = source.match(EXTENSION_IMPORT)
+  if (match) {
+    violations.push(`${relative(file)}: packages/** must not depend on an extension (found ${match[1]})`)
   }
 }
 
@@ -272,7 +308,8 @@ if (violations.length) {
 }
 console.log(
   `verify:arch OK [${STRICT ? 'strict' : 'baseline'}] (${packageFiles.length} package files, ` +
-    `${testFiles.length} test files checked; apps ${countSummary}; ` +
+    `${extensionFiles.length} extension files, ${testFiles.length} test files checked; ` +
+    `apps ${countSummary}; ` +
     `unregistered channels: 0 in packages, ${unregisteredAppChannels} in apps ` +
     `${STRICT ? '[error]' : '[warn-only baseline]'})`,
 )

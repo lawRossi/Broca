@@ -26,13 +26,16 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 
 ### 对话页截图（快捷键）
 
-Chat 页面（共享屏幕 `packages/features/src/screens/ChatWorkspace.vue`）内置截图组件：**`Ctrl + Shift + X`**（macOS 为 **`Cmd + Shift + X`**）。
+Web 与 VS Code 的截图能力由**内置扩展 `extensions/screenshot` 提供，默认启用**：
+**`Ctrl + Shift + X`**（macOS 为 **`Cmd + Shift + X`**）。不想要这个热键时，到
+**设置 → 扩展** 里把「截图」关掉即可 —— 宿主不再内置任何截图代码，关掉之后热键与遮罩一起消失
+（重新打开需要刷新页面）。
 
 1. 快捷键唤起浏览器的屏幕/窗口/标签页选择器（Chromium 默认预选「当前标签页」）；
 2. 抓取一帧后全屏冻结画面，拖拽框选区域（不拖拽直接点击 = 整帧；`Enter` 复制、`Esc` 取消；画面上角实时显示裁剪后的源像素尺寸）；
 3. 确认后裁剪为 PNG **写入系统剪贴板**并 toast 提示，**不会自动插入输入框**；若运行环境禁止写图片剪贴板，则自动降级为下载 `broca-screenshot.png`。
 
-实现：`packages/features/src/components/screenshot/`
+实现：`extensions/screenshot/`（契约见 [扩展开发指南](extensions-development.md)）
 | 文件 | 职责 |
 |------|------|
 | `useScreenshot.ts` | 状态机（`idle → preparing → selecting → copying`）、全局快捷键绑定、剪贴板/下载降级、toast |

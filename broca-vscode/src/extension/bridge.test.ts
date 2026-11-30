@@ -344,7 +344,7 @@ test('R1.2: overrides 优先于 REST 路由，且覆盖全部 declared panel cha
   const coverage = hostHandlerCoverage({ api, overrides })
   assert.deepEqual(coverage.panel, CHAT_PANEL_CHANNELS)
   assert.deepEqual(coverage.unwired, SETTINGS_PANEL_CHANNELS)
-  assert.equal(coverage.rest.length, 69)
+  assert.equal(coverage.rest.length, 71)
 
   const allOverrides: HostOverrides = { ...overrides }
   const full = createHostCallHandler({ api, overrides: allOverrides })

@@ -9,6 +9,7 @@ import type { GeneralConfig, LLMWireConfig, McpConfig, ToolPermissionConfig } fr
 import { UiButton, UiIcon } from '@broca/ui'
 import SettingsPanels from '../components/settings/SettingsPanels.vue'
 import type { SettingsPanel } from '../components/settings/panels.ts'
+import type { ExtensionSettingsRow } from '../extensions/state'
 import type { DisplayMode } from '../stores/preferences.ts'
 import type { NavigationPort } from '../navigation'
 import { useScreenNavigation } from './navigation'
@@ -23,14 +24,26 @@ const props = withDefaults(
     serverUrl?: string
     wsUrl?: string
     saving?: boolean
+    extensions?: readonly ExtensionSettingsRow[]
+    extensionsBusy?: boolean
     navigation?: NavigationPort | null
   }>(),
-  { displayMode: 'detail', serverUrl: '', wsUrl: '', saving: false, navigation: undefined },
+  {
+    displayMode: 'detail',
+    serverUrl: '',
+    wsUrl: '',
+    saving: false,
+    extensions: () => [],
+    extensionsBusy: false,
+    navigation: undefined,
+  },
 )
 
 const emit = defineEmits<{
   navigate: [ref: { screen: string; params?: Record<string, string | number | boolean | undefined> }]
   save: [panel: SettingsPanel, value: unknown]
+  toggleExtension: [id: string, enabled: boolean]
+  reloadExtensions: []
 }>()
 
 const nav = useScreenNavigation(emit, props.navigation)
@@ -57,13 +70,18 @@ const nav = useScreenNavigation(emit, props.navigation)
         :server-url="serverUrl"
         :ws-url="wsUrl"
         :saving="saving"
+        :extensions="extensions"
+        :extensions-busy="extensionsBusy"
         @save="(panel, value) => emit('save', panel, value)"
+        @toggle-extension="(id, enabled) => emit('toggleExtension', id, enabled)"
+        @reload-extensions="emit('reloadExtensions')"
       >
         <template #client-extra="scope"><slot name="client-extra" v-bind="scope" /></template>
         <template #general-extra="scope"><slot name="general-extra" v-bind="scope" /></template>
         <template #llm-extra="scope"><slot name="llm-extra" v-bind="scope" /></template>
         <template #toolPermission-extra="scope"><slot name="toolPermission-extra" v-bind="scope" /></template>
         <template #mcp-extra="scope"><slot name="mcp-extra" v-bind="scope" /></template>
+        <template #extensions-extra="scope"><slot name="extensions-extra" v-bind="scope" /></template>
       </SettingsPanels>
     </div>
   </div>

@@ -39,6 +39,17 @@ export class ComponentRegistry {
   has(token: ComponentToken): boolean {
     return this.overrides.has(token)
   }
+
+  /**
+   * Returns the registered override, or `undefined` when nobody registered one.
+   *
+   * Unlike `resolve`, this never falls back to `DEFAULT_COMPONENTS`: an extension
+   * host has to tell "already overridden" from "still the platform default" to
+   * snapshot and restore token overrides correctly.
+   */
+  get(token: ComponentToken): Component | undefined {
+    return this.overrides.get(token)
+  }
 }
 
 export const defaultRegistry = new ComponentRegistry()

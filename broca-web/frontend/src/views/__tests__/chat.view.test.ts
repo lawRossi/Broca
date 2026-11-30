@@ -96,7 +96,9 @@ const mock = vi.hoisted(() => {
   const route = { path: '/chat', query: {} as Record<string, string | undefined> }
   // 「上次会话」存取的受控替身（纯函数规则由 stores/sessionLanding.test.ts 覆盖）。
   const landing = { lastSessionId: '' }
-  return { chatStore, sessionStore, agentStore, platform, router, route, landing }
+  /** 经宿主 action 通道转发出去的 message action（替身记录）。 */
+  const forwarded: string[] = []
+  return { chatStore, sessionStore, agentStore, platform, router, route, landing, forwarded }
 })
 
 vi.mock('vue-router', () => ({
@@ -139,7 +141,6 @@ vi.mock('@broca/features', async () => {
         'isOrchestration',
         'showLeftSidebar',
         'showRightSidebar',
-        'showFilesEntry',
         'flush',
         'createSession',
         'navigation',
@@ -159,11 +160,6 @@ vi.mock('@broca/features', async () => {
       template: `<div data-testid="chat-info"><slot name="actions" /><slot /></div>`,
     }),
     AgentConfigDialog: shell('AgentConfigDialog', 'agent-config'),
-    ChatSearchDialog: defineComponent({
-      name: 'ChatSearchDialog',
-      props: ['visible', 'sessionId'],
-      template: `<div data-testid="search-dialog" :data-visible="String(visible)" />`,
-    }),
     DiffDialog: defineComponent({
       name: 'DiffDialog',
       props: ['modelValue', 'sessionId', 'turnId', 'filePath'],
@@ -202,13 +198,11 @@ vi.mock('@broca/features', async () => {
         onNavigate?: (ref: { screen: string }) => void
         onPreviewFile?: (file: Record<string, unknown>) => void
         autoScroll?: boolean
-        showFilesEntry?: boolean
         flush?: boolean
       } = {},
     ) => {
       const chatStore = mock.chatStore
       const platform = mock.platform as Record<string, any>
-      const searchVisible = ref(false)
       const diffVisible = ref(false)
       const diffTurnId = ref('')
       const diffFilePath = ref('')
@@ -301,7 +295,6 @@ vi.mock('@broca/features', async () => {
           },
           showLeftSidebar: true,
           showRightSidebar: true,
-          showFilesEntry: options.showFilesEntry ?? false,
           flush: options.flush ?? false,
           attachmentAdapter,
           asr: platform.hostBridge?.asr,
@@ -319,8 +312,9 @@ vi.mock('@broca/features', async () => {
             chatStore.input = value
           },
           toggleDisplayMode: () => void chatStore.toggleDisplayMode?.(),
+          // 宿主绑定层不再为任何 action 保留兜底行为：全部转发给扩展。
           action: (_message: unknown, action: string) => {
-            if (action === 'search') searchVisible.value = true
+            mock.forwarded.push(action)
           },
           undo: (message: unknown) => void chatStore.undoMessage?.(message),
           undoTurn: (turn: unknown) => void chatStore.undoTurn?.(turn),
@@ -335,7 +329,6 @@ vi.mock('@broca/features', async () => {
           toggleLeftSidebar: () => {},
           toggleRightSidebar: () => {},
         },
-        searchVisible,
         diffVisible,
         get diffTurnId() {
           return diffTurnId.value
@@ -552,17 +545,22 @@ describe('Web Chat 视图接线（R3.1）', () => {
     wrapper.unmount()
   })
 
-  it('AC2 搜索入口可达：点击 header 搜索按钮（🔍）后 dialog visible=true（回归：此前 header 搜索未接 @action）', async () => {
+  it('消息搜索弹窗不再由宿主渲染，header 🔍 只把 action 转发给扩展（Task 3.5）', async () => {
     const wrapper = mountChat()
     await nextTick()
-    const dialog = wrapper.findComponent({ name: 'ChatSearchDialog' })
-    expect(dialog.props('visible')).toBe(false)
+    // 回归锁：宿主视图与共享层都不该再渲染搜索弹窗（已迁往
+    // `@broca/ext-message-search`，由它的 `dialogs` 槽贡献）。
+    expect(wrapper.find('[data-testid="chat-search-dialog"]').exists()).toBe(false)
 
+    // 入口按钮仍在（内建 header），但点击后只透传 action：弹窗由扩展自己打开。
     const trigger = wrapper.find('[data-testid="open-search"]')
     expect(trigger.exists()).toBe(true)
+    mock.forwarded.length = 0
     await trigger.trigger('click')
     await nextTick()
-    expect(wrapper.findComponent({ name: 'ChatSearchDialog' }).props('visible')).toBe(true)
+    expect(mock.forwarded).toEqual(['search'])
+    // 宿主没有替扩展打开/关闭任何弹窗：它只转发 action。
+    expect(wrapper.find('[data-testid="chat-search-dialog"]').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -682,11 +680,11 @@ describe('Web Chat 视图接线（R3.1）', () => {
     wrapper.unmount()
   })
 
-  it('头部「文件预览」入口开启并导航到 /files（回归：onNavigate 只认 settings/crew）', async () => {
+  it('导航到 /files 走宿主路由（回归：onNavigate 只认 settings/crew）', async () => {
     const wrapper = mountChat()
     await nextTick()
-    // 宿主开关：Web 端才渲染右上角文件预览入口
-    expect(wrapper.findComponent({ name: 'ChatWorkspace' }).props('showFilesEntry')).toBe(true)
+    // 「文件预览」入口本身已由 @broca/ext-file-preview 贡献，宿主只负责路由。
+    expect(wrapper.findComponent({ name: 'ChatWorkspace' }).props()).not.toHaveProperty('showFilesEntry')
 
     wrapper.findComponent({ name: 'ChatWorkspace' }).vm.$emit('navigate', { screen: 'files' })
     await nextTick()

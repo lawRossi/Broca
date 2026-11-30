@@ -59,3 +59,9 @@ class ApiResponse(BaseModel):
     @classmethod
     def error(cls, code: int = 500, msg: str = "服务器错误") -> "ApiResponse":
         return cls(code=code, msg=msg, data=None)
+
+
+class ExtensionToggleRequest(BaseModel):
+    """启用/停用某个扩展的请求模型（PUT /extensions/{id}）。"""
+
+    enabled: bool

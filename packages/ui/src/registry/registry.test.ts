@@ -6,7 +6,8 @@ import { useComponent, BrocaRegistryKey, BrocaThemeKey, BrocaCapabilitiesKey } f
 import { createUIPlugin } from './plugin.ts'
 import { CapabilityGate } from './CapabilityGate.ts'
 import { SlotHost } from './SlotHost.ts'
-import { COMPONENT_TOKENS, type ComponentToken, type SlotName } from './tokens.ts'
+import { COMPONENT_TOKENS, SLOT_NAMES, type ComponentToken, type SlotName } from './tokens.ts'
+import { DEFAULT_COMPONENTS } from './defaults.ts'
 
 const Override = defineComponent({ name: 'Override', setup: () => () => h('span', 'override') })
 
@@ -37,6 +38,51 @@ describe('component registry', () => {
     registry.unregister('DiffViewer')
     expect(registry.resolve('DiffViewer')).not.toBe(Override)
     spy.mockRestore()
+  })
+
+  /**
+   * Extension hosts snapshot token overrides before activating an extension and must
+   * be able to tell "overridden" from "platform default": `get` therefore reports
+   * overrides only, while `resolve` keeps falling back to `DEFAULT_COMPONENTS`.
+   */
+  it('get_returns_override_only_then_undefined_after_unregister', () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const registry = new ComponentRegistry()
+
+    expect(registry.get('DiffViewer')).toBeUndefined()
+    expect(registry.resolve('DiffViewer')).toBe(DEFAULT_COMPONENTS.DiffViewer)
+
+    registry.register('DiffViewer', Override)
+    expect(registry.get('DiffViewer')).toBe(Override)
+    expect(registry.has('DiffViewer')).toBe(true)
+
+    registry.unregister('DiffViewer')
+    expect(registry.get('DiffViewer')).toBeUndefined()
+    expect(registry.has('DiffViewer')).toBe(false)
+    // Revoking an override must restore the built-in implementation, not empty out.
+    expect(registry.resolve('DiffViewer')).toBe(DEFAULT_COMPONENTS.DiffViewer)
+    spy.mockRestore()
+  })
+
+  it('get never returns a default component for untouched tokens', () => {
+    const spy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const registry = new ComponentRegistry()
+    for (const token of COMPONENT_TOKENS) {
+      expect(registry.get(token)).toBeUndefined()
+      expect(registry.resolve(token)).toBe(DEFAULT_COMPONENTS[token])
+    }
+    spy.mockRestore()
+  })
+
+  it('declares header-actions as the last slot name and forwards it', () => {
+    // Appended (not inserted) so existing consumers see a stable prefix order.
+    expect(SLOT_NAMES).toContain('header-actions')
+    expect(SLOT_NAMES[SLOT_NAMES.length - 1]).toBe('header-actions')
+    const host = mount(SlotHost, {
+      props: { name: 'header-actions' },
+      slots: { 'header-actions': '<span>actions</span>', default: '<span>fallback</span>' },
+    })
+    expect(host.text()).toBe('actions')
   })
 
   it('useComponent reads the registry provided by createUIPlugin', () => {

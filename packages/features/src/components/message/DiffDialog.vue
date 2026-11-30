@@ -9,7 +9,7 @@
 import { computed, ref, watch } from 'vue'
 import { UiDialog } from '@broca/ui'
 import { usePlatform } from '@broca/protocol'
-import { fileBaseName } from '../file/filePreview.ts'
+import { fileBaseName } from './pathUtil.ts'
 import { parseUnifiedDiff, type UnifiedDiffLine } from './diffModel.ts'
 
 const props = withDefaults(

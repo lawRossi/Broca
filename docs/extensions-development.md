@@ -1,0 +1,371 @@
+# 扩展开发指南（Extension Platform v1）
+
+> 面向「要加一个扩展」的人。所有命令都在**仓库根**执行。
+> 这份文档描述的是 `extensions/` 这一套**前端 + 后端扩展平台**；Broca 核心的
+> Python 组件插件是另一套机制（见 [插件开发指南](plugin-development-guide.md) 与 §1 的区分表）。
+> 契约的唯一事实源是代码：`packages/features/src/extensions/contract.ts`（前端）、
+> `broca-web/backend/app/extensions/`（后端）。文档与代码不一致时，**以代码为准并提 issue**。
+
+目录
+
+- [0. 三十秒速览](#0-三十秒速览)
+- [1. 目录布局，以及与 `examples/plugins/` 的区别](#1-目录布局以及与-examplesplugins-的区别)
+- [2. `extension.json` 字段表](#2-extensionjson-字段表)
+- [3. 六个前端贡献点与撤销语义](#3-六个前端贡献点与撤销语义)
+- [4. `ExtensionContext` API](#4-extensioncontext-api)
+- [5. 两条接入路径：内置 vs 外部](#5-两条接入路径内置-vs-外部)
+- [6. 后端扩展契约](#6-后端扩展契约)
+- [7. 启停：真源、生效时机与状态文件](#7-启停真源生效时机与状态文件)
+- [8. 安全边界](#8-安全边界)
+- [9. 失败隔离与状态三态](#9-失败隔离与状态三态)
+- [10. 共享运行时与单实例约定](#10-共享运行时与单实例约定)
+- [11. 新增扩展 5 步流程与 CI 分档](#11-新增扩展-5-步流程与-ci-分档)
+
+## 0. 三十秒速览
+
+```bash
+pnpm gen:extension my-thing --name "我的扩展"     # 生成 11 个文件（内置）
+pnpm gen:extension my-thing --name "我的扩展" --external   # 或者：运行期加载，不重编宿主
+pnpm install
+pnpm --filter @broca/ext-my-thing test           # 扩展自己的单测
+```
+
+一条扩展由**一个清单 + 一个前端入口 +（可选）一个后端入口**组成；它能做的一切都要通过
+`ExtensionContext`，不能自己去摸宿主内部。
+
+## 1. 目录布局，以及与 `examples/plugins/` 的区别
+
+```text
+extensions/<id>/                 # 目录名必须 == extension.json 的 id
+├── extension.json               # 唯一清单（两端共用）
+├── package.json                 # workspace 包 @broca/ext-<id>
+├── tsconfig.json
+├── vite.config.ts               # 产物契约见注释（内置 es+iife / 外部 自包含 iife）
+├── vitest.config.ts             # 只用于 --filter 单跑；CI 走根 vitest.config.ts
+├── README.md
+├── src/frontend/
+│   ├── env.d.ts
+│   ├── index.ts                 # 入口：导出 extension（内置）/ register（外部）
+│   ├── activate.ts              # 激活逻辑：注册贡献点
+│   └── activate.test.ts
+└── backend/
+    └── extension.py             # 可选：FastAPI router + startup/shutdown
+```
+
+**两个必须记住的位置约定**
+
+1. **后端代码放 `backend/`，不要放 `src/backend/`。** 生产部署的 rsync 会排除 `src/`，
+   放错位置时 dev / pytest 全绿、安装到生产后后端路由全 404。
+2. **`extensions/<id>/` 的目录名必须等于 `extension.json` 的 `id`**（正则
+   `^[a-z][a-z0-9-]{1,31}$`）。两处不一致时前后端都会拒绝加载 —— 这是刻意的，因为
+   宿主靠目录名找清单、靠清单找入口。
+
+**与 `examples/plugins/` 不是同一套机制**
+
+| | `extensions/<id>/`（本文） | `examples/plugins/`（核心组件插件） |
+|---|---|---|
+| 扩展什么 | **产品功能**：聊天页入口、弹窗、整页、后端路由 | **Broca 核心组件**：LLM 客户端、工具执行器、通信器、上下文压缩器等 22 个 ABC |
+| 装配方式 | `@broca/features` 的 `ExtensionHost`（前端）+ `app/extensions/host.py`（后端） | `broca.components.ComponentRegistry`（entry point + `.broca/components.json` override） |
+| 语言/运行时 | TypeScript（Vue）+ Python FastAPI router | 纯 Python（ABC 子类） |
+| 生效方式 | 前端刷新即生效；后端需重启 | 需重启进程 |
+| 文档 | 本文件 | [插件开发指南](plugin-development-guide.md) |
+
+## 2. `extension.json` 字段表
+
+```json
+{
+  "id": "message-search",
+  "name": "消息搜索",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web", "vscode"],
+  "description": "聊天页 🔍 打开消息搜索弹窗",
+  "author": "broca",
+  "requires": ["clipboard"],
+  "backend": { "entry": "backend/extension.py", "prefix": "/session" }
+}
+```
+
+| 字段 | 必填 | 语义与约束 |
+|---|---|---|
+| `id` | ✅ | `^[a-z][a-z0-9-]{1,31}$`，**必须等于目录名**。前后端共用这一个 id。 |
+| `name` | ✅ | 展示名（设置页「扩展」列表里显示的就是它）。 |
+| `version` | ✅ | `^\d+\.\d+\.\d+$`。 |
+| `apiVersion` | ✅ | 正整数，**必须等于** `EXTENSION_API_VERSION`（当前 `1`）。不匹配时该扩展被判 `failed: host api mismatch (plugin X, host Y)`，**不注入、不激活**，其余扩展不受影响。这是唯一的版本协商点：加不兼容能力时必须递增它。 |
+| `loading` | ✅ | `"builtin"` = 随宿主编译（宿主静态 `import`）；`"external"` = Web 运行期注入（`public/extensions/` + `index.json`）。 |
+| `entry` | 仅 external | 相对路径、以 `.js` 结尾、不得含 `..` 或协议头。iife 产物，注入方式是普通 `<script>`。 |
+| `style` | ❌ | 相对路径、以 `.css` 结尾；加载器在注入脚本**之前**插入 `<link rel=stylesheet>`。CSS 加载失败不算失败（只 `console.warn`）。 |
+| `requires` | ❌ | 能力位数组，取值只能来自 `@broca/ui` 的 `CAPABILITIES`：`nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard`。缺失的能力会让扩展进 `unsupported`（**不报错**，因为「这个宿主没有这个能力」是正常状态）。 |
+| `hosts` | ❌ | `["web"]` / `["vscode"]` / 两者，默认两者。当前宿主不在列表里 → `unsupported`。 |
+| `description` / `author` | ❌ | 纯展示。 |
+| `backend.entry` | ❌ | 相对路径、以 `.py` 结尾。**没有这个字段 = 纯前端扩展**，后端发现流程直接跳过它。 |
+| `backend.prefix` | ❌ | 以 `/` 开头、不含 `..`。扩展 router 的额外挂载前缀（如 `/session`）。 |
+
+清单由 `parseExtensionManifest()` 校验（纯函数，无 IO/DOM），报错形如
+`[broca/extensions] invalid manifest.entry: must end with ".js", got "./index.iife.js"`。
+
+## 3. 六个前端贡献点与撤销语义
+
+```ts
+import type { ExtensionContext } from '@broca/features'
+
+export function activate(ctx: ExtensionContext): void {
+  // 1) root —— 没有布局位置的整体挂载（遮罩、浮层）
+  ctx.contributions.root(MyOverlay, { id: 'overlay' })
+
+  // 2) slot —— 命名插槽；名字只能来自 @broca/ui 的 SLOT_NAMES 或 `tool-${string}`
+  ctx.contributions.slot('header-actions', MyButton, { id: 'header-entry', order: -1 })
+
+  // 3) screen —— 整页（仅 Web；无屏幕的宿主接受但忽略，绝不抛错）
+  ctx.contributions.screen('files', FilesScreen, { id: 'files-screen' })
+
+  // 4) chatAction —— 接管一个聊天消息动作，例如头部 🔍 派发的 'search'
+  ctx.contributions.chatAction('search', () => { opened.value = true })
+
+  // 5) component —— 覆盖一个 @broca/ui 组件 token（DiffViewer / AudioInput / …）
+  ctx.contributions.component('DiffViewer', MyDiffViewer)
+
+  // 6) theme —— 注册一个主题
+  ctx.contributions.theme({ id: 'solarized', name: 'Solarized', tokens: { /* … */ } })
+}
+```
+
+| 贡献点 | 签名 | 说明 |
+|---|---|---|
+| `root` | `root(component, { id?, order? })` | 全局挂载点，适合遮罩/浮层。 |
+| `slot` | `slot(name, component, { id?, order? })` | 宿主自己的插槽渲染位。可用名字：`header` / `banner` / `left` / `right` / `dialogs` / `message-actions` / `turn-footer` / `diff-viewer` / `header-actions`，另加动态 `tool-${name}`。`order` 升序渲染、同值保持注册顺序（稳定）。 |
+| `screen` | `screen(name, component, { id? })` | 整页。宿主用 `<ExtensionScreen :scope="…" />` 绑上去，**组件自己声明那些 key 为 props**。VS Code 没有屏幕概念：调用是 no-op（不抛错），所以同一份代码两端都能跑。 |
+| `chatAction` | `chatAction(name, handler)` | 接管一个消息动作名。没有注册者的动作是静默 no-op（主机不会因为「扩展没装」而报错）。 |
+| `component` | `component(token, implementation)` | 覆盖组件 token。撤销时恢复**上一个实现**（没有则回到默认实现）。 |
+| `theme` | `theme(definition)` | 注册主题；撤销时注销（正在使用时回退 `light`）。 |
+
+**每一个贡献点都返回 `ExtensionDisposable`**，并且登记顺序被记录在宿主里：
+
+- `deactivate(extensionId)` / 停用扩展 / `removeExtension(id)` 时，宿主按
+  **LIFO（后注册先撤销）** 依次执行 disposer，再兜底清掉该扩展**残留**的所有贡献
+  （某个 disposer 抛错也不会留下半块 UI）。
+- `dispose()` 必须幂等：同一份代码可能被调用两次（先按 LIFO，再兜底）。
+- 组件贡献的最终清理是组件卸载 —— 不要自己 `app.unmount()`。
+
+## 4. `ExtensionContext`
+
+`activate(context)` 拿到的就是全部世界，扩展**不应**读任何全局。
+
+| 成员 | 类型 | 用途 |
+|---|---|---|
+| `manifest` | `ExtensionManifest` | 规范化后的清单（`id`/`name`/`version`/…）。 |
+| `extensionId` | `string` | 等于 `manifest.id`，日志与 `data-testid` 用它。 |
+| `host` | `'web' \| 'vscode'` | 当前宿主。**尽量别用它分支**：能力差异请用 `requires` 或 `platform.capabilities`。 |
+| `vue` | `typeof import('vue')` | 宿主那一份 Vue（`h`/`ref`/`computed`…）。外部扩展**必须**用它，不能 `import 'vue'`。 |
+| `ui` | `typeof import('@broca/ui')` | 宿主那一份 `@broca/ui`（`UiButton`、`toast`、`ComponentRegistry`…）。 |
+| `features` | `typeof import('@broca/features')` | 宿主那一份 `@broca/features`。 |
+| `platform` | `PlatformContext` | 端口层：`apiClient`（协议表 op）、`capabilities`、`feedback`、`storage`。 |
+| `navigation` | `NavigationPort` | 宿主无关的路由跳转。 |
+| `contributions` | `ExtensionContributions` | 见 §3。 |
+| `notify` | `(type, message) => void` | `'info' \| 'warn' \| 'error' \| 'success'`；Web 落成 toast，VS Code 落成原生提示。 |
+| `onDispose(fn)` | `void` | 注册清理回调（LIFO 执行）。异步资源的收尾放这里。 |
+
+> **内置 vs 外部，`ui`/`features` 的取法不同**：内置扩展可以（也建议）直接
+> `import { UiButton } from '@broca/ui'`——那能被打包器 tree-shake；`ctx.ui` / `ctx.features`
+> 是给运行期注入的 bundle 用的（它们在第一个外部 bundle 注入前才被挂上共享运行时，
+> 提前读取会抛 `host runtime globals missing`）。
+
+## 5. 两条接入路径：内置 vs 外部
+
+### 5.1 内置（`loading: "builtin"`）
+
+宿主**静态** `import` 源码，随宿主一起编译，首屏就有，无网络依赖。
+
+Web 端只有三步（`broca-web/frontend/src/main.ts` 已固定成型）：
+
+```ts
+// 1) 静态 import 入口与清单
+import { extension as myThing, manifest as myThingManifest } from '@broca/ext-my-thing'
+
+// 2) 在 activateBuiltins() 里加一行（顺序即渲染顺序）
+await extensions.activate(myThing, myThingManifest)
+```
+
+3. 根组件里的插槽/屏幕渲染位已经存在（`<ExtensionSlot>` / `<ExtensionOutlet />` /
+   `<ExtensionScreen>`），**不需要**改模板。
+
+`package.json` 的 `main` / `types` / `exports` 必须指向 `src/frontend/index.ts`
+（宿主引用源码，而不是 `dist/`）。VS Code webview 同理：在
+`broca-vscode/src/webview/src/main.ts` 里加同样的两行。
+
+### 5.2 外部（`loading: "external"`）——不重编宿主
+
+```bash
+pnpm gen:extension my-thing --name "我的扩展" --external   # 清单里 entry: "./index.js"
+pnpm install
+pnpm --filter @broca/ext-my-thing build                    # 产物 dist/index.js（自包含 iife）
+pnpm build:extensions                                      # → public/extensions/my-thing/ + index.json
+# 刷新页面：扩展出现，宿主一个字节都没重编
+```
+
+`build:extensions`（`scripts/frontend/build-web-extensions.mjs`）做的事，按顺序：
+
+1. 枚举 `extensions/*/extension.json`，**每个都构建**（新增目录自动进入门禁，不用改 CI）；
+2. 只把 `loading: "external"` 的 `dist/` **连同 `extension.json`** 复制到
+   `broca-web/frontend/public/extensions/<id>/`；
+3. 断言入口里没有 Vue 运行时（`__v_isRef` 等）、没有残留 `import`、体积不超过
+   `--max-size`（默认 300 KB）；
+4. 重写 `public/extensions/index.json` = `{"extensions":["<id>", …]}`（按 id 升序，
+   空清单就是 `{"extensions":[]}` 这一行）。
+
+外部扩展的入口长这样（`gen-extension --external` 生成的就是它）：
+
+```ts
+import type { ExtensionModule } from '@broca/features'
+import { activate } from './activate'
+
+export const extension: ExtensionModule = { activate }
+window.__brocaExtensionHost?.register('my-thing', extension)   // id 必须与清单一致
+```
+
+加载器（`broca-web/frontend/src/extensions/loader.ts`）的发现顺序：
+`GET extensions/index.json` → 逐个 `GET extensions/<dir>/extension.json` → 校验 →
+插入 `<link>`(style) → 插入 `<script>`(entry) → 取回 `register()` 的模块 →
+交给 `ExtensionHost.activate()`（与内置**同一条**激活路径）。
+
+**`index.json` 不要手写**：它由 `build:extensions` 生成。手工调试时可以临时改它
+（这也是「移除即消失」的最快验证方式）。
+
+## 6. 后端扩展契约
+
+```python
+# extensions/my-thing/backend/extension.py   ← 不要放 src/backend/
+from fastapi import APIRouter
+
+router = APIRouter()        # 必须叫 router，类型必须是 APIRouter
+
+
+@router.get("/ping")        # 最终路径 = /api + (backend.prefix) + /ping
+async def ping() -> dict[str, bool]:
+    return {"pong": True}
+
+
+async def startup() -> None:   # 可选；随应用 lifespan 调用，异常被隔离
+    ...
+
+
+async def shutdown() -> None:  # 可选
+    ...
+```
+
+| 约定 | 说明 |
+|---|---|
+| 模块名/加载方式 | 按**文件路径**加载（`spec_from_file_location`，模块名 `broca_ext_<id 下划线化>`），因此目录名带连字符也没问题；每次 `load()` 都丢弃 `sys.modules` 里的旧模块重新执行。 |
+| `router` | 必须是 `APIRouter` 实例。**不要**自带 `/api` 前缀（宿主统一挂到 `/api`）；`backend.prefix` 用于 `/session` 这类公共前缀。 |
+| `startup()` / `shutdown()` | 可选、可同步可异步；异常只影响该扩展（记 warning，其余照常）。 |
+| 发现根目录 | 显式 `BROCA_EXTENSIONS_DIR` 优先；否则 dev 仓库 `<repo>/extensions`（以 `pnpm-workspace.yaml` 为标记）、生产 `<broca_home>/web/extensions`。启动日志会打印实际用的目录与状态文件路径。 |
+| 停用生效 | **路由只在启动时装配** → 停用/启用都要重启后端。`PUT /api/extensions/{id}` 的响应因此固定带 `restartRequired: true`。 |
+| 纯前端扩展 | 清单里不写 `backend.entry` 即可，后端发现流程会跳过它。 |
+
+## 7. 启停：真源、生效时机与状态文件
+
+| 面 | 内容 |
+|---|---|
+| 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend}]}`；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: true}`。**这两个路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
+| 状态文件 | 与 `configs.json` 同目录的 `extensions.json`：`{"extensions":{"<id>":{"enabled":false}}}`。文件缺失/损坏 → 一律按「启用」处理并记 warning。写入走 tmp + `os.replace`。 |
+| 前端生效 | **立即**：`setEnabled(id,false)` 走 `registry.removeExtension()`，UI 在下一个 tick 消失（乐观更新，失败回滚并 toast）。 |
+| 后端生效 | **需重启**：路由表在启动时装配。 |
+| 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标/状态；`failed` 行显示失败原因；开关即 `PUT`。 |
+
+## 8. 安全边界
+
+外部扩展是**同源、同权限、无沙箱**的代码，等价于「把一份 js 放进你自己的站点」：
+
+- 它可以读你的 DOM、拿你的 token、发任何同源请求、改任何全局。**只安装可信来源的扩展。**
+- **不支持远程 URL**：`entry` / `style` 必须是扩展目录内的相对路径（manifest 校验会拒绝
+  带协议头或 `..` 的写法），宿主只从自己的 `public/extensions/` 目录取文件。
+- 没有 iframe / Worker 隔离，没有 CSP 专属通道：如果需要沙箱，那属于另一个设计（本平台
+  明确不做），不要把「扩展」当成本地不可信代码的执行容器。
+- 加载器**不会**因为某个扩展坏掉而停止加载下一个，也不会把异常抛给宿主入口。
+
+## 9. 失败隔离与状态三态
+
+宿主为每个扩展维护一条状态（`ExtensionStateEntry`）：
+
+| `status` | 含义 | 典型原因 |
+|---|---|---|
+| `active` | 已激活，贡献点已注册 | — |
+| `disabled` | 被设置页/状态文件停用 | `enabled:false` |
+| `unsupported` | 本宿主跑不了它 | `hosts` 不含当前宿主；`requires` 里的能力位缺失。**不报错**。 |
+| `failed` | 加载/激活失败 | `extension.json` 404 或非法、`apiVersion` 不匹配、bundle 没 `register()`、注册的 id 与清单不符、`activate()` 抛错、双 Vue 实例… |
+
+- 失败**只影响该扩展**：核心页面与其余扩展照常工作，宿主入口永远不会因为扩展而无法挂载
+  （`bootstrapWebExtensions()` 永不 reject）。
+- 控制台日志统一前缀 `[broca-extension]`：
+  - `console.info`：正常情况（「没有外部扩展」「已被设置停用」「激活成功」）；
+  - `console.warn`：单扩展失败（`<id> failed: <原因>`，同一句原因也写进状态条目的
+    `error` 字段），以及 `deactivate` 收尾失败；
+  - **不用 `console.error`**：装错一个扩展不该在控制台里看起来像宿主崩了 ——
+    这也是 smoke / e2e 敢断言「`console.error` 为空」的前提。
+- 常见 `error` 原文（可直接 grep）：
+  `host api mismatch (plugin 2, host 1)`、`id mismatch (bundle registered as other)`、
+  `extension.json not found at …`、`bundle did not register an extension module`、
+  `vue instance mismatch`、`host runtime globals missing`。
+
+## 10. 共享运行时与单实例约定
+
+扩展与宿主必须共用**同一份** Vue / `@broca/ui` / `@broca/features` / `@broca/protocol`。
+平台的做法是发布**一个**共享符号（唯一写法，别处不要新增第二种拼法）：
+
+```ts
+// 由宿主在挂载前绑定；外部扩展通过它拿模块
+window.__brocaExtensionGlobals = { vue, ui, features, protocol }
+```
+
+| 规则 | 原因 |
+|---|---|
+| 打包时 `vue` / `@broca/*` **不要**打进扩展产物 | 第二份 Vue 会让组件渲染一次就再也不更新（响应式失效），而且体积翻倍。`build:extensions` 会扫描 `__v_isRef` / `createBaseVNode` 直接让构建失败。 |
+| 外部扩展的产物必须是**自包含 iife** | 加载器用普通 `<script>` 注入，没有 import 图，bare import 无法解析。`index.js` 里残留 `import` 会被构建脚本拦下。 |
+| 不支持 code splitting / 动态 `import()` | 同上：注入的是一段脚本，不是一个模块图。所有代码打进一个文件（因此有 300 KB 上限）。 |
+| 运行时用 `ctx.vue` / `ctx.ui` / `ctx.features` | 内置扩展可以直接 `import`（可 tree-shake）；外部扩展只能走 ctx。 |
+
+> 首屏成本：这三个 barrel 的命名空间只在**第一个外部 bundle 即将注入前**才被挂上
+> （`completeSharedRuntime()`）。没有任何外部扩展时，页面不为此付出代价
+> （`scripts/frontend/__tests__/bundle-budget.test.mjs` 守着这条）。
+
+## 11. 新增扩展 5 步流程与 CI 分档
+
+### 5 步（优先用脚手架，别手抄配置）
+
+```bash
+# 1. 生成骨架（11 个文件；--external 换成运行期加载）
+pnpm gen:extension my-thing --name "我的扩展"
+# 2. 让 workspace 认识新包
+pnpm install
+# 3. 写 src/frontend/activate.ts（贡献点，见 §3）与 backend/extension.py（可选）
+# 4. 构建 + 发布产物
+pnpm --filter @broca/ext-my-thing build && pnpm build:extensions
+# 5. 内置：宿主 main.ts 加两行后 pnpm --filter frontend dev；外部：直接刷新页面
+```
+
+`gen:extension` 的确定行为（`scripts/frontend/gen-extension.mjs`，被
+`broca-web/frontend/src/extensions/__tests__/gen-extension.test.ts` 守着）：
+
+| 参数 | 默认 | 语义 |
+|---|---|---|
+| `<id>`（必填） | — | `^[a-z][a-z0-9-]{1,31}$`，同时用作目录名；非法则 `exit 1` |
+| `--name <展示名>` / `--name=<展示名>` | 同 `id` | 写进清单 |
+| `--root <dir>` | `<repo>/extensions` | 生成到 `<dir>/<id>`（测试用临时目录） |
+| `--external` | 关 | `loading:"external"` + `entry:"./index.js"` + 只产出 `dist/index.js` |
+
+生成的文件固定 11 个：`extension.json`、`package.json`、`tsconfig.json`、`vite.config.ts`、
+`vitest.config.ts`、`README.md`、`src/frontend/{env.d.ts,index.ts,activate.ts,activate.test.ts}`、
+`backend/extension.py`。目标目录已存在时 `exit 1` 且**一个字节都不改**。
+
+### CI 分档
+
+| 场景 | 命令 | 说明 |
+|---|---|---|
+| 本地改代码 | `pnpm verify:static` + `pnpm verify:test` | 类型检查 / lint / 架构与清单校验 / 格式 + 全部单测（含后端 pytest）。秒级以上但不出构建产物。 |
+| PR / 发布前 | `pnpm verify:all` | 上面两项 + `verify:build`（Web + VS Code + vsix + webview CSS）+ `verify:visual:web`（真实页面 smoke，无像素基线）+ `test:extensions:e2e`（外部扩展端到端 4 例）。 |
+| 只验扩展 | `pnpm test:extensions:e2e` | 构建 smoke 包 → 往构建产物里装一个手写外部扩展 → 断言「出现 / 移除即消失 / 版本错配与 `activate` 抛错都被隔离」。不污染 `public/extensions/`。 |
+| 只验某个扩展 | `pnpm --filter @broca/ext-<id> test` | 与根 `vitest.config.ts` 的 `ext-<id>` project 同一批测试（覆盖率只统计根那次）。 |
+
+新增扩展**不需要改 CI**：`build:extensions` 枚举 `extensions/*`，根 `vitest.config.ts`
+为每个扩展自动生成 `ext-<id>` project。

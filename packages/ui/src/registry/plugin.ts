@@ -22,18 +22,29 @@ export interface CreateUIPluginOptions {
   themes?: readonly ThemeDefinition[]
   components?: Partial<Record<ComponentToken, Component>>
   capabilities?: CapabilityProvider
+  /**
+   * Registry to provide under `BrocaRegistryKey` instead of installing a fresh one.
+   *
+   * The injection point exists so `createBrocaPlugin` and the extension runtime can
+   * share **one** `ComponentRegistry`: extensions register/unregister component
+   * tokens on that instance, so both must observe the same overrides.
+   */
+  registry?: ComponentRegistry
 }
 
 /**
  * Strict subset of the future `createBrocaPlugin` (Task 3.7): only theme/registry
  * provide keys and an optional capability provider. No stores, API or endpoints.
+ *
+ * The provided `ComponentRegistry` is either `options.registry` (shared with the
+ * host, hence revocable by extensions) or a fresh per-app instance.
  */
 export function createUIPlugin(options: CreateUIPluginOptions = {}): Plugin {
   return {
     install(app: App) {
       for (const theme of options.themes ?? []) registerTheme(theme)
 
-      const registry = new ComponentRegistry()
+      const registry = options.registry ?? new ComponentRegistry()
       for (const [token, implementation] of Object.entries(options.components ?? {})) {
         if (implementation) registry.register(token as ComponentToken, implementation)
       }

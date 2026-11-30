@@ -1,0 +1,11 @@
+{
+  "id": "hello-external",
+  "name": "Hello 外部扩展",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "external",
+  "entry": "./index.js",
+  "hosts": ["web"],
+  "description": "手写的外部扩展：证明不重编宿主也能贡献 UI（G3）",
+  "author": "broca-e2e"
+}

@@ -10,6 +10,9 @@ import type {
   CrewSubmitRequest,
   CrewValidateRequest,
   CrewValidateResult,
+  ExtensionListResponse,
+  ExtensionToggleRequest,
+  ExtensionToggleResult,
   GeneralConfig,
   JobDetail,
   JobQueryParams,
@@ -437,6 +440,16 @@ export const restOperations = {
   // 两个「只读列表」端点（此前仅在 rest.test.ts 的 KNOWN_UNREGISTERED 白名单中）。
   getAvailableTools: { method: 'GET', path: '/tools', silent: false, bindings: { http: true, passthrough: true } },
   getAvailableSkills: { method: 'GET', path: '/skills', silent: false, bindings: { http: true, passthrough: true } },
+  // Phase 2 / Task 2.2 — 扩展管理面（不属于任何扩展，永远注册）。
+  // 两个 op 都是 passthrough：VS Code webview 发 op 名，宿主用 buildRestRequest
+  // 从本表自动转 HTTP，宿主侧不需要任何额外代码。
+  listExtensions: { method: 'GET', path: '/extensions', silent: false, bindings: { http: true, passthrough: true } },
+  setExtensionEnabled: {
+    method: 'PUT',
+    path: '/extensions/${extensionId}',
+    silent: false,
+    bindings: { http: true, passthrough: true },
+  },
 } as const satisfies Record<string, RestDescriptor>
 
 export type RestOpName = keyof typeof restOperations
@@ -561,6 +574,8 @@ export interface RestParamsMap {
   editFile: { content: string; path: string }
   getAvailableTools: undefined
   getAvailableSkills: undefined
+  listExtensions: undefined
+  setExtensionEnabled: { extensionId: string } & ExtensionToggleRequest
 }
 
 /**
@@ -744,6 +759,8 @@ export interface RestResponseMap {
   editFile: FileEditResponse
   getAvailableTools: { tools: string[] }
   getAvailableSkills: { skills: string[] }
+  listExtensions: ExtensionListResponse
+  setExtensionEnabled: ExtensionToggleResult
 }
 
 /**
