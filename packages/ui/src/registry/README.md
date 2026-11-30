@@ -21,7 +21,7 @@ const component = useComponent('DiffViewer') // 未注册 → 默认实现 + dev
 
 `createUIPlugin({ themes?, components?, capabilities? })` 仅提供上述能力；`createBrocaPlugin`（Task 3.7）是它的超集，可追加 stores/屏幕/导航，但不得改写这些 key 的语义。
 
-**Registry 生命周期**：每个 app 在 install 时获得一份独立 `ComponentRegistry`（不复用模块级 `defaultRegistry`），所以 `useComponent` 的未注册回退/dev 警告按 app 各自生效；不要跨 app 共享 registry 实例。`createUIPlugin` install 时会在根元素写 `data-broca-ui`，用于激活 `packages/ui/src/styles/base.css`（该样式基座所有规则均以此属性为前置条件，避免影响存量 Element Plus）。
+**Registry 生命周期**：每个 app 在 install 时获得一份独立 `ComponentRegistry`（不复用模块级 `defaultRegistry`），所以 `useComponent` 的未注册回退/dev 警告按 app 各自生效；不要跨 app 共享 registry 实例。`createUIPlugin` install 时会在根元素写 `data-broca-ui`，用于激活 Web 端的基础样式层 `broca-web/frontend/src/styles/web-base.css`（每条规则都以此属性为前置条件，避免影响 Web 里非共享 UI 的存量区域）。注意这份样式是 **Web-only**：VS Code webview 不加载它，两端样式层分开维护，共享组件不得依赖其中的全局 reset。
 
 ## Slot 协议
 

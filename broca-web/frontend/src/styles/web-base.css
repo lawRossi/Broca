@@ -1,9 +1,20 @@
 /*
- * Shared style base (Task 2.5). Reset + viewport/safe-area/touch affordances.
- * Every rule is gated on [data-broca-ui] (set by createUIPlugin or the visual
- * harness) so Phase 2 Web still running Element Plus is not restyled.
- * Legal `box-sizing: border-box` reset lives here; the webview CSS guard must
- * not treat reset selectors as Tailwind evidence (see verify-webview-css.mjs).
+ * Web 应用的基础样式层（Web-only）。
+ *
+ * 命名与归属是刻意的：这份 CSS **只适用于浏览器里的 Web 应用**，不是两端共享的
+ * 「style base」。
+ *   - 它由 `broca-web/frontend/src/styles/index.css` 在 Tailwind 之前 import；
+ *   - VS Code webview **不加载**它（webview 的文档层是
+ *     `broca-vscode/src/webview/src/shell/documentShell.css`），也不该加载：
+ *     下面的 `button/input { font-size: max(16px, 1rem); min-height: var(--broca-touch-min) }`
+ *     是给浏览器（含 iOS 输入聚焦不缩放、粗指针 44px 触控）准备的，搬进 webview
+ *     会把已经按 IDE 密度调好的控件尺寸整体放大。
+ *   - 因此共享组件不能依赖这里的规则：任何 `width/height + border`、`min-height`
+ *     这类「靠全局 reset 兜底」的写法，都必须由组件自己声明
+ *     （例：`UiRadio` / `UiSwitch` 显式 `box-sizing: border-box`）。
+ *
+ * 每条规则仍以 `[data-broca-ui]` 为前置条件（`createUIPlugin` install 时写在
+ * `<html>` 上）：Web 里还有非共享 UI 的存量区域，不能连带重排。
  */
 :where([data-broca-ui]) *,
 :where([data-broca-ui]) *::before,

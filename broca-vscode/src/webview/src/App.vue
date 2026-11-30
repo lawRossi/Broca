@@ -40,6 +40,7 @@ import { saveConnectionConfig } from './platform/localConfig'
 import { getInitialData, postMessage } from './platform/vscodeApi'
 import { isWebviewScreen } from './platform/navigation'
 import type { WebviewScreen } from './platform/navigation'
+import { useCurrentSession } from './shell/activeSession'
 import { goToShellScreen } from './shell/navTargets'
 import { isChatMounted, isSessionDrawerOpen } from './shell/screenLayout'
 
@@ -51,6 +52,18 @@ const navigation = inject<NavigationPort | null>(BrocaNavigationKey, null)
 
 const initial = getInitialData()
 const activeSessionId = ref(initial?.sessionId ?? '')
+/**
+ * 创建会话弹窗的工作目录默认值。
+ *
+ * VS Code 的「打开的项目」就是用户此时所在的文件夹，创建会话时九成就是它：
+ * 宿主在 `init-data` 里注入 `workspacePath`，这里原样交给共享弹窗预填
+ * （Web 端没有这个概念，不传 → 输入框为空 + 只给历史建议）。
+ */
+const defaultWorkspace = (initial?.workspacePath ?? '').trim()
+// 会话管理抽屉「只看当前项目」：范围 = 当前打开的项目，且**默认开启**。
+// 过滤在服务端做（`getSessions` 的 `workspace` 参数），所以状态放在 store 里，
+// 抽屉只负责显示与上抛。Web 端没有 workspace 概念，永远不会调到这里。
+sessions.setWorkspaceScope(defaultWorkspace)
 /**
  * 切换「当前会话」并上行通知宿主。
  *
@@ -100,7 +113,18 @@ const screen = computed<WebviewScreen>(() => {
  */
 const chatMounted = computed(() => isChatMounted(screen.value))
 const drawerVisible = computed(() => isSessionDrawerOpen(screen.value))
-const currentSession = computed(() => sessions.sessions.find((item) => item.session_id === chat.sessionId) ?? null)
+/**
+ * 当前会话的元数据（标题 / workspace）。
+ *
+ * 不能只从列表里找：列表可能被「只看当前项目」筛过，也可能只是第 1 页 —— 找不到就
+ * 单独 `getSession` 取一次（详见 `shell/activeSession.ts`）。
+ */
+const currentSession = useCurrentSession({
+  sessions: () => sessions.sessions,
+  sessionId: () => chat.sessionId,
+  loading: () => sessions.loading,
+  fetchSession: async (sessionId) => await platform.apiClient.call('getSession', { session_id: sessionId }),
+})
 /** 消息统计（VS Code 目前不统计，保持 null 与 Web 的 `undefined` 同义）。 */
 const sessionStats = computed<SessionStats | null>(() => null)
 /**
@@ -180,6 +204,15 @@ function goBack(): void {
 /** 关闭会话抽屉：屏幕回退一层（`drawerVisible` 由屏幕推导，不能本地置 false）。 */
 function closeDrawer(): void {
   navigation?.back()
+}
+
+/**
+ * 抽屉切换「只看当前项目」：写回 store（决定下一拍请求带不带 `workspace`）并立刻重拉
+ * —— 筛选是服务端做的，不重拉的话列表还是旧范围的结果。
+ */
+function setWorkspaceFilter(value: boolean): void {
+  sessions.setFilterByWorkspace(value)
+  void sessions.refresh()
 }
 
 async function selectSession(sessionId: string): Promise<void> {
@@ -396,7 +429,10 @@ function openCrewPanel(): void {
       :selected-ids="sessions.selectedSessions"
       :keyword="sessions.searchKeyword"
       :creating="sessions.creating"
+      :default-workspace="defaultWorkspace"
+      :filter-by-workspace="sessions.filterByWorkspace"
       @update:keyword="sessions.setSearchKeyword"
+      @update:filter-by-workspace="setWorkspaceFilter"
       @create="createFromDrawer"
       @refresh="() => void sessions.refresh()"
       @poll="() => void sessions.pollRunnerStatuses()"

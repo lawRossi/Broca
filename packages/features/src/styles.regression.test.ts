@@ -10,7 +10,7 @@
  *   1. 内联按钮点击后残留 focus ring（点「展开/收起」突然多一个框）；
  *   2. 简洁模式 12px / 明细模式 16px 的字号漂移，及聊天内 h1–h6 未重定标；
  *   3. 深色主题下 markdown 表头变成浅色白带（用了只给浅色的 `--color-gray-*`）；
- *   4. Agent 卡片 abort 按钮被 base.css 的 `min-height: 32px` 撑高、11 位计数被截断。
+ *   4. Agent 卡片 abort 按钮被 Web 端 web-base.css 的 `min-height: 32px` 撑高、11 位计数被截断。
  *
  * 共享组件用 scoped CSS，jsdom 不计算样式，所以断言落在规则文本上。
  * 改动这些规则时请同步更新对应断言（或改用 `docs/visual-baseline/computed-styles/`
@@ -340,7 +340,7 @@ function rule(selector: string): string {
 }
 
 describe('AgentSidebar abort 按钮几何', () => {
-  it('清掉 base.css 强加的 min-height: 32px', () => {
+  it('清掉 Web 端 web-base.css 强加的 min-height: 32px', () => {
     expect(rule('.broca-agent-sidebar__abort')).toMatch(/min-height:\s*0/)
   })
 
@@ -390,7 +390,7 @@ describe('ChatWorkspace 顶栏模式切换按钮高度', () => {
 
     // 两处共享默认仍保持原样：紧凑高度只属于顶栏这一个按钮。
     expect(UI_BUTTON).toMatch(/\.ui-button--small\s*\{\s*min-height:\s*28px/)
-    expect(read('packages/ui/src/styles/base.css')).toMatch(
+    expect(read('broca-web/frontend/src/styles/web-base.css')).toMatch(
       /:where\(\[data-broca-ui\]\) button[\s\S]*?min-height:\s*var\(--broca-touch-min/,
     )
   })

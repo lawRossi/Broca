@@ -1,7 +1,7 @@
 // Session list, selection, creation dialog and workspace helpers.
 import { computed, ref } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
-import type { CreateSessionParams, Session, UpdateSessionParams } from '@broca/protocol'
+import type { CreateSessionParams, Session, SessionQueryParams, UpdateSessionParams } from '@broca/protocol'
 import { errorText, useCtx } from './context.ts'
 
 export interface WorkspaceFile {
@@ -17,6 +17,16 @@ export interface SessionSlice {
   currentPage: Ref<number>
   pageSize: Ref<number>
   searchKeyword: Ref<string>
+  /**
+   * 「只看当前项目」的筛选范围（宿主注入的项目路径；空串 = 不过滤）。
+   *
+   * VS Code 把当前打开的文件夹路径塞进来，抽屉里的开关据此给 `getSessions` 带上
+   * `workspace` 参数（服务端在分页前过滤，total/分页都按筛选后的集合算）。
+   * Web 端不调 `setWorkspaceScope` → 保持空串，请求与改造前完全一致。
+   */
+  workspaceScope: Ref<string>
+  /** 「只看当前项目」开关状态。 */
+  filterByWorkspace: Ref<boolean>
   selectedSessions: Ref<string[]>
   createDialogVisible: Ref<boolean>
   creating: Ref<boolean>
@@ -41,6 +51,10 @@ export interface SessionSlice {
   deselectAll(): void
   clearSelection(): void
   setSearchKeyword(value: string): void
+  /** 设置筛选范围；给了非空路径就默认开启筛选（VS Code 端「默认筛选」）。 */
+  setWorkspaceScope(path: string): void
+  /** 用户手动开关「只看当前项目」。 */
+  setFilterByWorkspace(value: boolean): void
   setCurrentPage(page: number): void
   setPageSize(size: number): void
   setCreateDialogVisible(visible: boolean): void
@@ -85,6 +99,8 @@ export function createSessionSlice(): SessionSlice {
   const currentPage = ref(1)
   const pageSize = ref(20)
   const searchKeyword = ref('')
+  const workspaceScope = ref('')
+  const filterByWorkspace = ref(false)
   const selectedSessions = ref<string[]>([])
   const createDialogVisible = ref(false)
   const creating = ref(false)
@@ -108,11 +124,15 @@ export function createSessionSlice(): SessionSlice {
   ): Promise<void> {
     if (!silent) loading.value = true
     try {
-      const response = await ctx.apiClient.call('getSessions', {
+      const query: SessionQueryParams = {
         skip: params?.skip ?? (currentPage.value - 1) * pageSize.value,
         limit: params?.limit ?? pageSize.value,
         keyword: params?.keyword ?? (searchKeyword.value || undefined),
-      })
+      }
+      // 只在开关真的打开时带上：`workspace: undefined` 会让「没筛选」的请求也变样
+      // （后端按 query string 解析，空值等于不过滤，但请求体本身要可断言）。
+      if (filterByWorkspace.value && workspaceScope.value) query.workspace = workspaceScope.value
+      const response = await ctx.apiClient.call('getSessions', query)
       sessions.value = response.sessions || []
       total.value = response.total || 0
     } catch (error) {
@@ -303,6 +323,8 @@ export function createSessionSlice(): SessionSlice {
     currentPage,
     pageSize,
     searchKeyword,
+    workspaceScope,
+    filterByWorkspace,
     selectedSessions,
     createDialogVisible,
     creating,
@@ -343,6 +365,18 @@ export function createSessionSlice(): SessionSlice {
     },
     setSearchKeyword(value) {
       searchKeyword.value = value
+      currentPage.value = 1
+    },
+    setWorkspaceScope(path) {
+      const next = path.trim()
+      workspaceScope.value = next
+      // 「默认筛选」：宿主给出当前项目就只看它；没有项目（Web / 未打开文件夹）就不筛。
+      filterByWorkspace.value = Boolean(next)
+      currentPage.value = 1
+    },
+    setFilterByWorkspace(value) {
+      filterByWorkspace.value = value
+      // 筛选范围变了，页码必须回到第 1 页：筛选后的总页数可能比当前页小得多。
       currentPage.value = 1
     },
     setCurrentPage(page) {

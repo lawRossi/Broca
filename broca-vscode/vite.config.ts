@@ -15,6 +15,7 @@ export default defineConfig({
         index: resolve(__dirname, 'src/webview/index.html'),
         config: resolve(__dirname, 'src/webview/config.html'),
         crew: resolve(__dirname, 'src/webview/crew.html'),
+        create: resolve(__dirname, 'src/webview/create.html'),
       },
       output: {
         entryFileNames: 'assets/[name].js',

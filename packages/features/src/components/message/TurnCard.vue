@@ -616,7 +616,7 @@ function openDiff(filePath: string): void {
     padding-left: 16px; /* 与状态点后的 agent 名字对齐 */
   }
   /* 变更文件：长路径必须换行，且 native button 的 44px 触摸高度会把
-   * 文件名下方的虚线撑成大横条（base.css 的全局 button 规则）。 */
+   * 文件名下方的虚线撑成大横条（Web 端 web-base.css 的全局 button 规则）。 */
   .broca-turn-card__summary-value,
   .broca-turn-card__tool-file {
     overflow-wrap: anywhere;

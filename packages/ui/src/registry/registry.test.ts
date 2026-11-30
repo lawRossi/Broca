@@ -72,7 +72,8 @@ describe('createUIPlugin', () => {
     expect(themeAttribute).toBe('data-broca-theme')
     expect(themeCount).toBeGreaterThanOrEqual(3)
     expect(document.documentElement.hasAttribute('data-broca-theme')).toBe(true)
-    // Regression: base.css is gated on this attribute, so it must be present at install.
+    // Regression: the Web-only base layer (web-base.css) is gated on this attribute,
+    // so it must be present at install (the webview sets it too, for the same plugin).
     expect(document.documentElement.hasAttribute('data-broca-ui')).toBe(true)
     wrapper.unmount()
   })

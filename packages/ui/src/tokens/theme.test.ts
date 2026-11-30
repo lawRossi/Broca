@@ -27,22 +27,6 @@ describe('semantic tokens', () => {
     expect(tokenVar('broca-color-bg')).toBe('var(--broca-color-bg)')
   })
 
-  it('scopes the shared style base so legacy Element Plus controls are untouched', () => {
-    // Regression: an ungated global min-height:44px changed existing el-buttons in Web.
-    const css = read('src/styles/base.css').replace(/\/\*[\s\S]*?\*\//g, '')
-    for (const block of css.split('}')) {
-      const brace = block.indexOf('{')
-      if (brace < 0) continue
-      const selectors = block.slice(0, brace).trim()
-      if (!selectors) continue
-      for (const selector of selectors.split(',')) {
-        expect(selector).toContain(':where([data-broca-ui])')
-      }
-    }
-    // Sizing is token-driven (compact on desktop, 44px only for coarse pointers).
-    expect(css).toMatch(/min-height:\s*var\(--broca-touch-min/)
-  })
-
   it('every theme overrides only known tokens and declares its own color-scheme', () => {
     for (const id of ['light', 'dark', 'vscode-follow']) {
       const css = read(`src/themes/${id}.css`)

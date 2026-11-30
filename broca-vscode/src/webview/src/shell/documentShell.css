@@ -18,8 +18,9 @@
  * 底色/字色优先取 Broca token（`applyTheme` 与首帧注入都写在 `<html data-broca-theme>` 上），
  * 取不到时退回 VS Code 编辑器色，保证首帧也不会出现深浅割裂。
  *
- * 注意：`packages/ui/src/styles/base.css` 只被 Web 端 `src/styles/index.css` import，
- * VS Code webview 构建里**没有**这段 CSS，所以这里不能指望它来兜 body 的 padding/背景。
+ * 注意：Web 端的基础样式层（`broca-web/frontend/src/styles/web-base.css`）是 Web-only，
+ * VS Code webview 构建里**没有**这段 CSS，所以这里不能指望它来兜 body 的 padding/背景；
+ * 共享组件也因此不能依赖它的全局 `box-sizing` / `min-height` reset（要自己声明）。
  */
 html,
 body,

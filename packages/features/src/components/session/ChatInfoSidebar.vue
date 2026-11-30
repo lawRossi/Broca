@@ -382,7 +382,7 @@ onUnmounted(stopPolling)
   padding: 8px 10px;
 }
 
-/* `min-height: 0` 是必须的：共享 base.css 里 `:where([data-broca-ui]) button` 会给
+/* `min-height: 0` 是必须的：Web 端 web-base.css 里 `:where([data-broca-ui]) button` 会给
  * 每个 button 兜底 `min-height: var(--broca-touch-min, 44px)`（Web 主题是 44px），
  * 于是「Runner Status」这一栏的标题（含刷新按钮）被撑到 44px，而其它只有文字的
  * 标题只有 ~34px，卡片头高低不齐。图标按钮本来就该小，这里显式取消这个下限并

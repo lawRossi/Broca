@@ -23,6 +23,7 @@ from fastapi import APIRouter, HTTPException, Request
 from loguru import logger
 
 from app.schemas.schemas import ApiResponse, CreateSessionRequest, UpdateSessionRequest
+from app.utils.workspace_scope import in_workspace_scope
 
 router = APIRouter()
 
@@ -147,8 +148,10 @@ async def create_session(request: CreateSessionRequest) -> ApiResponse:
 
 
 @router.get("/sessions", response_model=ApiResponse)
-async def get_sessions(skip: int = 0, limit: int = 20, keyword: str | None = None) -> ApiResponse:
-    """获取会话列表，支持分页和关键词搜索"""
+async def get_sessions(
+    skip: int = 0, limit: int = 20, keyword: str | None = None, workspace: str | None = None
+) -> ApiResponse:
+    """获取会话列表，支持分页、关键词搜索与 workspace 范围筛选"""
     try:
         session_service = get_session_service()
 
@@ -163,6 +166,11 @@ async def get_sessions(skip: int = 0, limit: int = 20, keyword: str | None = Non
                 for s in sessions
                 if (s.description and keyword_lower in s.description.lower()) or keyword_lower in s.session_id.lower()
             ]
+
+        # workspace 范围过滤（同样在分页之前：否则第 1 页被其他项目占满时，
+        # 「只看当前项目」会显示空列表，而 total 还是全量的）
+        if workspace:
+            sessions = [s for s in sessions if in_workspace_scope(s.workspace, workspace)]
 
         # 分页
         total = len(sessions)

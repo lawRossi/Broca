@@ -49,6 +49,13 @@ export interface SessionQueryParams {
   skip?: number
   limit?: number
   keyword?: string
+  /**
+   * 只看这个目录下的会话（**等于**该目录，或**位于其下**）。
+   *
+   * VS Code 会话管理抽屉的「只看当前项目」开关传当前打开的项目路径；Web 端不传
+   * （= 列出全部）。服务端在分页**之前**过滤，所以 `total` 与分页都按筛选后的集合算。
+   */
+  workspace?: string
 }
 
 export interface CreateSessionParams {

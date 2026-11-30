@@ -423,47 +423,6 @@ export class ChatWebViewManager {
     }
   }
 
-  /** inline create-session webview channels reachable as envelopes. */
-  private createSessionPanelOverrides(
-    panel: vscode.WebviewPanel,
-    workspacePath: string,
-    onSessionCreated?: (created: CreatedSession) => void,
-  ): HostOverrides {
-    return {
-      getProviders: () => this.apiClient.getLLMProviders(),
-      getModels: (params) => {
-        const provider = (params as { provider?: string } | undefined)?.provider
-        if (!provider) throw new Error('getModels requires a provider')
-        return this.apiClient.getLLMModels(provider)
-      },
-      createSession: async (params) => {
-        const result = await this.apiClient.createSession(params as any)
-        vscode.window.showInformationMessage('会话创建成功')
-        panel.dispose()
-        onSessionCreated?.({
-          sessionId: result.session_id,
-          category: (params as { category?: string } | undefined)?.category ?? 'normal',
-        })
-        return result
-      },
-      cancel: () => {
-        panel.dispose()
-        return null
-      },
-      browseWorkspace: async () => {
-        const defaultUri = workspacePath ? vscode.Uri.file(workspacePath) : undefined
-        const uris = await vscode.window.showOpenDialog({
-          canSelectFolders: true,
-          canSelectFiles: false,
-          canSelectMany: false,
-          defaultUri,
-          title: '选择工作空间目录',
-        })
-        return uris && uris.length > 0 ? uris[0].fsPath : null
-      },
-    }
-  }
-
   // 离开页面检测：只有"确实离开 + 确实回来"且离开超过 1 分钟才自动刷新。
   // 离开信号：panel 隐藏（切换 VS Code 内标签页）或窗口失焦（Alt+Tab 切到其他应用）
   // 回来信号：panel 重新可见，或窗口恢复焦点且该 panel 当前可见
@@ -871,6 +830,17 @@ export class ChatWebViewManager {
     }
   }
 
+  /**
+   * 打开「创建会话」面板。
+   *
+   * 面板加载的是**共享 Vue 界面**（`dist/webview/create.html` → `CreateSessionApp.vue`
+   * → `CreateSessionDialog`），与聊天抽屉里的创建弹窗同一份实现；宿主这边只保留
+   * 「谁真正创建 + 创建完做什么」：提示、关面板、把新会话交给调用方跳转。
+   *
+   * 提供商 / 模型 / 目录浏览都是 REST op，由 `createPanelRouter` 的 bridge 直接经
+   * `api.ts` 回答，不需要 panel override；只有创建会话要走一条 legacy 上行，
+   * 因为它带宿主副作用（关面板 + 回调），bridge 只回响应体做不到。
+   */
   async openCreateSessionDialog(onSessionCreated?: (created: CreatedSession) => void) {
     // Close existing panel if any
     if (this.createSessionPanel) {
@@ -896,48 +866,37 @@ export class ChatWebViewManager {
       this.createSessionPanel = null
     })
 
-    // Get workspace path for pre-fill
+    // 工作目录默认值 = 用户当前打开的项目（webview 里读不到 VS Code API，只能随 init-data 注入）
     const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || ''
 
-    panel.webview.html = this.getCreateSessionHtml(workspacePath)
+    panel.webview.html = this.getCreateWebviewContent(panel.webview, workspacePath)
 
-    // envelope path first; the legacy switch below stays for the
-    // inline create-session webview that still posts `{ type, payload }`.
-    const createSessionRouter = this.createPanelRouter(
-      panel,
-      this.createSessionPanelOverrides(panel, workspacePath, onSessionCreated),
-    )
+    // 信封优先：providers / models / listFiles / getHomeDirectory 等 REST op 由 bridge 直接经
+    // `api.ts` 回答；下面两条是面板级动作（协议表里 `cancel` / `browseWorkspace` 是声明过的
+    // 上行通道，宿主侧必须始终有个处理点，否则它们的调用会变成 UNKNOWN_OP 死路）。
+    const createSessionRouter = this.createPanelRouter(panel, {
+      cancel: () => {
+        panel.dispose()
+        return null
+      },
+      browseWorkspace: async () => {
+        const defaultUri = workspacePath ? vscode.Uri.file(workspacePath) : undefined
+        const uris = await vscode.window.showOpenDialog({
+          canSelectFolders: true,
+          canSelectFiles: false,
+          canSelectMany: false,
+          defaultUri,
+          title: '选择工作空间目录',
+        })
+        return uris && uris.length > 0 ? uris[0].fsPath : null
+      },
+    })
     panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
       if ((await createSessionRouter.handleMessage(message)) === 'envelope') return
       switch (message.type) {
-        case 'getProviders':
-          try {
-            const providers = await this.apiClient.getLLMProviders()
-            this.postToPanel(panel, { type: 'providers', payload: providers } as ExtensionToWebView)
-          } catch (error: any) {
-            this.postToPanel(panel, {
-              type: 'error',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-          break
-
-        case 'getModels':
-          try {
-            const models = await this.apiClient.getLLMModels(message.payload.provider)
-            this.postToPanel(panel, { type: 'models', payload: models } as ExtensionToWebView)
-          } catch (error: any) {
-            this.postToPanel(panel, {
-              type: 'error',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-          break
-
         case 'createSession':
           try {
             const result = await this.apiClient.createSession(message.payload)
-            this.postToPanel(panel, { type: 'sessionCreated', payload: result } as ExtensionToWebView)
             vscode.window.showInformationMessage('会话创建成功')
             panel.dispose()
             onSessionCreated?.({
@@ -955,312 +914,35 @@ export class ChatWebViewManager {
         case 'cancel':
           panel.dispose()
           break
-
-        case 'browseWorkspace':
-          try {
-            const defaultUri = workspacePath ? vscode.Uri.file(workspacePath) : undefined
-            const uris = await vscode.window.showOpenDialog({
-              canSelectFolders: true,
-              canSelectFiles: false,
-              canSelectMany: false,
-              defaultUri,
-              title: '选择工作空间目录',
-            })
-            if (uris && uris.length > 0) {
-              this.postToPanel(panel, { type: 'workspacePath', payload: uris[0].fsPath } as ExtensionToWebView)
-            }
-          } catch (error: any) {
-            this.postToPanel(panel, {
-              type: 'error',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-          break
       }
     })
   }
 
-  private getCreateSessionHtml(workspacePath: string): string {
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Create Session</title>
-  <style>
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-      font-size: 13px;
-      background: var(--vscode-editor-background, #1e1e1e);
-      color: var(--vscode-editor-foreground, #cccccc);
-      padding: 20px;
+  /**
+   * 创建会话面板的 HTML：读构建产物 + 注入 `init-data`（工作目录默认值）+ 首帧主题 + CSP。
+   * 与 `getConfigWebviewContent` / `getCrewWebviewContent` 同构，界面本身在共享 Vue 里。
+   */
+  private getCreateWebviewContent(webview: vscode.Webview, workspacePath: string): string {
+    const webviewDist = vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview')
+    const htmlPath = vscode.Uri.joinPath(webviewDist, 'create.html')
+
+    let html: string
+    try {
+      html = require('fs').readFileSync(htmlPath.fsPath, 'utf-8')
+    } catch {
+      return this.getFallbackHtml('Broca', 'Failed to load create-session UI')
     }
-    .container { max-width: 480px; margin: 0 auto; }
-    h1 { font-size: 18px; font-weight: 600; margin-bottom: 20px; }
-    .field { margin-bottom: 16px; }
-    label {
-      display: block;
-      font-size: 12px;
-      font-weight: 500;
-      margin-bottom: 4px;
-      color: var(--vscode-descriptionForeground, #888);
-    }
-    input, select {
-      width: 100%;
-      padding: 8px 10px;
-      background: var(--vscode-input-background, #3c3c3c);
-      color: var(--vscode-input-foreground, #cccccc);
-      border: 1px solid var(--vscode-input-border, #555);
-      border-radius: 4px;
-      font-size: 13px;
-      outline: none;
-    }
-    input:focus, select:focus {
-      border-color: var(--vscode-focusBorder, #007fd4);
-    }
-    input::placeholder { color: var(--vscode-input-placeholderForeground, #888); }
-    .hint { font-size: 11px; color: var(--vscode-descriptionForeground, #888); margin-top: 3px; }
-    .buttons {
-      display: flex;
-      gap: 8px;
-      margin-top: 24px;
-      justify-content: flex-end;
-    }
-    button {
-      padding: 8px 20px;
-      border: none;
-      border-radius: 4px;
-      font-size: 13px;
-      cursor: pointer;
-      font-weight: 500;
-    }
-    .btn-primary {
-      background: var(--vscode-button-background, #007acc);
-      color: var(--vscode-button-foreground, #fff);
-    }
-    .btn-primary:hover { background: var(--vscode-button-hoverBackground, #005a9e); }
-    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
-    .btn-secondary {
-      background: var(--vscode-button-secondaryBackground, #3a3d41);
-      color: var(--vscode-button-secondaryForeground, #ccc);
-    }
-    .btn-secondary:hover { background: var(--vscode-button-secondaryHoverBackground, #45494e); }
-    .error {
-      color: var(--vscode-errorForeground, #f48771);
-      font-size: 12px;
-      margin-top: 8px;
-      display: none;
-    }
-    .category-group { margin-bottom: 20px; }
-    .category-option {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
-      border: 1px solid var(--vscode-input-border, #555);
-      border-radius: 6px;
-      cursor: pointer;
-      transition: border-color 0.2s, background 0.2s;
-    }
-    .category-option:hover {
-      border-color: var(--vscode-focusBorder, #007fd4);
-      background: var(--vscode-list-hoverBackground, #2a2d2e);
-    }
-    .category-option.selected {
-      border-color: var(--vscode-focusBorder, #007fd4);
-      background: var(--vscode-list-activeSelectionBackground, #04395e);
-    }
-    .category-option input[type="radio"] {
-      margin-top: 2px;
-      accent-color: var(--vscode-focusBorder, #007fd4);
-      width: auto;
-      flex-shrink: 0;
-    }
-    .category-label { font-weight: 500; font-size: 13px; }
-    .category-desc { font-size: 11px; color: var(--vscode-descriptionForeground, #888); margin-top: 2px; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <h1>创建会话</h1>
 
-    <div class="field">
-      <label>会话类型</label>
-      <div class="category-group">
-        <div class="category-option selected" data-category="normal" onclick="selectCategory(this)">
-          <input type="radio" name="category" value="normal" checked>
-          <div>
-            <div class="category-label">普通会话</div>
-            <div class="category-desc">创建内置Agent，适合日常对话和任务</div>
-          </div>
-        </div>
-        <div class="category-option" data-category="agent-orchestration" onclick="selectCategory(this)">
-          <input type="radio" name="category" value="agent-orchestration">
-          <div>
-            <div class="category-label">Agent编排会话</div>
-            <div class="category-desc">从工作空间加载自定义Agent，适合多Agent编排工作流</div>
-          </div>
-        </div>
-      </div>
-    </div>
+    html = this.transformResourcePaths(webview, webviewDist, html)
 
-    <div class="field">
-      <label for="description">描述</label>
-      <input id="description" type="text" placeholder="例如：调试登录问题（可选）" />
-      <div class="hint">可选，留空则跳过</div>
-    </div>
+    // 面板不需要 token / serverUrl：所有请求都由宿主侧 `api.ts` 发出（webview 只发信封）。
+    const initData = { workspacePath }
+    const initTag = `<script type="application/json" id="init-data">${JSON.stringify(initData)}</script>`
+    html = html.replace('</head>', initTag + '</head>')
+    html = injectFirstFrameTheme(html, this.configManager.theme)
+    html = this.addCSP(webview, html)
 
-    <div class="field">
-      <label for="provider">LLM 提供商</label>
-      <select id="provider">
-        <option value="">-- 使用 LLM 配置默认 --</option>
-      </select>
-      <div class="hint">选择提供商，留空则使用默认配置</div>
-    </div>
-
-    <div class="field">
-      <label for="model">LLM 模型</label>
-      <select id="model" disabled>
-        <option value="">-- 请先选择提供商 --</option>
-      </select>
-      <div class="hint">选择模型，留空则使用提供商默认模型</div>
-    </div>
-
-    <div class="field">
-      <label for="workspace">工作空间</label>
-      <div style="display:flex;gap:6px;">
-        <input id="workspace" type="text" value="${workspacePath}" placeholder="工作空间路径" style="flex:1;" />
-        <button id="browseBtn" class="btn-secondary" style="white-space:nowrap;padding:8px 12px;flex-shrink:0;">浏览...</button>
-      </div>
-      <div class="hint">会话的工作目录，可直接输入或点击「浏览」选择文件夹</div>
-    </div>
-
-    <div class="error" id="errorMsg"></div>
-
-    <div class="buttons">
-      <button class="btn-secondary" id="cancelBtn">取消</button>
-      <button class="btn-primary" id="createBtn">创建会话</button>
-    </div>
-  </div>
-
-  <script>
-    (function() {
-      const vscode = acquireVsCodeApi();
-      const providerSelect = document.getElementById('provider');
-      const modelSelect = document.getElementById('model');
-      const createBtn = document.getElementById('createBtn');
-      const cancelBtn = document.getElementById('cancelBtn');
-      const errorMsg = document.getElementById('errorMsg');
-      const descriptionInput = document.getElementById('description');
-      const workspaceInput = document.getElementById('workspace');
-      const browseBtn = document.getElementById('browseBtn');
-      const categoryInputs = document.querySelectorAll('input[name="category"]');
-
-      let providers = [];
-      let models = [];
-
-      function selectCategory(el) {
-        document.querySelectorAll('.category-option').forEach(opt => opt.classList.remove('selected'));
-        el.classList.add('selected');
-        el.querySelector('input[type="radio"]').checked = true;
-      }
-
-      // Request providers on load
-      vscode.postMessage({ type: 'getProviders' });
-
-      // Listen for messages
-      window.addEventListener('message', (event) => {
-        const msg = event.data;
-        switch (msg.type) {
-          case 'providers':
-            providers = msg.payload || [];
-            renderProviders();
-            break;
-          case 'models':
-            models = msg.payload || [];
-            renderModels();
-            break;
-          case 'sessionCreated':
-            createBtn.disabled = false;
-            createBtn.textContent = '创建会话';
-            break;
-          case 'workspacePath':
-            workspaceInput.value = msg.payload;
-            break;
-          case 'error':
-            createBtn.disabled = false;
-            createBtn.textContent = '创建会话';
-            errorMsg.textContent = msg.payload?.message || 'Unknown error';
-            errorMsg.style.display = 'block';
-            break;
-        }
-      });
-
-      function renderProviders() {
-        providerSelect.innerHTML = '<option value="">-- 使用 LLM 配置默认 --</option>';
-        providers.forEach(p => {
-          const opt = document.createElement('option');
-          opt.value = p.id;
-          opt.textContent = p.name || p.id;
-          providerSelect.appendChild(opt);
-        });
-      }
-
-      function renderModels() {
-        modelSelect.innerHTML = '<option value="">-- 使用 LLM 配置默认 --</option>';
-        models.forEach(m => {
-          const opt = document.createElement('option');
-          opt.value = m.id;
-          opt.textContent = m.name || m.id;
-          modelSelect.appendChild(opt);
-        });
-        modelSelect.disabled = false;
-      }
-
-      // When provider changes, fetch models
-      providerSelect.addEventListener('change', () => {
-        const provider = providerSelect.value;
-        modelSelect.disabled = true;
-          modelSelect.innerHTML = '<option value="">加载中...</option>';
-        models = [];
-        if (provider) {
-          vscode.postMessage({ type: 'getModels', payload: { provider } });
-        } else {
-          modelSelect.innerHTML = '<option value="">-- 请先选择提供商 --</option>';
-        }
-      });
-
-      // Browse button — open VS Code directory picker
-      browseBtn.addEventListener('click', () => {
-        vscode.postMessage({ type: 'browseWorkspace' });
-      });
-
-      createBtn.addEventListener('click', () => {
-        createBtn.disabled = true;
-        createBtn.textContent = '创建中...';
-        errorMsg.style.display = 'none';
-
-        const description = descriptionInput.value.trim() || undefined;
-        const provider = providerSelect.value || undefined;
-        const model = modelSelect.value || undefined;
-        const workspace = workspaceInput.value.trim() || undefined;
-        const category = document.querySelector('input[name="category"]:checked')?.value || 'normal';
-
-        vscode.postMessage({
-          type: 'createSession',
-          payload: { description, workspace, provider, model, category }
-        });
-      });
-
-      cancelBtn.addEventListener('click', () => {
-        vscode.postMessage({ type: 'cancel' });
-      });
-    })();
-  </script>
-</body>
-</html>`
+    return html
   }
 
   private async handleWebViewMessage(sessionId: string, panel: vscode.WebviewPanel, message: WebViewMessage) {
@@ -2434,6 +2116,8 @@ export class ChatWebViewManager {
       token: token || '',
       serverUrl: serverUrl || 'http://localhost:9000',
       wsUrl: wsUrl || 'http://localhost:6868',
+      // 当前打开的项目路径：创建会话弹窗拿它当工作目录默认值（webview 里读不到 VS Code API）。
+      workspacePath: vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '',
     }
     if (category) {
       initData.category = category

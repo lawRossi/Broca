@@ -10,7 +10,12 @@ import { themeApi, BrocaCapabilitiesKey, BrocaRegistryKey, BrocaThemeKey, type C
 import { ComponentRegistry } from './registry.ts'
 import type { ComponentToken } from './tokens.ts'
 
-/** Root attribute that activates the shared base.css (see packages/ui/src/styles/base.css). */
+/**
+ * Root attribute gating the **Web-only** style base
+ * (`broca-web/frontend/src/styles/web-base.css`). The VS Code webview sets it too
+ * (same plugin), but none of its CSS relies on it — its document layer is
+ * `shell/documentShell.css`, and shared components declare their own reset rules.
+ */
 export const BROCA_UI_ROOT_ATTRIBUTE = 'data-broca-ui'
 
 export interface CreateUIPluginOptions {

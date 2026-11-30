@@ -1,5 +1,5 @@
 @import './theme.css';
-@import '../../../../packages/ui/src/styles/base.css';
+@import './web-base.css';
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -70,7 +70,7 @@
     line-height: 1.6;
   }
 
-  /* 链接：颜色由 @broca/ui 的 base.css 提供（`--broca-color-primary-strong`，
+  /* 链接：颜色由基础层 web-base.css 提供（`--broca-color-primary-strong`，
      会随主题切换）；这里只负责去掉默认下划线、hover 时补回。 */
   a {
     text-decoration: none;

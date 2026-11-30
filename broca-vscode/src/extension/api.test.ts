@@ -133,15 +133,15 @@ describe('ApiClient transport contract', () => {
 
   it('session CRUD uses the documented verbs and payloads', async () => {
     nextBody = { code: 200, data: {} }
-    await client.getSessions({ skip: 10, limit: 20, keyword: 'kw' })
+    await client.getSessions({ skip: 10, limit: 20, keyword: 'kw', workspace: '/ws/project' })
     expect(lastCall()).toMatchObject({
       method: 'GET',
       url: '/session/sessions',
-      params: { skip: 10, limit: 20, keyword: 'kw' },
+      params: { skip: 10, limit: 20, keyword: 'kw', workspace: '/ws/project' },
     })
 
     await client.getSessions()
-    expect(lastCall().params).toEqual({ skip: 0, limit: 50, keyword: undefined })
+    expect(lastCall().params).toEqual({ skip: 0, limit: 50, keyword: undefined, workspace: undefined })
 
     await client.getSession('s-1')
     expect(lastCall()).toMatchObject({ method: 'GET', url: '/session/s-1' })

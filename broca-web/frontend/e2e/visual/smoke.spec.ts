@@ -327,7 +327,7 @@ test('smoke: message search is reachable and issues the search op (I09)', async 
  * 回归：右侧栏三张卡片（Session Info / Runner Status / Message Statistics）的**卡片头
  * 高度必须一致**。
  *
- * 「Runner Status」标题里带一个刷新按钮，而共享 `base.css` 的
+ * 「Runner Status」标题里带一个刷新按钮，而 Web 端 `web-base.css` 的
  * `:where([data-broca-ui]) button { min-height: var(--broca-touch-min) }` 会给每个
  * button 兜底 32/44px 的触控下限 —— 于是那一行被撑到 49px，另外两张只有文字的卡片头
  * 是 35px（截图里一眼能看出高低不齐）。jsdom 不算级联，只有真实浏览器能测出来。

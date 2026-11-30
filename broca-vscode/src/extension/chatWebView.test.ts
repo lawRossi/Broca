@@ -48,11 +48,14 @@ interface FakeHost {
 
 const host = vscode as unknown as FakeHost
 
-/** 一份最小的「构建产物」：`getWebviewContent` 会替换 `./assets/*` 并注入 CSP/init-data。 */
-const BUILT_HTML = `<!DOCTYPE html>
+/**
+ * 一份最小的「构建产物」：`getWebviewContent` 会替换 `./assets/*` 并注入 CSP/init-data。
+ * 每个入口用自己的 asset 名，测试才能断言「面板加载的是哪个 webview 入口」。
+ */
+const builtHtml = (asset: string) => `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="UTF-8"><title>broca</title></head>
-<body><div id="app"></div><script type="module" src="./assets/index.js"></script></body>
+<body><div id="app"></div><script type="module" src="./assets/${asset}.js"></script></body>
 </html>`
 
 let extensionRoot = ''
@@ -61,8 +64,14 @@ let extensionUri: vscode.Uri
 beforeAll(() => {
   extensionRoot = mkdtempSync(join(tmpdir(), 'broca-chatwebview-'))
   mkdirSync(join(extensionRoot, 'dist', 'webview'), { recursive: true })
-  for (const file of ['index.html', 'config.html', 'crew.html']) {
-    writeFileSync(join(extensionRoot, 'dist', 'webview', file), BUILT_HTML)
+  const entries: Record<string, string> = {
+    'index.html': builtHtml('index'),
+    'config.html': builtHtml('config'),
+    'crew.html': builtHtml('crew'),
+    'create.html': builtHtml('create'),
+  }
+  for (const [file, html] of Object.entries(entries)) {
+    writeFileSync(join(extensionRoot, 'dist', 'webview', file), html)
   }
   extensionUri = vscode.Uri.file(extensionRoot)
 
@@ -151,6 +160,10 @@ describe('ChatWebViewManager — panel lifecycle', () => {
       category: 'normal',
       executionId: 'exec-9',
     })
+
+    // 创建会话弹窗要用「VS Code 打开的项目路径」当工作目录默认值：webview 里拿不到
+    // `vscode.workspace`，只能由宿主随 init-data 注入（假宿主的工作区是 `/ws`）。
+    expect(JSON.parse(initJson![1])).toMatchObject({ workspacePath: '/ws' })
 
     expect(manager.hasOpenPanels()).toBe(true)
   })
@@ -304,6 +317,32 @@ describe('ChatWebViewManager — theme', () => {
 })
 
 describe('ChatWebViewManager — create-session dialog', () => {
+  /**
+   * 回归：创建会话面板曾经是 `chatWebView.ts` 里内联的一整页 HTML/JS（自带一套表单）。
+   * 现在必须加载共享 Vue 入口 `dist/webview/create.html`，否则「会话类型单选框偏大 /
+   * 单模型不回填 / 不回填项目路径」这些修复在命令入口又会出现第二份漂移。
+   */
+  it('loads the shared Vue entry instead of inline HTML', async () => {
+    const manager = createManager()
+
+    await manager.openCreateSessionDialog()
+    const panel = panels().at(-1)!
+    const html = panel.webview.html
+
+    // 构建产物的资源路径被换成 webview URI（内联 HTML 里根本没有 assets 引用）
+    expect(html).toContain('vscode-webview://stub/')
+    expect(html).toContain('create.js')
+    expect(html).toContain("default-src 'none'")
+    // 旧内联实现的标志（手写的分类卡片 / acquireVsCodeApi() 脚本）不应再出现
+    expect(html).not.toContain('category-option')
+    expect(html).not.toContain('acquireVsCodeApi')
+
+    // 工作目录默认值随 init-data 注入（假宿主的工作区是 `/ws`）
+    const initJson = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(html)
+    expect(initJson).not.toBeNull()
+    expect(JSON.parse(initJson![1])).toEqual({ workspacePath: '/ws' })
+  })
+
   it('reports the new session id together with its category', async () => {
     vi.spyOn(ApiClient.prototype, 'createSession').mockResolvedValue({ session_id: 'new-1' } as never)
     const onCreated = vi.fn()

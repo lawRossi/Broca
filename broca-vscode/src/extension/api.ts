@@ -91,12 +91,19 @@ export class ApiClient {
 
   // ==================== Session API ====================
 
-  async getSessions(params?: { skip?: number; limit?: number; keyword?: string }): Promise<SessionsResponse> {
+  async getSessions(params?: {
+    skip?: number
+    limit?: number
+    keyword?: string
+    /** 只看这个目录（相同或位于其下）的会话 —— 与协议 `SessionQueryParams` 同名同义。 */
+    workspace?: string
+  }): Promise<SessionsResponse> {
     const response = await this.client.get('/session/sessions', {
       params: {
         skip: params?.skip ?? 0,
         limit: params?.limit ?? 50,
         keyword: params?.keyword,
+        workspace: params?.workspace,
       },
     })
     return response.data

@@ -105,6 +105,12 @@ function activate() {
 .ui-radio__dot {
   display: inline-flex;
   flex: none;
+  /* 必须显式 border-box：Web 端有 `broca-web/frontend/src/styles/web-base.css` 的全局
+     reset 兜底，但 VS Code webview **不加载**那份 CSS（它只有 documentShell.css 的
+     文档层重置），于是选中态的 `border: 5px` 会走 content-box → 16px 的圆点被撑成 26px，
+     在 VS Code 里就是「会话类型单选框明显偏大」（2026-11 回归）。
+     共享组件不能指望宿主注入的全局 reset。 */
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
   border: 1px solid var(--broca-color-border);

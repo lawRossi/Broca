@@ -21,20 +21,34 @@ const props = withDefaults(
     workspaceSuggestions?: readonly string[]
     /** 宿主正在创建时禁用按钮并显示「正在启动进程...」。 */
     creating?: boolean
+    /**
+     * 工作目录默认值（VS Code 端由宿主注入当前打开的项目路径）。
+     * 只在弹窗打开时（`reset()`）填入输入框，用户改动/清空后不再覆盖。
+     */
+    defaultWorkspace?: string
     /** 打开时定位的目录（工作目录选择器的起点）。 */
     homeDirectory?: string
     /** 移动端：全屏弹窗（对齐 main 分支 web 的移动端表现）。 */
     mobile?: boolean
     /** 可选覆盖；缺省回落到 usePlatform().apiClient（便于测试注入）。 */
     apiClient?: ApiClient
+    /**
+     * 宿主提交失败时的错误文案。
+     *
+     * `submit()` 只 emit `create`，真正的创建在宿主：Web 由 store 弹提示，VS Code 的独立
+     * 「创建会话」面板则把宿主回传的错误放回弹窗里（弹窗已被关闭 → 重新打开并标红）。
+     */
+    errorMessage?: string
   }>(),
   {
     sessions: () => [],
     workspaceSuggestions: () => [],
     creating: false,
+    defaultWorkspace: '',
     homeDirectory: '',
     mobile: false,
     apiClient: undefined,
+    errorMessage: '',
   },
 )
 
@@ -82,6 +96,7 @@ const workspaceSuggestions = computed(() => {
   const seen = new Set<string>()
   for (const item of [
     ...props.workspaceSuggestions,
+    props.defaultWorkspace ?? '',
     ...recentWorkspaces.value,
     ...props.sessions.map((session) => session.workspace ?? ''),
   ]) {
@@ -106,10 +121,17 @@ async function loadModels(provider: string): Promise<void> {
     models.value = []
     return
   }
+  const requested = provider
   loadingModels.value = true
   try {
     const result = await api.call('getLLMModels', { provider })
+    // 慢响应：用户已经切到别的提供商（或清空）时丢弃，否则会覆盖新的模型列表。
+    if (form.provider !== requested) return
     models.value = Array.isArray(result) ? result : []
+    // 只有一个可选模型时直接回填：用户不用再多点一次下拉（回归：VS Code 端点了
+    // 提供商后模型框还是空的，得自己再选唯一的那个模型）。
+    const [only] = models.value
+    if (models.value.length === 1 && only) form.model = String(only.id)
   } catch {
     models.value = []
   } finally {
@@ -133,6 +155,9 @@ async function loadProviders(): Promise<void> {
 
 function reset(): void {
   Object.assign(form, emptyForm())
+  // 工作目录默认值：VS Code 端由宿主注入「当前打开的项目路径」，用户打开弹窗就能直接创建，
+  // 不必手动输入/浏览（Web 端不传则为空，行为不变）。
+  form.workspace = (props.defaultWorkspace ?? '').trim()
   models.value = []
   error.value = ''
   pickerOpen.value = false
@@ -150,6 +175,14 @@ watch(
     if (open) reset()
   },
   { immediate: true },
+)
+
+/** 宿主回传的提交错误：直接显示在弹窗内（重置/重新提交时由上面两处清空）。 */
+watch(
+  () => props.errorMessage,
+  (message) => {
+    error.value = message ?? ''
+  },
 )
 
 function onProviderChange(value: unknown): void {

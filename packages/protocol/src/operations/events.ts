@@ -571,19 +571,22 @@ export const untypedLiteralChannels = {
     'create-session panel config save; answered by saved/error channels',
     'broca-vscode/src/extension/chatWebView.ts:228',
   ),
+  // `getProviders` / `getModels`：旧内联创建弹窗的 legacy 上行（已被共享 Vue 界面取代）。
+  // 保留声明是为了已发版的 webview 包仍能被宿主回答；新代码走 REST op
+  // `getLLMProviders` / `getLLMModels`（channel `fetchLLMProviders` / `fetchLLMModels`）。
   getProviders: uplink<NoPayload>(
     'getProviders',
-    'create-session panel provider list request; answered by providers channel',
+    'legacy create-session panel provider list request; answered by providers channel',
     'broca-vscode/src/extension/chatWebView.ts:244,506',
   ),
   getModels: uplink<ProviderPayload>(
     'getModels',
-    'create-session panel model list request; answered by models channel',
+    'legacy create-session panel model list request; answered by models channel',
     'broca-vscode/src/extension/chatWebView.ts:257,518',
   ),
   createSession: uplink<CreateSessionParams>(
     'createSession',
-    'create-session panel submit; answered by sessionCreated/error channels',
+    'create-session panel submit; host creates the session, disposes the panel and reports failures on the error channel',
     'broca-vscode/src/extension/chatWebView.ts:530',
   ),
   cancel: uplink<NoPayload>('cancel', 'dismiss create-session panel', 'broca-vscode/src/extension/chatWebView.ts:545'),

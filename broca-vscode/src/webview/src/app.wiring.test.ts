@@ -311,3 +311,35 @@ describe('多面板并存时的会话隔离', () => {
     expect(socket).toMatch(/const channels = \[sessionId, `crew:\$\{sessionId\}`\]/)
   })
 })
+
+describe('会话管理抽屉的「只看当前项目」筛选（VS Code 默认筛，服务端过滤）', () => {
+  const app = read('src/webview/src/App.vue')
+  const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
+
+  it('把宿主注入的项目路径交给 store（默认开启）与抽屉（开关可见）', () => {
+    // 过滤在服务端做（`getSessions` 的 workspace 参数），范围与开关状态都归 store；
+    // 宿主不接这几行，VS Code 端就没有筛选。
+    expect(flat(app)).toContain("const defaultWorkspace = (initial?.workspacePath ?? '').trim()")
+    expect(flat(app)).toContain('sessions.setWorkspaceScope(defaultWorkspace)')
+    expect(flat(app)).toContain(':default-workspace="defaultWorkspace"')
+    expect(flat(app)).toContain(':filter-by-workspace="sessions.filterByWorkspace"')
+    expect(flat(app)).toContain('@update:filter-by-workspace="setWorkspaceFilter"')
+  })
+
+  it('切换开关后按新范围重拉（服务端筛选，不重拉就还是旧列表）', () => {
+    expect(flat(app)).toContain('sessions.setFilterByWorkspace(value)')
+    expect(flat(app)).toContain('void sessions.refresh()')
+  })
+
+  it('当前会话元数据不再只依赖列表（列表可能被筛掉 / 只是第 1 页）', () => {
+    expect(app).toMatch(/import \{ useCurrentSession \} from '\.\/shell\/activeSession'/)
+    expect(flat(app)).toContain('const currentSession = useCurrentSession({')
+    expect(flat(app)).toContain("platform.apiClient.call('getSession', { session_id: sessionId })")
+  })
+
+  it('Web 端不传 defaultWorkspace（筛选开关只在 VS Code 出现）', () => {
+    expect(webChat).not.toMatch(/default-workspace/)
+    expect(webChat).not.toMatch(/filter-by-workspace/)
+    expect(webChat).not.toMatch(/setWorkspaceScope/)
+  })
+})

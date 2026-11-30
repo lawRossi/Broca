@@ -58,9 +58,10 @@ if (/color-scheme:\s*light\s*!important/.test(webIndex)) {
   fail('Web index.css still forces color-scheme: light !important')
 }
 
-// Review M-3: base.css must not restyle legacy Element Plus controls before
-// createUIPlugin marks the root. Every rule therefore needs the data-broca-ui gate.
-const baseCss = read('packages/ui/src/styles/base.css').replace(/\/\*[\s\S]*?\*\//g, '')
+// Review M-3: the Web base layer must not restyle non-shared UI before createUIPlugin
+// marks the root. Every rule therefore needs the data-broca-ui gate.
+// （这份样式是 Web-only：`broca-web/frontend/src/styles/web-base.css`，webview 不加载它。）
+const baseCss = read('broca-web/frontend/src/styles/web-base.css').replace(/\/\*[\s\S]*?\*\//g, '')
 for (const block of baseCss.split('}')) {
   const brace = block.indexOf('{')
   if (brace < 0) continue
@@ -68,14 +69,14 @@ for (const block of baseCss.split('}')) {
   if (!selectors) continue
   for (const selector of selectors.split(',')) {
     if (!selector.includes(':where([data-broca-ui])')) {
-      fail(`base.css rule is not gated on [data-broca-ui]: ${selector.trim()}`)
+      fail(`web-base.css rule is not gated on [data-broca-ui]: ${selector.trim()}`)
     }
   }
 }
 // Touch sizing is token-driven (compact 32px on desktop, 44px for coarse pointers),
 // so the guard matches the token reference that theme.test.ts also asserts.
 if (!/:where\(\[data-broca-ui\]\)[\s\S]*min-height:\s*var\(--broca-touch-min/.test(baseCss)) {
-  fail('base.css lost the gated touch target rule (min-height: var(--broca-touch-min, 44px))')
+  fail('web-base.css lost the gated touch target rule (min-height: var(--broca-touch-min, 44px))')
 }
 
 const scanRoots = ['packages/ui/src', 'broca-web/frontend/src', 'broca-vscode/src/webview/src']

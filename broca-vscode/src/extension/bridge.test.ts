@@ -372,6 +372,13 @@ test('R1.2: buildRestRequest 处理路径别名/编码/query 与 body', () => {
     url: '/crews/configs/a%20b.yaml',
     params: { workspace: '/w' },
   })
+  // 会话列表的「只看当前项目」：webview 的 workspace 必须原样成为 query 参数，
+  // 否则宿主这一层会把筛选悄悄吞掉（列表看起来没筛）。
+  assert.deepEqual(buildRestRequest('getSessions', { skip: 0, limit: 20, keyword: 'k', workspace: '/ws/p' }), {
+    method: 'GET',
+    url: '/session/sessions',
+    params: { skip: 0, limit: 20, keyword: 'k', workspace: '/ws/p' },
+  })
   assert.deepEqual(buildRestRequest('updateTask', { task_id: 't1', title: 'T' }), {
     method: 'PUT',
     url: '/task/t1',

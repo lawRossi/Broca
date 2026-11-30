@@ -55,6 +55,11 @@ export interface InitialData {
   wsUrl: string
   category?: string
   executionId?: string
+  /**
+   * 当前打开的项目路径（`vscode.workspace.workspaceFolders[0]`）。
+   * 创建会话弹窗拿它当工作目录默认值 —— 不注入时（老版本宿主 / 浏览器开发）为空。
+   */
+  workspacePath?: string
 }
 
 /**

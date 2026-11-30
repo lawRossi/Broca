@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CreateSessionParams, Session } from '@broca/protocol'
 import SessionDrawerPanel from '../components/session/SessionDrawer.vue'
 import SessionList from '../components/session/SessionList.vue'
@@ -18,16 +18,42 @@ const props = withDefaults(
     navigation?: NavigationPort | null
     /** 宿主正在创建会话（弹窗按钮显示「正在启动进程...」）。 */
     creating?: boolean
+    /**
+     * 创建弹窗的工作目录默认值（VS Code 端传当前打开的项目路径）。
+     * Web 端不传 → 与改造前一致（空 + 历史建议）。
+     *
+     * 同一个值也当作会话列表「只看当前项目」开关的**范围**（只用于显示开关与
+     * tooltip）：空值 = 没有这个概念 → 开关不出现，列表不过滤。
+     */
+    defaultWorkspace?: string
+    /**
+     * 「只看当前项目」开关状态（受控）。
+     *
+     * 过滤发生在**服务端**（`getSessions` 的 `workspace` 参数），所以状态归宿主的
+     * session store 所有：这里只负责显示 + 上抛，不在组件内改列表。
+     */
+    filterByWorkspace?: boolean
     /** 打开抽屉时直接弹出「创建会话」弹窗（宿主用于「一个会话都没有」时的提示）。 */
     autoCreate?: boolean
   }>(),
-  { selectedIds: () => [], keyword: '', mobile: false, navigation: undefined, creating: false, autoCreate: false },
+  {
+    selectedIds: () => [],
+    keyword: '',
+    mobile: false,
+    navigation: undefined,
+    creating: false,
+    defaultWorkspace: '',
+    filterByWorkspace: false,
+    autoCreate: false,
+  },
 )
 
 const emit = defineEmits<{
   navigate: [ref: { screen: string; params?: Record<string, string | number | boolean | undefined> }]
   close: []
   'update:keyword': [value: string]
+  /** 「只看当前项目」开关：宿主写回 store 并按新范围重拉列表（服务端筛选）。 */
+  'update:filterByWorkspace': [value: boolean]
   /** 创建弹窗提交：宿主负责调用 createSession 并决定是否跳转到新会话。 */
   create: [params: CreateSessionParams]
   select: [sessionId: string]
@@ -47,6 +73,15 @@ const emit = defineEmits<{
 
 const nav = useScreenNavigation(emit, props.navigation)
 const createOpen = ref(false)
+
+/**
+ * 筛选后的空态提示。
+ *
+ * 列表由**服务端**按 `workspace` 过滤（见 `useSessionStore().filterByWorkspace`），所以
+ * 「筛选开着且列表为空」= 这个项目下确实没有会话。仍然要把话说清楚：用户很容易以为
+ * 会话丢了（明明是同一个后端），提示关掉开关就能看到全部。
+ */
+const emptyHint = computed(() => (props.filterByWorkspace ? '当前项目下没有会话，关闭「只看当前项目」可查看全部' : ''))
 
 // 抽屉关闭时一并收起创建弹窗，避免宿主关闭抽屉后弹窗仍浮在上面。
 // 「一个会话都没有」时宿主传 autoCreate=true：抽屉一打开就弹创建弹窗（提示创建会话）。
@@ -182,11 +217,19 @@ function openCreate(): void {
     @update:visible="emit('close')"
     @update:keyword="emit('update:keyword', $event)"
   >
-    <SessionSearchFilter :keyword="keyword" @update:keyword="emit('update:keyword', $event)" @create="openCreate" />
+    <SessionSearchFilter
+      :keyword="keyword"
+      :workspace-scope="defaultWorkspace"
+      :filter-by-workspace="filterByWorkspace"
+      @update:keyword="emit('update:keyword', $event)"
+      @update:filter-by-workspace="emit('update:filterByWorkspace', $event)"
+      @create="openCreate"
+    />
     <SessionList
       :sessions="sessions"
       :selected-ids="selectedIds"
       :double-click-open="!mobile"
+      :empty-hint="emptyHint"
       @open="open"
       @open-in-new="openInNew"
       @select="emit('select', $event)"
@@ -200,6 +243,7 @@ function openCreate(): void {
       v-model:visible="createOpen"
       :sessions="sessions"
       :creating="creating"
+      :default-workspace="defaultWorkspace"
       :mobile="mobile"
       @create="emit('create', $event)"
     />

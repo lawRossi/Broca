@@ -13,8 +13,10 @@ withDefaults(
     pageSize?: number
     /** 透传给卡片：是否区分单击/双击（移动端关掉，单击立即打开）。 */
     doubleClickOpen?: boolean
+    /** 空列表时的提示（「只看当前项目」筛选下为空 → 提示可以关掉筛选）。 */
+    emptyHint?: string
   }>(),
-  { selectedIds: () => [], loading: false, total: 0, page: 1, pageSize: 20, doubleClickOpen: true },
+  { selectedIds: () => [], loading: false, total: 0, page: 1, pageSize: 20, doubleClickOpen: true, emptyHint: '' },
 )
 
 const emit = defineEmits<{
@@ -33,7 +35,9 @@ const emit = defineEmits<{
 <template>
   <div class="broca-session-list" data-testid="session-list">
     <p v-if="loading" role="status">Loading sessions…</p>
-    <p v-else-if="!sessions.length" class="broca-session-list__empty">No sessions found.</p>
+    <p v-else-if="!sessions.length" class="broca-session-list__empty" data-testid="session-list-empty">
+      {{ emptyHint || 'No sessions found.' }}
+    </p>
     <SessionCard
       v-for="session in sessions"
       :key="session.session_id"

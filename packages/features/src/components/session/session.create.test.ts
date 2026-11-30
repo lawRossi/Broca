@@ -149,6 +149,77 @@ describe('CreateSessionDialog（对齐 main 分支 web）', () => {
     expect(labels).toContain('/tmp/a')
     expect(labels).toContain('/tmp/b')
   })
+
+  it('提供商只有一个模型时自动回填（不必再点一次模型下拉）', async () => {
+    const client = api({
+      getLLMProviders: () => [{ id: 'p1', name: 'Provider 1' }],
+      getLLMModels: () => [{ id: 'only-model', name: 'Only Model' }],
+    })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client } })
+    await flushPromises()
+
+    const provider = wrapper.get('[data-testid="create-session-provider"]')
+    await provider.get('.ui-select__values').trigger('click')
+    await provider.get('.ui-select__option').trigger('click')
+    await flushPromises()
+
+    // 输入框里已经显示唯一模型，且提交载荷带上它
+    expect((wrapper.get('[data-testid="create-session-model"] input').element as HTMLInputElement).value).toBe(
+      'Only Model',
+    )
+    await wrapper.get('[data-testid="create-session-submit"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({ provider: 'p1', model: 'only-model' })
+  })
+
+  it('提供商有多个模型时不自动选（仍然是「用提供商默认模型」）', async () => {
+    const client = api({
+      getLLMProviders: () => [{ id: 'p1', name: 'Provider 1' }],
+      getLLMModels: () => [
+        { id: 'm1', name: 'Model 1' },
+        { id: 'm2', name: 'Model 2' },
+      ],
+    })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client } })
+    await flushPromises()
+
+    const provider = wrapper.get('[data-testid="create-session-provider"]')
+    await provider.get('.ui-select__values').trigger('click')
+    await provider.get('.ui-select__option').trigger('click')
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="create-session-model"] input').element as HTMLInputElement).value).toBe('')
+    await wrapper.get('[data-testid="create-session-submit"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({ provider: 'p1', model: undefined })
+  })
+
+  it('defaultWorkspace 预填工作目录（VS Code 端注入当前项目路径）', async () => {
+    const wrapper = mount(CreateSessionDialog, {
+      props: { ...base, apiClient: api(), defaultWorkspace: '/work/project' },
+    })
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="create-session-workspace"] input').element as HTMLInputElement).value).toBe(
+      '/work/project',
+    )
+    await wrapper.get('[data-testid="create-session-submit"]').trigger('click')
+    expect(wrapper.emitted('create')?.[0]?.[0]).toMatchObject({ workspace: '/work/project' })
+  })
+
+  it('重新打开弹窗会重新预填 defaultWorkspace（不残留上次输入）', async () => {
+    const wrapper = mount(CreateSessionDialog, {
+      props: { ...base, apiClient: api(), defaultWorkspace: '/work/project' },
+    })
+    await flushPromises()
+    await wrapper.get('[data-testid="create-session-workspace"] input').setValue('/tmp/other')
+
+    await wrapper.setProps({ visible: false })
+    await wrapper.setProps({ visible: true })
+    await flushPromises()
+
+    expect((wrapper.get('[data-testid="create-session-workspace"] input').element as HTMLInputElement).value).toBe(
+      '/work/project',
+    )
+  })
 })
 
 describe('WorkspacePickerDialog', () => {

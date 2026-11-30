@@ -33,7 +33,7 @@
 | 21 | `broca-vscode/src/webview/src/components/settings/LLMConfigPanel.vue` | `@broca/features/src/components/settings/LLMConfigPanel.vue` | 3.2c 共享面板替代 |
 | 22 | `broca-vscode/src/webview/src/components/settings/McpConfigPanel.vue` | `@broca/features/src/components/settings/McpConfigPanel.vue` | 3.2c 共享面板替代 |
 | 23 | `broca-vscode/src/webview/src/components/settings/ToolPermissionPanel.vue` | `@broca/features/src/components/settings/ToolPermissionPanel.vue` | 3.2c 共享面板替代 |
-| 24 | `broca-vscode/src/webview/src/components/settings/settings.css` | `packages/ui/src/styles/base.css` + `tokens.css` | 共享样式单一来源 |
+| 24 | `broca-vscode/src/webview/src/components/settings/settings.css` | `tokens.css` + 组件内自带的 reset（Web 端的 `web-base.css` 是 Web-only，不进 webview） | 共享 token 单一来源，样式层按端维护 |
 | 25 | `broca-vscode/src/webview/src/stores/chat.ts` | `@broca/features/src/stores/` 领域切片 | 1657 行 god store 删除 |
 | 26 | `broca-vscode/src/webview/src/types.ts` | `@broca/protocol` types | 类型单一事实源 |
 | 27 | `broca-vscode/src/webview/src/utils/agentStatus.test.ts` | `packages/protocol/src/logic/agentStatus.test.ts` | 断言描述保留 |
@@ -129,7 +129,7 @@
 | `TaskList/TaskDetail`、`JobList/JobDetail`、`FileBrowser/FilePreview` | `@broca/features` `TaskListScreen` / `JobListScreen` / `FilesScreen` |
 | `CrewProgressDag`、`CrewYamlEditor` | `@broca/features` `CrewDagCanvas` / `CrewYamlEditor` |
 | 三端 settings 面板（Web 3 + VS Code 5） | `@broca/features/src/components/settings/*` 五面板 + `SettingsPanels` |
-| `LoadingOverlay`、`ErrorToast`、`settings.css` | `@broca/ui` `UiProgress`/`UiToastHost` + `tokens.css`/`base.css` |
+| `LoadingOverlay`、`ErrorToast`、`settings.css` | `@broca/ui` `UiProgress`/`UiToastHost` + `tokens.css`（Web 基础层 `web-base.css` 仅 Web） |
 
 ### 1.2 store / API / 工具映射摘要
 

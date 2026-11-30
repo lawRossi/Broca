@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Task 2.5 AC#3: inspect CSS inside the packaged .vsix, not the source tree.
 // Fails on @tailwind directives, --tw-* custom properties or generated utility classes.
-// `box-sizing: border-box` etc. are legal reset selectors from packages/ui/src/styles/base.css.
+// `box-sizing: border-box` etc. are legal reset selectors (legal in any stylesheet; the
+// Web-only reset lives in `broca-web/frontend/src/styles/web-base.css`, never in the webview).
 import fs from 'node:fs'
 import path from 'node:path'
 import { execFileSync } from 'node:child_process'

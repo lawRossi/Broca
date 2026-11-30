@@ -457,6 +457,68 @@ describe('session slice', () => {
     expect(sessions.loading.value).toBe(false)
   })
 
+  /**
+   * 「只看当前项目」：筛选范围由宿主注入（VS Code 传当前文件夹），过滤在**服务端**做。
+   * 这里的契约是「开关真开着才把 workspace 带进 query」——否则 Web 端与关闭状态的请求
+   * 都得多带一个空 key，后端还会照 `workspace=` 走一遍筛选。
+   */
+  it('setWorkspaceScope 默认开启筛选，并把 workspace 带进 getSessions', async () => {
+    const call = api(ctx, { getSessions: () => ({ sessions: [S1], total: 1 }) })
+    const sessions = sessionSlice()
+
+    sessions.setWorkspaceScope('/ws/project')
+    expect(sessions.workspaceScope.value).toBe('/ws/project')
+    expect(sessions.filterByWorkspace.value).toBe(true)
+
+    await sessions.fetchSessions()
+    expect(call).toHaveBeenCalledWith('getSessions', {
+      skip: 0,
+      limit: 20,
+      keyword: undefined,
+      workspace: '/ws/project',
+    })
+
+    // 轮询也必须沿用筛选（否则抽屉开着几秒后列表就"变回"全量）
+    await sessions.pollRunnerStatuses()
+    expect(call).toHaveBeenLastCalledWith('getSessions', {
+      skip: 0,
+      limit: 20,
+      keyword: undefined,
+      workspace: '/ws/project',
+    })
+  })
+
+  it('关掉开关 / 没有 scope 时不带 workspace（Web 端行为不变）', async () => {
+    const call = api(ctx, { getSessions: () => ({ sessions: [], total: 0 }) })
+    const sessions = sessionSlice()
+
+    await sessions.fetchSessions()
+    expect(call.mock.calls[0]?.[1]).not.toHaveProperty('workspace')
+
+    sessions.setWorkspaceScope('/ws/project')
+    sessions.setFilterByWorkspace(false)
+    await sessions.fetchSessions()
+    expect(call.mock.calls[1]?.[1]).not.toHaveProperty('workspace')
+
+    // scope 为空（Web 端 / 没打开文件夹）→ 筛选自动关闭
+    sessions.setWorkspaceScope('   ')
+    expect(sessions.filterByWorkspace.value).toBe(false)
+    expect(sessions.workspaceScope.value).toBe('')
+  })
+
+  it('切换筛选范围时页码回到第 1 页（筛选后的总页数可能更少）', async () => {
+    api(ctx, { getSessions: () => ({ sessions: [], total: 0 }) })
+    const sessions = sessionSlice()
+
+    sessions.setCurrentPage(3)
+    sessions.setFilterByWorkspace(true)
+    expect(sessions.currentPage.value).toBe(1)
+
+    sessions.setCurrentPage(2)
+    sessions.setWorkspaceScope('/ws/other')
+    expect(sessions.currentPage.value).toBe(1)
+  })
+
   it('refresh 失败时提示已在 fetchSessions 内弹出，refresh 自己不再向上抛', async () => {
     const errorFeedback = vi.spyOn(ctx.feedback, 'error')
     api(ctx, {
