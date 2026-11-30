@@ -184,6 +184,19 @@ async def setup() -> None:
 
         runner_manager.on("runner_error", _on_runner_error)
 
+        # 孤儿 Turn 收敛 + 补偿广播：崩溃 / 主动停止 / runner_error 后立即把
+        # 仍在 active 的 turn 写成终态并推送 turn_end，在线客户端无需刷新。
+        # 与上面的 AGENT_ERROR 转发并存：错误通知语义不变，这里只补 turn 终态。
+        from app.services.turn_recovery_notifier import register_turn_recovery_handlers
+
+        def _get_socket_server() -> Any:
+            runtime = getattr(app.state, "socketio_runtime", None)
+            if runtime is None:
+                return None
+            return getattr(runtime, "_server", None)
+
+        register_turn_recovery_handlers(runner_manager, _get_socket_server)
+
         # 注入 SocketIO 服务器引用，用于实时推送编排进度到前端
         if app.state.socketio_runtime and app.state.socketio_runtime._server:
             set_socketio_server(app.state.socketio_runtime._server)

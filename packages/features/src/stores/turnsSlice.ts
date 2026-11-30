@@ -80,6 +80,8 @@ export interface TurnsSlice {
   loadTurnHistory(id: string, more?: boolean, executionId?: string, reset?: boolean): Promise<void>
   handleTurnStart(message: Message, agentId?: string): void
   handleTurnEnd(message: Message): void
+  /** Reconcile locally active cards against the backend's authoritative turn list. */
+  reconcileActiveTurns(options?: { forceTerminal?: boolean }): Promise<void>
   updateTurnSummaryOnMessage(message: Message): void
   updateTurnSummaryOnStepEvent(message: Message): void
   closeDialogsForTurn(turnId?: string): void
@@ -91,6 +93,16 @@ export interface TurnsSlice {
   reset(): void
 }
 
+/**
+ * Timeline order: chronological by sequence, but in-progress cards always sit at
+ * the very end (the user's "current work" anchor) even if history merge gives an
+ * active turn a smaller sequence number than a recently loaded terminal turn.
+ */
+function compareTurnOrder(a: TurnSummary, b: TurnSummary): number {
+  if (a.isActive !== b.isActive) return a.isActive ? 1 : -1
+  return a.sequenceNumber - b.sequenceNumber
+}
+
 function parseISODate(iso: string | null | undefined): number | null {
   if (!iso) return null
   const normalized = /[Z+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`
@@ -98,7 +110,7 @@ function parseISODate(iso: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms
 }
 
-function toChangedFiles(cf: TurnSummaryData['changed_files']): ChangedFiles | null {
+function toChangedFiles(cf: TurnSummaryData['changed_files'] | null | undefined): ChangedFiles | null {
   if (!cf) return null
   return {
     totalAdded: cf.total_added || 0,
@@ -133,6 +145,8 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
   /** Session whose paging cursor (`turnHistorySkip`) currently applies. */
   let loadedSessionId: string | null = null
   let toggling = false
+  /** Invalidates in-flight reconciles on session switch / store reset. */
+  let reconcileGeneration = 0
 
   const filteredTurnSummaries = computed(() => {
     const visible = deps.visibleAgentIds()
@@ -321,22 +335,35 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       recoveryHint: null,
       userFiles: null,
     })
-    activeTurnIndex.value = turnSummaries.value.length - 1
+    turnSummaries.value.sort(compareTurnOrder)
+    activeTurnIndex.value = turnSummaries.value.findIndex((t) => t.turnId === turnId)
     startDurationTimer()
   }
 
-  function handleTurnEnd(message: Message): void {
-    const turnId = message.turn_id || message.data?.turn_id
+  /**
+   * Single terminal-state transition used by both `turn_end` and reconciliation.
+   * Re-finalizing a terminal card is a no-op: duplicate broadcasts must not reset
+   * its duration or status (`canUpdateTurnRunningStatus` already guards live messages).
+   */
+  function finalizeTurn(
+    turnId: string,
+    status: TurnStatus,
+    messageId?: string | null,
+    changedFiles?: TurnSummaryData['changed_files'] | null,
+  ): void {
     const index = turnSummaries.value.findIndex((t) => t.turnId === turnId)
-    if (index === -1 || !turnId) return
+    if (index === -1) return
     const turn = turnSummaries.value[index]!
+    if (!turn.isActive) return
     turn.isActive = false
-    turn.status = message.data?.status === 'error' || message.data?.status === 'aborted' ? 'error' : 'completed'
+    turn.status = status
     turn.totalDuration = (Date.now() - turn.startedAt) / 1000
-    turn.lastMessageId = message.message_id
-    turn.changedFiles = toChangedFiles(message.data?.changed_files as TurnSummaryData['changed_files'])
-    if (activeTurnIndex.value === index) activeTurnIndex.value = -1
-    if (!turnSummaries.value.some((t) => t.isActive)) stopDurationTimer()
+    if (messageId != null) turn.lastMessageId = messageId
+    if (changedFiles !== undefined) turn.changedFiles = toChangedFiles(changedFiles)
+    // 终态卡片回到时间线位置；进行中的卡片仍保持在末尾。
+    turnSummaries.value.sort(compareTurnOrder)
+    activeTurnIndex.value = turnSummaries.value.findIndex((t) => t.isActive)
+    if (activeTurnIndex.value === -1) stopDurationTimer()
     lastResponseIds.delete(turnId)
     contentIds.delete(turnId)
     seenToolIds.delete(turnId)
@@ -345,8 +372,60 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     closeDialogsForTurn(turnId)
   }
 
+  function handleTurnEnd(message: Message): void {
+    const turnId = message.turn_id || message.data?.turn_id
+    if (!turnId) return
+    const status: TurnStatus =
+      message.data?.status === 'error' || message.data?.status === 'aborted' ? 'error' : 'completed'
+    finalizeTurn(turnId, status, message.message_id, message.data?.changed_files as TurnSummaryData['changed_files'])
+  }
+
+  /**
+   * Correct locally active cards from the backend's authoritative answer, without
+   * touching normal `turn_end` handling or rewriting healthy live turns. Reconcile
+   * is read-only (one `getSessionTurns` call) — it never emits messages or writes DB.
+   */
+  async function reconcileActiveTurns(options: { forceTerminal?: boolean } = {}): Promise<void> {
+    const sessionId = deps.sessionId()
+    if (!sessionId) return
+    const activeIds = turnSummaries.value.filter((t) => t.isActive).map((t) => t.turnId)
+    if (!activeIds.length) return
+    const generation = reconcileGeneration
+    let response: { turns: TurnSummaryData[] }
+    try {
+      const params = {
+        session_id: sessionId,
+        skip: 0,
+        limit: Math.max(5, activeIds.length),
+        execution_id: deps.executionId(),
+      }
+      response = await ctx.apiClient.call('getSessionTurns', params)
+    } catch {
+      // Best effort: a failed reconcile must not break connect / runner polling.
+      return
+    }
+    if (generation !== reconcileGeneration || deps.sessionId() !== sessionId) return
+    const backend = new Map<string, TurnSummaryData & { is_active?: boolean }>()
+    for (const turn of response?.turns ?? []) backend.set(turn.turn_id, turn)
+    for (const turnId of activeIds) {
+      // Re-check: a live turn may have ended while the request was in flight.
+      if (!turnSummaries.value.some((t) => t.turnId === turnId && t.isActive)) continue
+      const remote = backend.get(turnId)
+      if (!remote) {
+        // Missing from the first page usually means "still older than the page";
+        // only forceTerminal (runner known dead) may treat it as an orphan.
+        if (options.forceTerminal) finalizeTurn(turnId, 'error')
+        continue
+      }
+      const ended = remote.is_active === false || Boolean(remote.ended_at)
+      if (!ended) continue
+      finalizeTurn(turnId, remote.status === 'error' ? 'error' : 'completed', remote.last_message_id)
+    }
+  }
+
   function reset(): void {
     stopDurationTimer()
+    reconcileGeneration += 1
     turnSummaries.value = []
     activeTurnIndex.value = -1
     turnHistorySkip.value = 0
@@ -370,6 +449,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       // 精简模式）必须保留翻页进度，否则列表里已有的 turn 比游标多，下一次
       // 「加载更多」会拉到已渲染的一页（看起来点了没反应）。
       if (resetExisting || loadedSessionId !== id) turnHistorySkip.value = 0
+      if (loadedSessionId !== id) reconcileGeneration += 1
       loadedSessionId = id
       loadingTurns.value = true
       // Optimistic during the initial fetch; settles to `skip < total` (false for an
@@ -448,7 +528,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     const known = new Set(existing.map((t) => t.turnId))
     const unique = new Map<string, TurnSummary>()
     for (const turn of [...incoming, ...existing]) unique.set(turn.turnId, turn)
-    turnSummaries.value = [...unique.values()].sort((a, b) => a.sequenceNumber - b.sequenceNumber)
+    turnSummaries.value = [...unique.values()].sort(compareTurnOrder)
     // 游标 = 本次请求的 skip + 服务端实际返回的行数（含被过滤掉的已撤销 turn），
     // 不能累加 ref 当前值：并发/迟到的响应会让游标翻倍，跳过整页数据。
     turnHistorySkip.value = skip + response.turns.length
@@ -504,6 +584,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     loadTurnHistory,
     handleTurnStart,
     handleTurnEnd,
+    reconcileActiveTurns,
     updateTurnSummaryOnMessage,
     updateTurnSummaryOnStepEvent,
     closeDialogsForTurn,

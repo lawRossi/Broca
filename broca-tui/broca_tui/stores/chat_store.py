@@ -405,6 +405,16 @@ class ChatStore:
             if self.session_id and self._socket:
                 try:
                     await self._socket.subscribe(self.session_id)
+                    # 订阅成功后再对账：断线期间丢失的补偿广播由此兜底。
+                    # force_terminal 仅在 runner 明确 dead/none 时启用，未知状态
+                    # 不终结仍可能在执行中的 turn。
+                    try:
+                        runner_status = (self.runner_info or {}).get("status")
+                        await self.reconcile_active_turns(
+                            force_terminal=runner_status in ("dead", "none")
+                        )
+                    except Exception as e:
+                        self._notify_error(f"Turn 对账失败: {e}")
                 except Exception as e:
                     self._notify_error(f"订阅失败: {e}")
 
@@ -775,6 +785,57 @@ class ChatStore:
             self.loading = False
             self.loading_more_turns = False
             self._notify_change()
+
+    async def reconcile_active_turns(self, force_terminal: bool = False):
+        """按后端权威状态纠正本地仍 active 的 turn 卡片。
+
+        断线期间可能丢失补偿 turn_end 广播；本方法只读 ``get_session_turns``，
+        **不替换** ``turn_summaries``、也不改分页游标（区别于 load_turn_history）。
+        只有后端明确给出终态（is_active=False 或 ended_at 非空）才终结卡片；
+        ``force_terminal=True`` 时后端缺失的 turn 也按 error 终结。
+        """
+        if not self.session_id:
+            return
+        active_turns = [t for t in self.turn_summaries if t.is_active]
+        if not active_turns:
+            return
+
+        try:
+            result = await self._api.get_session_turns(
+                self.session_id,
+                skip=0,
+                limit=max(3, len(active_turns)),
+                execution_id=self.execution_id,
+            )
+            backend_turns = (result or {}).get("turns", []) or []
+            by_id = {
+                row.get("turn_id"): row
+                for row in backend_turns
+                if isinstance(row, dict) and row.get("turn_id")
+            }
+
+            for turn in active_turns:
+                row = by_id.get(turn.turn_id)
+                if row is None:
+                    if force_terminal:
+                        self.finalize_turn_summary(turn.turn_id, "error")
+                    continue
+
+                # 只认后端明确的终态信号；仍 active / 字段未知时保持本地卡片不动
+                ended_at = row.get("ended_at")
+                if row.get("is_active") is not False and not ended_at:
+                    continue
+
+                raw_status = str(row.get("status") or "").lower()
+                status = "error" if raw_status in ("error", "aborted") else "completed"
+                self.finalize_turn_summary(
+                    turn.turn_id,
+                    status,
+                    turn_end_msg_id=row.get("last_message_id"),
+                )
+        except Exception as e:
+            # 对账失败不能打断连接/订阅，也不能污染本地卡片
+            self._notify_error(f"对账 Turn 状态失败: {e}")
 
     def create_turn_summary(self, turn_id: str, agent_id: str, agent_name: str):
         """创建新的 TurnSummary（turn_start 事件触发）。

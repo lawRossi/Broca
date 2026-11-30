@@ -253,6 +253,85 @@ class TestRestoreActiveSessions:
 
         assert count == 0
 
+    async def test_restore_finalizes_orphan_turns(self):
+        """G3: 两个残留 runner 记录经启动恢复后，recovery 服务按 session_id 各调用一次且被 await。"""
+        mgr = _get_manager()
+        infos = [_make_info("sess-1", pid=None), _make_info("sess-2", pid=None)]
+        repo = _mock_repo(infos, disconnected_count=1)
+        mgr._repo = repo
+
+        recovery = AsyncMock()
+        recovery.finalize_orphan_turns = AsyncMock(return_value=[])
+        mgr._turn_recovery = recovery
+
+        # 扫尾查询返回空，避免触及真实 DB（HOME 已被隔离但不建表）
+        turn_service = AsyncMock()
+        turn_service.get_batch = AsyncMock(return_value=[])
+        with patch("broca.session_runner.manager.get_turn_service", return_value=turn_service):
+            count = await mgr.restore_active_sessions()
+
+        assert count == 2
+        assert recovery.finalize_orphan_turns.await_count == 2
+        called_sessions = {c.args[0] for c in recovery.finalize_orphan_turns.await_args_list}
+        assert called_sessions == {"sess-1", "sess-2"}
+        for call in recovery.finalize_orphan_turns.await_args_list:
+            assert call.kwargs["reason"] == "runner gone at startup"
+
+    async def test_restore_finalizes_turns_with_dead_runner_record(self):
+        """G3: runner 记录已是 dead、turn 仍 active 时也收敛；alive runner 的活跃 turn 不被收敛。"""
+        mgr = _get_manager()
+        # 主循环无可回收记录；两个 session 都有 active turn，靠扫尾处理。
+        repo = _mock_repo([], disconnected_count=0)
+        alive_info = _make_info("sess-alive", pid=111)
+        dead_info = _make_info("sess-dead", pid=222, status=RunnerStatus.DEAD)
+
+        async def fake_get(session_id):
+            return {"sess-alive": alive_info, "sess-dead": dead_info}.get(session_id)
+
+        repo.get = AsyncMock(side_effect=fake_get)
+        mgr._repo = repo
+
+        recovery = AsyncMock()
+        recovery.finalize_orphan_turns = AsyncMock(return_value=[])
+        mgr._turn_recovery = recovery
+
+        turn_service = AsyncMock()
+        turn_service.get_batch = AsyncMock(
+            return_value=[
+                MagicMock(session_id="sess-alive"),
+                MagicMock(session_id="sess-dead"),
+            ]
+        )
+        with patch("broca.session_runner.manager.get_turn_service", return_value=turn_service):
+            count = await mgr.restore_active_sessions()
+
+        assert count == 0
+        # 扫尾：dead 记录收敛、alive 记录跳过（不提前终结仍在跑的 turn）
+        recovery.finalize_orphan_turns.assert_awaited_once_with(
+            "sess-dead", reason="runner gone at startup"
+        )
+
+    async def test_restore_tolerates_recovery_failure(self):
+        """G3: recovery 抛异常时启动恢复不中断，仍完成 runner 回收与 agent 断连重置。"""
+        mgr = _get_manager()
+        info = _make_info("sess-fail", pid=None)
+        repo = _mock_repo([info], disconnected_count=2)
+        mgr._repo = repo
+
+        recovery = AsyncMock()
+        recovery.finalize_orphan_turns = AsyncMock(side_effect=RuntimeError("recovery down"))
+        mgr._turn_recovery = recovery
+
+        turn_service = AsyncMock()
+        turn_service.get_batch = AsyncMock(return_value=[])
+        with patch("broca.session_runner.manager.get_turn_service", return_value=turn_service):
+            count = await mgr.restore_active_sessions()
+
+        assert count == 1
+        assert info.status == RunnerStatus.DEAD
+        repo.upsert.assert_awaited_once_with(info)
+        repo.mark_agents_disconnected.assert_awaited_once_with("sess-fail")
+
 
 # ---------------------------------------------------------------------------
 # RunnerReaper.terminate_by_pid (graceful termination)

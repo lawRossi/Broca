@@ -16,7 +16,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from broca.components.session_runner import SessionRunner as SessionRunnerABC
 from broca.errors import SessionError, ValidationError
+from broca.session.service import get_turn_service
 from broca.session.session_manager import SessionManager
+from broca.session.turn_recovery import TurnRecoveryService
 from broca.session_runner.ipc import (
     IPCConnectionError,
     IPCServer,
@@ -114,6 +116,8 @@ class IPCSessionRunner(SessionRunnerABC):
             )
             # 实例级路由表（无模块级单例）：EVT_* / RESPONSE → _handle_*
             self._router = MessageRouter.from_class(type(self), "manager")
+            # 孤儿 turn 收敛（崩溃/重启后的 DB 终态修补，不广播）
+            self._turn_recovery = TurnRecoveryService()
             # 心跳巡检（策略 + 巡检循环 + 状态落库 + 收敛）
             self._monitor = HeartbeatMonitor(
                 policy=HealthPolicy.from_config(),
@@ -1005,6 +1009,7 @@ class IPCSessionRunner(SessionRunnerABC):
             return 0
 
         killed = 0
+        processed_session_ids: set[str] = set()
         try:
             for info in records:
                 if await self._retire_orphan(info):
@@ -1017,14 +1022,62 @@ class IPCSessionRunner(SessionRunnerABC):
                         info.session_id,
                         reset,
                     )
+                processed_session_ids.add(info.session_id)
+                # 先收敛 DB 再允许新 runner 启动；不广播（此时无订阅者）。
+                await self._finalize_orphan_turns_for_session(info.session_id)
         except Exception as e:
             logger.error(f"Failed to restore active sessions: {e}")
             return 0
+
+        # 扫尾缝隙：runner 记录已先落 dead / 不存在，但 turn 仍 active。
+        try:
+            await self._sweep_orphan_turns_after_restore(processed_session_ids)
+        except Exception as e:
+            logger.error(f"Failed to sweep orphan turns at startup: {e}")
 
         logger.info(
             "Restore check complete: %d checked, %d killed", len(records), killed
         )
         return len(records)
+
+    async def _finalize_orphan_turns_for_session(self, session_id: str) -> None:
+        """收敛单个 session 的孤儿 turn；异常只记日志，不影响其余回收。"""
+        try:
+            await self._turn_recovery.finalize_orphan_turns(
+                session_id, reason="runner gone at startup"
+            )
+        except Exception as e:
+            logger.warning(
+                "Failed to finalize orphan turns for session %s at startup: %s",
+                session_id,
+                e,
+            )
+
+    async def _sweep_orphan_turns_after_restore(
+        self, processed_session_ids: set[str]
+    ) -> None:
+        """扫尾：runner 记录已 dead / 不存在、但 turn 仍 active 的 session 也要收敛。
+
+        ``repo.list_active()`` 只返回非 dead 记录；那些在补偿完成前再次断电的
+        session 不会出现在主循环里。这里按 active turn 反查 session，仅对 runner
+        已 dead 或不存在的 session 收敛，不碰仍有 alive/starting runner 的 turn。
+        """
+        active_turns = await get_turn_service().get_batch(filters={"status": "active"})
+        session_ids = {t.session_id for t in active_turns if t.session_id}
+        for session_id in session_ids - processed_session_ids:
+            try:
+                info = await self._repo.get(session_id)
+            except Exception as e:
+                logger.warning(
+                    "Failed to read runner record for session %s during sweep: %s",
+                    session_id,
+                    e,
+                )
+                continue
+            if info is not None and info.status != RunnerStatus.DEAD:
+                # 仍有 alive/starting/error runner：不提前终结正在执行的 turn。
+                continue
+            await self._finalize_orphan_turns_for_session(session_id)
 
     async def _retire_orphan(self, info: RunnerProcessInfo) -> bool:
         """把一条残留记录标记为 dead；返回是否真的杀掉了一个活进程。"""

@@ -1,7 +1,7 @@
 // Chat store: thin composition of the message/turn/permission/runner/realtime slices.
 // Field names (`input`, `runnerAlive`, ...) are the Web-compatible names; VS Code
 // adapters map `inputText`/action aliases without a second state implementation.
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import type { Message, MessageFileRef } from '@broca/protocol'
 import {
@@ -95,6 +95,28 @@ export const useChatStore = defineStore('chat', () => {
   })
   const permission = createPermissionSlice({ realtime, sessionId: () => sessionId.value })
   turns.registerDialogCloser((id) => permission.closeDialogsForTurn(id))
+
+  /**
+   * Reconciliation doesn't go through a `turn_end` broadcast, so the normal agent
+   * status fan-out in `handleIncomingMessage` never runs. Park agents whose last
+   * active turn was finalized (and only those — a still-active turn keeps them busy).
+   */
+  async function reconcileWithAgentStatus(options: { forceTerminal?: boolean }): Promise<void> {
+    const beforeAgents = new Set(turns.turnSummaries.value.filter((t) => t.isActive).map((t) => t.agentId))
+    await turns.reconcileActiveTurns(options)
+    for (const agentId of beforeAgents) {
+      if (!turns.turnSummaries.value.some((t) => t.agentId === agentId && t.isActive)) {
+        agentStore.updateAgentStatus(agentId, 'idle')
+      }
+    }
+  }
+
+  // Runner polling turns `alive → dead` without emitting `turn_end`; a lost
+  // compensation broadcast would otherwise leave cards stuck on 「进行中」.
+  watch(runner.runnerAlive, (alive, wasAlive) => {
+    if (alive || !wasAlive || !sessionId.value || connectingSession.value) return
+    void reconcileWithAgentStatus({ forceTerminal: true }).catch(() => {})
+  })
 
   const urlSessionId = computed(() => currentRouteSessionId())
 
@@ -216,6 +238,14 @@ export const useChatStore = defineStore('chat', () => {
             ...agent,
             status: agent.status === 'disconnected' ? 'idle' : agent.status,
           })) as typeof agentStore.agents
+        }
+        // 断线期间丢失的 turn_end 补偿广播由重连对账兜底。首屏 bootstrap 期间
+        // 跳过：那时历史加载马上会用后端权威数据覆盖卡片；同时避免与首次订阅竞态。
+        if (sessionId.value && !connectingSession.value) {
+          const status = runner.runnerInfo.value?.status
+          void reconcileWithAgentStatus({
+            forceTerminal: status === 'dead' || status === 'none',
+          }).catch(() => {})
         }
       }),
       realtime.on(DISCONNECT, () => {

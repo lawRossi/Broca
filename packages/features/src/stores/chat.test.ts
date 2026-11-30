@@ -712,3 +712,102 @@ describe('chat store — session bootstrap', () => {
     await off.unsubscribe()
   })
 })
+
+describe('chat store — orphan turn reconciliation', () => {
+  function backendTurn(overrides: Record<string, unknown> = {}) {
+    return {
+      turn_id: 't-orphan',
+      sequence_number: 1,
+      agent_id: 'a-main',
+      agent_name: 'Main',
+      started_at: new Date().toISOString(),
+      ended_at: null,
+      duration_seconds: 0,
+      created_at: '',
+      status: 'active',
+      user_message: null,
+      user_messages: [],
+      total_steps: 0,
+      tool_call_stats: [],
+      current_file_path: null,
+      current_todo_list: [],
+      final_response: '',
+      is_reverted: false,
+      last_message_id: null,
+      ...overrides,
+    }
+  }
+
+  function stubTurns(call: ReturnType<typeof vi.spyOn>, turns: Record<string, unknown>[]) {
+    const defaultImpl = call.getMockImplementation()!
+    call.mockImplementation((async (op: string, params: unknown) => {
+      if (op === 'getSessionTurns') return { total: turns.length, turns }
+      return defaultImpl(op, params)
+    }) as never)
+  }
+
+  it('test_connect_reconciles_stale_turn', async () => {
+    const { chat, agents, call } = boot()
+    agents.agents = [{ agent_id: 'a-main', name: 'Main', role: 'main_agent', status: 'idle' }] as never
+    await chat.doConnect()
+    chat.sessionId = 's-orphan'
+    ctx.emitEvent(messageEvent.name, msg(TURN_START, {}, { sender_id: 'a-main', turn_id: 't-orphan' }))
+    expect(chat.turnSummaries[0]?.isActive).toBe(true)
+    stubTurns(call, [
+      backendTurn({
+        is_active: false,
+        ended_at: '2026-01-01T00:00:00Z',
+        status: 'error',
+        last_message_id: 'msg_orphan_end_t-orphan',
+      }),
+    ])
+
+    ctx.emitEvent(CONNECT, {})
+
+    await vi.waitFor(() => expect(chat.turnSummaries[0]?.status).toBe('error'))
+    expect(chat.turnSummaries[0]?.isActive).toBe(false)
+    expect(agents.getAgentById('a-main')?.status).toBe('idle')
+    chat.stopDurationTimer()
+  })
+
+  it('test_runner_death_reconciles_turn', async () => {
+    const { chat, agents, call } = boot()
+    agents.agents = [{ agent_id: 'a-main', name: 'Main', role: 'main_agent', status: 'idle' }] as never
+    await chat.doConnect()
+    chat.sessionId = 's-death'
+    ctx.emitEvent(messageEvent.name, msg(TURN_START, {}, { sender_id: 'a-main', turn_id: 't-orphan' }))
+    // Backend has no row on the first page; dead runner authorizes forceTerminal.
+    stubTurns(call, [])
+    chat.runnerInfo = { status: 'alive' } as never
+    expect(chat.runnerAlive).toBe(true)
+    await Promise.resolve()
+    expect(chat.turnSummaries[0]?.isActive).toBe(true)
+
+    chat.runnerInfo = { status: 'dead' } as never
+
+    await vi.waitFor(() => expect(chat.turnSummaries[0]?.status).toBe('error'))
+    expect(chat.turnSummaries[0]?.isActive).toBe(false)
+    expect(agents.getAgentById('a-main')?.status).toBe('idle')
+    chat.stopDurationTimer()
+  })
+
+  it('test_reconnect_guards', async () => {
+    const { chat, call } = boot()
+    await chat.doConnect()
+    const reconcileCalls = () => call.mock.calls.filter(([op]) => op === 'getSessionTurns').length
+    const before = reconcileCalls()
+
+    // No session yet: CONNECT must not fire any API call or throw.
+    ctx.emitEvent(CONNECT, {})
+    await Promise.resolve()
+    expect(reconcileCalls()).toBe(before)
+
+    // Bootstrap in flight: history load will fetch authoritative state anyway.
+    chat.sessionId = 's-bootstrap'
+    chat.connectingSession = true
+    ctx.emitEvent(CONNECT, {})
+    await Promise.resolve()
+    expect(reconcileCalls()).toBe(before)
+    chat.stopDurationTimer()
+  })
+})
