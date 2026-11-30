@@ -497,6 +497,58 @@ describe('chat store — session bootstrap', () => {
     chat.stopRunnerPolling()
   })
 
+  it('switching sessions releases the previous socket subscription', async () => {
+    const { chat } = boot()
+    routeSessionId.value = 's-1'
+    await chat.autoConnectAndSubscribe()
+    expect(chat.subscriptionCounts).toEqual({ 's-1': 1 })
+    expect(ctx.handlers('subscription:s-1').size).toBe(1)
+
+    routeSessionId.value = 's-2'
+    await chat.autoConnectAndSubscribe()
+
+    expect(chat.sessionId).toBe('s-2')
+    expect(chat.subscriptionCounts).toEqual({ 's-2': 1 })
+    expect(ctx.handlers('subscription:s-1').size).toBe(0)
+    expect(ctx.handlers('subscription:s-2').size).toBe(1)
+
+    // 切回旧会话时只能有一条订阅，不能因为历史残留重复计数。
+    routeSessionId.value = 's-1'
+    await chat.autoConnectAndSubscribe()
+    expect(chat.subscriptionCounts).toEqual({ 's-1': 1 })
+    chat.stopDurationTimer()
+    chat.stopRunnerPolling()
+  })
+
+  it('a late subscribe from an abandoned session is released immediately', async () => {
+    const { chat } = boot()
+    const realtime = useRealtimeStore()
+    routeSessionId.value = 's-1'
+    // 模拟 subscribe 在 await 期间才解析：句柄在切换之后才回到 bootstrap。
+    const staleHandle = await realtime.subscribe('s-1')
+    const gate = deferred<typeof staleHandle>()
+    const originalSubscribe = realtime.subscribe.bind(realtime)
+    const subscribeSpy = vi
+      .spyOn(realtime, 'subscribe')
+      .mockImplementation((sid, includeCrew) => (sid === 's-1' ? gate.promise : originalSubscribe(sid, includeCrew)))
+
+    const first = chat.autoConnectAndSubscribe()
+    await vi.waitFor(() => expect(subscribeSpy).toHaveBeenCalledWith('s-1', false))
+
+    routeSessionId.value = 's-2'
+    await chat.autoConnectAndSubscribe()
+    // 这个 s-1 是测试为了模拟“迟到的句柄”手动订阅的，切换本身没有认知它。
+    expect(chat.subscriptionCounts).toEqual({ 's-1': 1, 's-2': 1 })
+
+    gate.resolve(staleHandle)
+    await first
+
+    expect(chat.subscriptionCounts).toEqual({ 's-2': 1 })
+    expect(ctx.handlers('subscription:s-1').size).toBe(0)
+    chat.stopDurationTimer()
+    chat.stopRunnerPolling()
+  })
+
   it('a failing bootstrap clears the session id and the connecting flag', async () => {
     const { chat } = boot()
     routeSessionId.value = 's-bad'
@@ -524,6 +576,8 @@ describe('chat store — session bootstrap', () => {
     expect(chat.pendingChunks.size).toBe(0)
     expect(chat.sessionId).toBe('')
     expect(chat.connectingSession).toBe(false)
+    expect(chat.subscriptionCounts).toEqual({})
+    expect(ctx.handlers('subscription:s-1').size).toBe(0)
     // Every handler this store registered is released: a remount must not stack
     // listeners (stacked `message` handlers duplicated streamed response text).
     expect(ctx.handlers(messageEvent.name).size).toBe(0)
@@ -537,7 +591,7 @@ describe('chat store — session bootstrap', () => {
     chat.stopRunnerPolling()
   })
 
-  it('cleanupSession clears messages/agents but keeps the subscription alive', async () => {
+  it('cleanupSession clears state and releases the session subscription', async () => {
     const { chat, agents } = boot()
     routeSessionId.value = 's-1'
     await chat.autoConnectAndSubscribe()
@@ -560,6 +614,10 @@ describe('chat store — session bootstrap', () => {
     expect(chat.turnSummaries).toHaveLength(0)
     expect(agents.agents).toHaveLength(0)
     expect(chat.sessionId).toBe('s-1')
+    // 全局事件监听器仍可复用（切换后要继续接收消息），但按 session 的频道
+    // 订阅必须释放，否则旧 session 会一直留在 realtime 的引用计数表里。
+    expect(chat.subscriptionCounts).toEqual({})
+    expect(ctx.handlers('subscription:s-1').size).toBe(0)
     expect(ctx.handlers(messageEvent.name).size).toBeGreaterThan(0)
     chat.stopDurationTimer()
     chat.stopRunnerPolling()

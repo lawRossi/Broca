@@ -21,6 +21,7 @@ import { createPermissionSlice } from './permissionSlice.ts'
 import { createRunnerSlice } from './runnerSlice.ts'
 import { useAgentStore } from './agent.ts'
 import { useRealtimeStore } from './realtime.ts'
+import type { Subscription } from './realtimeSlice.ts'
 import { readDisplayMode } from './preferences.ts'
 
 const AGENT_QUERY = socketMessageEvents.agent_query.name
@@ -50,6 +51,17 @@ export const useChatStore = defineStore('chat', () => {
   const cleanupHandlers: Array<() => void> = []
   let preDisconnectStatuses = new Map<string, string>()
   let agentRefreshTimer: ReturnType<typeof setInterval> | null = null
+  // 当前 session 的订阅句柄。切换会话时必须显式释放，否则旧 session 会一直
+  // 留在 realtime 的引用计数表里，重连时还会被重新订阅。
+  let sessionSubscription: Subscription | null = null
+  // 快速连续切换时，上一轮 bootstrap 的异步结果（尤其是 subscribe）必须作废。
+  let bootstrapGeneration = 0
+
+  async function releaseSessionSubscription(): Promise<void> {
+    const subscription = sessionSubscription
+    sessionSubscription = null
+    await subscription?.unsubscribe()
+  }
 
   /** Periodic agent refresh (10 s): keeps status accurate during long tool calls. */
   function startAgentRefresh(): void {
@@ -218,9 +230,17 @@ export const useChatStore = defineStore('chat', () => {
     await realtime.connect()
   }
 
-  async function doSubscribe(): Promise<void> {
-    const subscription = await realtime.subscribe(sessionId.value, false)
-    cleanupHandlers.push(() => void subscription.unsubscribe())
+  async function doSubscribe(generation = bootstrapGeneration): Promise<void> {
+    const targetSessionId = sessionId.value
+    const subscription = await realtime.subscribe(targetSessionId, false)
+    // subscribe 内部有 await：解析期间用户可能已经切走。此时刚拿到的句柄必须
+    // 立刻退订，否则它会绕开 cleanupSession 变成一条永久残留的旧订阅。
+    if (generation !== bootstrapGeneration || targetSessionId !== sessionId.value || !targetSessionId) {
+      await subscription.unsubscribe()
+      return
+    }
+    await releaseSessionSubscription()
+    sessionSubscription = subscription
   }
 
   async function sendUserMessage(
@@ -314,6 +334,9 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function cleanupSession(): Promise<void> {
+    // 先作废可能仍在途的 bootstrap（含它的 subscribe），再释放已持有的句柄。
+    bootstrapGeneration += 1
+    await releaseSessionSubscription()
     stopAgentRefresh()
     // 切换会话时必须清掉上一个会话的轮次摘要，否则 detail 模式下旧的 turn 卡片
     // 会留在新会话里（displayMode 的偏好保持不变，所以不整块 turns.reset()）。
@@ -330,19 +353,25 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   async function autoConnectAndSubscribe(execId?: string): Promise<void> {
-    if (!urlSessionId.value) return
-    if (connectingSession.value && sessionId.value === urlSessionId.value) return
-    if (sessionId.value && sessionId.value !== urlSessionId.value) await cleanupSession()
+    const targetSessionId = urlSessionId.value
+    if (!targetSessionId) return
+    if (connectingSession.value && sessionId.value === targetSessionId) return
+    if (sessionId.value && sessionId.value !== targetSessionId) await cleanupSession()
+    // cleanupSession 里有 await：期间可能又来了一次导航，只让最后一次生效。
+    if (urlSessionId.value !== targetSessionId) return
+    const generation = ++bootstrapGeneration
     connectingSession.value = true
-    sessionId.value = urlSessionId.value
+    sessionId.value = targetSessionId
     executionId.value = execId
     try {
       // 首屏的独立请求重叠：agents 与 connect 同时起飞；connect 完成后 subscribe
       // 与 runner 状态再并发。connect 必须先 resolve，否则 subscribe 会撞上未连接
       // 的 transport；历史加载则等整组完成，避免漏掉订阅期间到达的实时事件。
-      const agentsReady = agentStore.fetchAgents(urlSessionId.value)
+      const agentsReady = agentStore.fetchAgents(targetSessionId)
       await doConnect()
-      const settled = await Promise.allSettled([agentsReady, doSubscribe(), runner.fetchRunnerStatus()])
+      if (generation !== bootstrapGeneration) return
+      const settled = await Promise.allSettled([agentsReady, doSubscribe(generation), runner.fetchRunnerStatus()])
+      if (generation !== bootstrapGeneration) return
       // allSettled 只负责“不丢任何一个 rejection”：仍按数组顺序抛出第一个失败，
       // 交给下方既有 catch 清空 sessionId（与全部串行 await 时的行为一致）。
       for (const result of settled) {
@@ -350,17 +379,20 @@ export const useChatStore = defineStore('chat', () => {
       }
       turns.displayMode.value = readDisplayMode(ctx, sessionId.value)
       if (turns.displayMode.value === 'concise') {
-        await turns.loadTurnHistory(sessionId.value, false, executionId.value)
+        await turns.loadTurnHistory(targetSessionId, false, executionId.value)
+        if (generation !== bootstrapGeneration) return
         turns.startDurationTimer()
       } else {
-        await messages.loadHistory(sessionId.value, false, executionId.value)
+        await messages.loadHistory(targetSessionId, false, executionId.value)
+        if (generation !== bootstrapGeneration) return
       }
       runner.startRunnerPolling()
       startAgentRefresh()
     } catch {
-      sessionId.value = ''
+      // 落后的 bootstrap 失败时不能把新会话的 id 一起清掉。
+      if (generation === bootstrapGeneration) sessionId.value = ''
     } finally {
-      connectingSession.value = false
+      if (generation === bootstrapGeneration) connectingSession.value = false
     }
   }
 
@@ -370,6 +402,8 @@ export const useChatStore = defineStore('chat', () => {
   }
 
   function cleanup(): void {
+    bootstrapGeneration += 1
+    void releaseSessionSubscription()
     stopAgentRefresh()
     for (const handler of cleanupHandlers.splice(0)) handler()
     cleanupHandlers.length = 0
