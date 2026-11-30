@@ -24,7 +24,7 @@ const { ChatWebViewManager } = await import('./chatWebView.ts')
 const { ApiClient } = await import('./api.ts')
 const { SocketClient } = await import('./socket.ts')
 
-type DownlinkMessage = { type: string; payload?: Record<string, unknown> }
+type DownlinkMessage = { id: string; kind: string; name: string; payload?: Record<string, unknown> }
 
 interface FakePanel {
   viewType: string
@@ -117,7 +117,16 @@ const sessionFor = (sessionId: string, category = 'normal') => ({
 
 const panels = () => host.__state.webviewPanels
 const refreshed = (panel: FakePanel) =>
-  panel.webview.posted.filter((message) => message.type === 'refreshSession').length
+  panel.webview.posted.filter((message) => message.name === 'refreshSession').length
+
+/** webview → host 的唯一报文格式：protocol call envelope。 */
+let requestSeq = 0
+const call = (name: string, params: unknown = {}) => ({
+  id: `req-${++requestSeq}`,
+  kind: 'call',
+  name,
+  params,
+})
 
 beforeEach(() => {
   host.__reset()
@@ -221,7 +230,7 @@ describe('ChatWebViewManager — session switching', () => {
     await manager.openChat('sess-1')
     const oldPanel = panels()[0]
 
-    await oldPanel.__emitMessage({ type: 'sessionChanged', payload: { sessionId: 'sess-2' } })
+    await oldPanel.__emitMessage(call('sessionChanged', { sessionId: 'sess-2' }))
 
     const target = panels().find((panel) => panel.title === 'Broca: S sess-2')
     expect(target).toBeDefined()
@@ -307,7 +316,7 @@ describe('ChatWebViewManager — 顶栏「刷新页面」（refreshChat）', () 
     await manager.openChat('sess-1', 'exec-9', vscode.ViewColumn.Two)
     const oldPanel = panels()[0]
 
-    await oldPanel.__emitMessage({ type: 'refreshChat', payload: { draft: '还没发出去的话' } })
+    await oldPanel.__emitMessage(call('refreshChat', { draft: '还没发出去的话' }))
 
     // 旧面板必须真的销毁（socket / 轮询在 onDidDispose 里清理）
     expect(oldPanel.disposed).toBe(true)
@@ -327,7 +336,7 @@ describe('ChatWebViewManager — 顶栏「刷新页面」（refreshChat）', () 
   it('草稿是一次性的：之后正常打开同一会话不再回填', async () => {
     const manager = createManager()
     await manager.openChat('sess-1')
-    await panels()[0].__emitMessage({ type: 'refreshChat', payload: { draft: 'draft-1' } })
+    await panels()[0].__emitMessage(call('refreshChat', { draft: 'draft-1' }))
     expect(initDataOf(panels().at(-1)!)).toMatchObject({ draft: 'draft-1' })
 
     // 用户关掉面板后再从抽屉打开同一个会话：不能把上次的草稿又塞回输入框
@@ -341,7 +350,7 @@ describe('ChatWebViewManager — 顶栏「刷新页面」（refreshChat）', () 
     await manager.openChat('sess-1')
     const oldPanel = panels()[0]
 
-    await oldPanel.__emitMessage({ type: 'refreshChat' })
+    await oldPanel.__emitMessage(call('refreshChat'))
 
     expect(oldPanel.disposed).toBe(true)
     expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('draft')
@@ -357,7 +366,7 @@ describe('ChatWebViewManager — theme', () => {
     host.workspace.__fireConfigChange('broca.theme')
 
     for (const panel of panels()) {
-      const themed = panel.webview.posted.filter((message) => message.type === 'themeChanged')
+      const themed = panel.webview.posted.filter((message) => message.name === 'themeChanged')
       expect(themed).toHaveLength(1)
       expect(themed[0].payload).toMatchObject({ theme: 'dark' })
     }
@@ -369,7 +378,25 @@ describe('ChatWebViewManager — theme', () => {
 
     host.workspace.__fireConfigChange('broca.serverUrl')
 
-    expect(panels()[0].webview.posted.some((message) => message.type === 'themeChanged')).toBe(false)
+    expect(panels()[0].webview.posted.some((message) => message.name === 'themeChanged')).toBe(false)
+  })
+})
+
+describe('ChatWebViewManager — 单一报文格式', () => {
+  it('宿主下联只有 protocol push envelope，不再发送 { type, payload }', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const panel = panels()[0]!
+    panel.webview.posted.length = 0
+
+    await panel.__emitMessage(call('stopVoiceInput'))
+
+    expect(panel.webview.posted.some((message) => 'type' in message)).toBe(false)
+    expect(panel.webview.posted.find((message) => message.name === 'voiceInputStopped')).toMatchObject({
+      kind: 'event',
+      name: 'voiceInputStopped',
+      payload: null,
+    })
   })
 })
 
@@ -407,7 +434,7 @@ describe('ChatWebViewManager — create-session dialog', () => {
 
     await manager.openCreateSessionDialog(onCreated)
     const panel = panels().at(-1)!
-    await panel.__emitMessage({ type: 'createSession', payload: { category: 'agent-orchestration' } })
+    await panel.__emitMessage(call('createSession', { category: 'agent-orchestration' }))
 
     expect(onCreated).toHaveBeenCalledWith({ sessionId: 'new-1', category: 'agent-orchestration' })
     expect(panel.disposed).toBe(true)
@@ -421,7 +448,7 @@ describe('ChatWebViewManager — create-session dialog', () => {
     const manager = createManager()
 
     await manager.openCreateSessionDialog(onCreated)
-    await panels().at(-1)!.__emitMessage({ type: 'createSession', payload: {} })
+    await panels().at(-1)!.__emitMessage(call('createSession', {}))
 
     expect(onCreated).toHaveBeenCalledWith({ sessionId: 'new-2', category: 'normal' })
   })

@@ -15,9 +15,8 @@
  * 设计约束（与 `./index.ts` 的 `generateContractTests` 一致）：不 import vitest，
  * 返回 `{ name, run }` 列表，`run()` 抛错即失败，由调用方在自己 project 里执行。
  *
- * 刻意覆盖不到的部分：重复投递去重（`createDeliveryGate`）。那是 VS Code 隧道
- * 「legacy + envelope 双路」的特有需求，Web 端 socket.io 不会重放同一引用，
- * 因此不作为跨端契约，由 VS Code 自己的用例守着。
+ * 刻意覆盖不到的部分：重复投递去重（`createDeliveryGate`）。那是迁移期双路投递的
+ * 历史需求，两端现在都走单条 envelope/socket 事件，不作为跨端契约。
  */
 import type { Message, MessageData, MessageType } from '../types/index.ts'
 import type { Realtime } from '../ports/realtime.ts'
@@ -30,7 +29,7 @@ export interface RealtimeContractHarness {
   /**
    * 模拟传输层把一条 Message 送到适配器：
    *   - Web：`socket.emit('message', msg)`
-   *   - VS Code：`host.push('message', msg)`（或 legacy 形式）
+   *   - VS Code：`host.push('message', msg)`（envelope 下联）
    */
   deliver(message: Message): void
 }

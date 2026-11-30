@@ -23,7 +23,7 @@ const crew = useCrewWorkspace({
     void platform.hostBridge.openFile(path)
   },
   onOpenChat: (execution: CrewExecution) => {
-    getMessenger().postLegacy('openChat', {
+    void getMessenger().call('openChat', {
       sessionId: execution.session_id,
       executionId: execution.execution_id,
     })

@@ -1,13 +1,13 @@
 /**
- * Task 3.5b — webview ↔ Extension Host envelope messenger.
+ * webview ↔ Extension Host envelope messenger.
  *
- * Uses the JSON envelope contract from @broca/protocol (Task 3.5a bridge).
- * request-id correlation replaces the old `pendingMap` keyed by responseType,
- * which caused concurrent same-type requests to cross-talk.
+ * One IPC channel (`acquireVsCodeApi().postMessage`) and one wire format:
+ * `{ id, kind, name, params|data|payload }` from @broca/protocol. Request ids
+ * replace the old `pendingMap` keyed by responseType, which cross-talked on
+ * concurrent same-type calls.
  */
 import {
   EnvelopeDispatcher,
-  extensionToWebViewChannels,
   nextRequestId,
   requestEnvelope,
   type Envelope,
@@ -18,53 +18,35 @@ import {
 import { getVSCodeAPI, onMessage } from './vscodeApi'
 
 type PushHandler = (envelope: PushEnvelope) => void
-
-/** All downlink names, derived from the single protocol table (no hand-maintained list). */
-const DOWNLINK_NAMES: ReadonlySet<string> = new Set(Object.keys(extensionToWebViewChannels))
+type DownlinkHandler = (payload: unknown) => void
 
 export interface Messenger {
   /** Send a call request and await the correlated response. */
   call(name: string, params: unknown): Promise<ResponseEnvelope>
-  /** Emit a legacy `{ type, payload }` message for the existing dispatch switch. */
-  postLegacy(type: string, payload?: unknown): void
-  /** Subscribe to downlink push envelopes (event/signal). */
+  /** Fire-and-forget call: same envelope wire format, no pending request. */
+  notify(name: string, params: unknown): void
+  /** Subscribe to downlink pushes by channel name. */
+  onDownlink(name: string, handler: DownlinkHandler): () => void
+  /** Subscribe to every push envelope (event/signal). */
   onPush(handler: PushHandler): () => void
-  /** Subscribe to legacy `{ type, payload }` downlink messages. */
-  onLegacy(handler: (message: { type: string; payload?: unknown }) => void): () => void
 }
 
 export function createMessenger(timeoutMs = 15000): Messenger {
   const dispatcher = new EnvelopeDispatcher()
   const api = getVSCodeAPI()
   const pushHandlers = new Set<PushHandler>()
-  const legacyHandlers = new Set<(message: { type: string; payload?: unknown }) => void>()
+  const downlinkHandlers = new Map<string, Set<DownlinkHandler>>()
 
   onMessage((data: unknown) => {
     if (!data || typeof data !== 'object') return
-    const envelope = data as Partial<Envelope> & { type?: string; payload?: unknown }
-    if (envelope.kind === 'call' && 'ok' in envelope) {
-      dispatcher.settle(envelope.id as string, envelope as ResponseEnvelope)
+    const envelope = data as Envelope
+    if (envelope.kind === 'call') {
+      if ('ok' in envelope) dispatcher.settle(envelope.id, envelope as ResponseEnvelope)
       return
     }
-    if (envelope.kind === 'event' || envelope.kind === 'signal') {
-      for (const handler of pushHandlers) handler(envelope as PushEnvelope)
-      return
-    }
-    // Legacy message: adapt `{ type, payload }` to a push envelope for the bridge,
-    // and notify legacy listeners (existing webview dispatch during Phase 3).
-    if (typeof envelope.type === 'string') {
-      const message = { type: envelope.type, payload: envelope.payload }
-      for (const handler of legacyHandlers) handler(message)
-      if (DOWNLINK_NAMES.has(message.type)) {
-        const push: PushEnvelope = {
-          id: nextRequestId('push'),
-          kind: 'event',
-          name: message.type,
-          payload: message.payload ?? null,
-        }
-        for (const handler of pushHandlers) handler(push)
-      }
-    }
+    for (const handler of pushHandlers) handler(envelope)
+    const handlers = downlinkHandlers.get(envelope.name)
+    if (handlers) for (const handler of handlers) handler(envelope.payload)
   })
 
   return {
@@ -81,16 +63,24 @@ export function createMessenger(timeoutMs = 15000): Messenger {
         timeoutMs,
       )
     },
-    postLegacy(type, payload) {
-      api.postMessage({ type, payload })
+    notify(name, params) {
+      api.postMessage(requestEnvelope(nextRequestId(), name, params))
+    },
+    onDownlink(name, handler) {
+      let handlers = downlinkHandlers.get(name)
+      if (!handlers) {
+        handlers = new Set()
+        downlinkHandlers.set(name, handlers)
+      }
+      handlers.add(handler)
+      return () => {
+        handlers!.delete(handler)
+        if (handlers!.size === 0) downlinkHandlers.delete(name)
+      }
     },
     onPush(handler) {
       pushHandlers.add(handler)
       return () => pushHandlers.delete(handler)
-    },
-    onLegacy(handler) {
-      legacyHandlers.add(handler)
-      return () => legacyHandlers.delete(handler)
     },
   }
 }

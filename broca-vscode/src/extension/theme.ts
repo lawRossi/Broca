@@ -33,6 +33,8 @@ export function injectFirstFrameTheme(html: string, theme: string | null | undef
   return html.replace(/<html(?=[\s>])/, `<html ${attribute}`)
 }
 
+import { extensionToWebViewChannels, pushEnvelope } from '@broca/protocol'
+
 /** Minimal panel shape the theme broadcast needs (keeps this module `vscode`-free). */
 export interface ThemeBroadcastTarget {
   readonly webview: { postMessage(message: unknown): unknown }
@@ -50,7 +52,7 @@ export interface ThemeBroadcastTarget {
  * @returns how many panels accepted the message (useful for tests/diagnostics).
  */
 export function postThemeChanged(panels: Iterable<ThemeBroadcastTarget>, theme: string): number {
-  const message = { type: 'themeChanged', payload: { theme } }
+  const message = pushEnvelope(extensionToWebViewChannels.themeChanged.name, { theme })
   let reached = 0
   for (const panel of panels) {
     try {

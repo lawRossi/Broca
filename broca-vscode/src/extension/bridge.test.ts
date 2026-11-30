@@ -173,10 +173,13 @@ test('postThemeChanged 把主题偏好广播给每个存活 panel，并跳过已
   }
 
   assert.equal(postThemeChanged([live, disposed, live], 'dark'), 2)
-  assert.deepEqual(posted, [
-    { type: 'themeChanged', payload: { theme: 'dark' } },
-    { type: 'themeChanged', payload: { theme: 'dark' } },
-  ])
+  assert.equal(posted.length, 2)
+  for (const message of posted) {
+    const envelope = message as { kind: string; name: string; payload: unknown }
+    assert.equal(envelope.kind, 'event')
+    assert.equal(envelope.name, 'themeChanged')
+    assert.deepEqual(envelope.payload, { theme: 'dark' })
+  }
   // 空集合是合法输入（任何面板都没打开时不应抛错）
   assert.equal(postThemeChanged([], 'light'), 0)
 })
@@ -390,7 +393,7 @@ test('R1.2: buildRestRequest 处理路径别名/编码/query 与 body', () => {
   )
 })
 
-test('R1.2: envelope 与 legacy 分流，legacy 不经过 bridge', async () => {
+test('只有 protocol envelope 会被宿主处理；legacy 形状被拒', async () => {
   assert.equal(isEnvelopeMessage({ id: 'r1', kind: 'call', name: 'fetchTasks', params: {} }), true)
   assert.equal(isEnvelopeMessage({ id: 'r1', kind: 'call', ok: true, data: null }), false)
   assert.equal(isEnvelopeMessage({ type: 'sendMessage', payload: {} }), false)
@@ -404,8 +407,8 @@ test('R1.2: envelope 与 legacy 分流，legacy 不经过 bridge', async () => {
     post: (envelope) => posted.push(envelope),
   })
 
-  assert.equal(await router.handleMessage({ type: 'sendMessage', payload: { text: 'hi' } }), 'legacy')
-  assert.equal(posted.length, 0, 'legacy messages must not produce envelopes')
+  assert.equal(await router.handleMessage({ type: 'sendMessage', payload: { text: 'hi' } }), 'rejected')
+  assert.equal(posted.length, 0, 'non-envelopes must not be dispatched')
 
   assert.equal(await router.handleMessage({ id: 'req-1', kind: 'call', name: 'fetchTasks', params: {} }), 'envelope')
   assert.equal(posted.length, 1)

@@ -11,11 +11,9 @@
  *   host → webview : ResponseEnvelope { id, kind:'call', ok, data | error }
  *                  | PushEnvelope      { id, kind:'event'|'signal', name, payload }
  *
- * Critical #1: before this change the webview already sent envelopes but
- * the host still dispatched on `message.type`, so task/job/search/session calls hit
- * the 15s timeout. `createHostMessageRouter().handleMessage()` is now the first call
- * in all four `onDidReceiveMessage` entries; legacy `{ type, payload }` messages are
- * reported back as `'legacy'` and keep the existing switch (two explicit paths).
+ * All webview ↔ host traffic uses this one wire format. `handleMessage()` is the
+ * single entry point in all four `onDidReceiveMessage` entries; anything that is
+ * not a protocol envelope is rejected (no second dispatch path).
  */
 import {
   EnvelopeDispatcher,
@@ -215,11 +213,7 @@ export class ChannelBridge {
     return promise
   }
 
-  /**
-   * Handle an incoming JSON envelope. Legacy `{ type, payload }` messages are
-   * adapted to envelopes by the caller (`chatWebView.ts`) so the existing switch
-   * can be migrated incrementally in Phase 4.
-   */
+  /** Handle an incoming JSON envelope (the only webview → host wire format). */
   async handleIncoming(message: Envelope, ctx: BridgeContext = {}): Promise<void> {
     if (message.kind === 'call') {
       if ('ok' in message) {
@@ -319,15 +313,12 @@ export function crewTarget(sessionId: string): string {
 // Real host handler (api.ts) + per-panel message router
 // ---------------------------------------------------------------------------
 //
-// Before R1.2 the webview already sent `{ id, kind:'call', name, params }`
-// envelopes but every `onDidReceiveMessage` entry in `chatWebView.ts` dispatched on
-// `message.type`, so envelopes fell through the legacy switch and the webview
-// waited for the 15s timeout. This section is the production consumer:
+// This section is the production consumer of envelope calls:
 //
 //   panel.webview.onDidReceiveMessage → router.handleMessage()
 //     ├─ envelope  → ChannelBridge.handleIncoming() → callHandler → api.ts (HTTP)
 //     │                └─ post(response envelope) → panel.webview.postMessage
-//     └─ legacy {type,payload} → 'legacy' → the existing switch keeps working
+//     └─ non-envelope → 'rejected' (no legacy switch)
 //
 // The `callHandler` is generated from the protocol table (not hand-listed), so a
 // new REST op needs no host-side edit, and panel-scoped channels get explicit
@@ -496,13 +487,12 @@ export function createHostCallHandler(options: HostCallHandlerOptions): CallHand
   }
 }
 
-/** Envelope vs legacy discrimination result for one inbound webview message. */
-export type HostMessageOutcome = 'envelope' | 'legacy'
+/** Whether one inbound webview message was a valid protocol envelope. */
+export type HostMessageOutcome = 'envelope' | 'rejected'
 
 /**
  * `true` when `raw` is a protocol envelope (`kind` in call/event/signal + `name`).
- * Everything else — including the legacy `{ type, payload }` messages still used
- * by the untouched Vue components — is left to the existing switch.
+ * Every other shape is rejected; there is no legacy dispatch path.
  */
 export function isEnvelopeMessage(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false
@@ -517,7 +507,7 @@ export interface HostMessageRouter extends HostCallHandlerOptions {
   readonly bridge: ChannelBridge
   readonly callHandler: CallHandler
   readonly coverage: HostHandlerCoverage
-  /** Route one inbound `onDidReceiveMessage` payload; `'legacy'` keeps the old switch. */
+  /** Route one inbound `onDidReceiveMessage` payload; `'rejected'` means non-envelope. */
   handleMessage(raw: unknown, ctx?: BridgeContext): Promise<HostMessageOutcome>
 }
 
@@ -528,9 +518,8 @@ export interface HostRouterOptions extends HostCallHandlerOptions {
 }
 
 /**
- * The single entry point all four `onDidReceiveMessage` handlers call first.
- * Envelopes are consumed here; legacy messages are reported back so the caller can
- * keep its existing `message.type` switch (two explicit paths, no silent drop).
+ * The single entry point all four `onDidReceiveMessage` handlers call.
+ * Envelopes are consumed here; non-envelopes are reported back and ignored.
  */
 export function createHostMessageRouter(options: HostRouterOptions): HostMessageRouter {
   const callHandler = createHostCallHandler(options)
@@ -546,7 +535,7 @@ export function createHostMessageRouter(options: HostRouterOptions): HostMessage
     overrides: options.overrides,
     coverage: hostHandlerCoverage(options),
     async handleMessage(raw: unknown, ctx: BridgeContext = {}) {
-      if (!isEnvelopeMessage(raw)) return 'legacy'
+      if (!isEnvelopeMessage(raw)) return 'rejected'
       await bridge.handleIncoming(raw as Envelope, ctx)
       return 'envelope'
     },

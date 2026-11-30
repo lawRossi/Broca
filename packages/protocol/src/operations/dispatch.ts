@@ -83,10 +83,9 @@ export function subscriptionChannel(subscription: string): string {
  * 按**载荷对象引用**去重的投递闸门：返回 `true` 表示「可以投递」，`false` 表示
  * 「这个引用已经投递过」。
  *
- * 用途：VS Code 的 `messenger` 对 downlink 名单里的名字会同时走 legacy
- * `{ type, payload }` 与 event envelope 两条路（Phase 3 迁移期的兼容策略），两条路
- * 携带同一个载荷引用。没有这道闸门，每个 `agent_response` chunk / 每次
- * `permission_request` 都会被处理两遍。
+ * 历史用途：迁移期 VS Code 的 `messenger` 曾对同一载荷同时投递 legacy
+ * `{ type, payload }` 与 event envelope。现已统一为单条 envelope 下联，生产适配器
+ * 不再需要这道闸门；它保留给测试桩/仍需模拟重复投递的场景。
  *
  * 非对象载荷无法按引用比较，一律放行（生命周期事件就是字符串 / 数字）。
  */

@@ -71,6 +71,11 @@ export function errorEnvelope(id: string, code: ErrorCode, message: string): Fai
   return { id, kind: 'call', ok: false, error: { code, message } }
 }
 
+/** Host → webview push (event/signal). Every downlink uses this single wire shape. */
+export function pushEnvelope(name: string, payload: unknown, id = nextRequestId('push')): PushEnvelope {
+  return { id, kind: 'event', name, payload }
+}
+
 export function serializeError(error: unknown): ProtocolErrorShape {
   if (error instanceof ProtocolError) return { code: error.code, message: error.message }
   if (error instanceof Error) return { code: 'HOST_ERROR', message: error.message }

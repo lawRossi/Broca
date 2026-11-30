@@ -5,7 +5,6 @@
  * 「真实适配器 + 真实共享 store」，因此只替换宿主信使（`Messenger`）与平台端口，
  * 不 mock 任何共享层实现。
  */
-import { vi } from 'vitest'
 import { successEnvelope, type PlatformContext, type PushEnvelope, type Realtime } from '@broca/protocol'
 
 import type { Messenger } from './messenger'
@@ -14,7 +13,7 @@ export interface FakeHost {
   messenger: Messenger
   /** 模拟宿主下发 envelope push（`kind: 'event'`）。 */
   push(name: string, payload: unknown): void
-  /** 模拟宿主下发 legacy `{ type, payload }` 消息。 */
+  /** 模拟宿主下发 downlink（历史测试名沿用 legacy，实际走 envelope push）。 */
   legacy(type: string, payload?: unknown): void
   /** webview → 宿主的上行调用（`call(name, params)`）。 */
   calls: Array<{ name: string; params: unknown }>
@@ -22,21 +21,29 @@ export interface FakeHost {
 
 export function createFakeHost(): FakeHost {
   const pushHandlers = new Set<(envelope: PushEnvelope) => void>()
-  const legacyHandlers = new Set<(message: { type: string; payload?: unknown }) => void>()
+  const downlinkHandlers = new Map<string, Set<(payload: unknown) => void>>()
   const calls: Array<{ name: string; params: unknown }> = []
   const messenger: Messenger = {
     call: async (name, params) => {
       calls.push({ name, params })
       return successEnvelope(`res_${name}`, null)
     },
-    postLegacy: vi.fn(),
+    onDownlink(name, handler) {
+      let handlers = downlinkHandlers.get(name)
+      if (!handlers) {
+        handlers = new Set()
+        downlinkHandlers.set(name, handlers)
+      }
+      handlers.add(handler)
+      return () => {
+        handlers!.delete(handler)
+        if (handlers!.size === 0) downlinkHandlers.delete(name)
+      }
+    },
+    notify() {},
     onPush(handler) {
       pushHandlers.add(handler)
       return () => pushHandlers.delete(handler)
-    },
-    onLegacy(handler) {
-      legacyHandlers.add(handler)
-      return () => legacyHandlers.delete(handler)
     },
   }
   return {
@@ -47,7 +54,10 @@ export function createFakeHost(): FakeHost {
       }
     },
     legacy(type, payload) {
-      for (const handler of [...legacyHandlers]) handler({ type, payload })
+      for (const handler of [...pushHandlers]) {
+        handler({ id: `push_${type}`, kind: 'event', name: type, payload })
+      }
+      for (const handler of [...(downlinkHandlers.get(type) ?? [])]) handler(payload)
     },
     calls,
   }

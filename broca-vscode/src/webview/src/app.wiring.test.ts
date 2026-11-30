@@ -249,7 +249,7 @@ describe('双击会话卡片在新面板打开（VS Code）', () => {
 
   it('webview 把双击转成 openChat.newPanel 上行（不改本地会话，但收起抽屉）', () => {
     expect(app).toMatch(/@open-in-new="openSessionInNewPanel"/)
-    expect(app).toMatch(/type: 'openChat', payload: \{ sessionId: next, newPanel: true \}/)
+    expect(app).toMatch(/call\('openChat', \{ sessionId: next, newPanel: true \}\)/)
     // 双击不是「切会话」：不更新 activeSessionId（否则当前面板会被换走）
     const handler = /function openSessionInNewPanel[\s\S]*?\n}/.exec(app)?.[0] ?? ''
     expect(handler).not.toMatch(/setActiveSession|goBack/)
@@ -257,7 +257,7 @@ describe('双击会话卡片在新面板打开（VS Code）', () => {
     // 宿主动作之后必须收起抽屉（走 `closeDrawer()` → `navigation.back()`，
     // 不能本地置 `drawerVisible=false`，那会留下空白中间态）。
     expect(handler).toMatch(/closeDrawer\(\)/)
-    expect(handler.indexOf('closeDrawer()')).toBeGreaterThan(handler.indexOf('postMessage('))
+    expect(handler.indexOf('closeDrawer()')).toBeGreaterThan(handler.indexOf("call('openChat'"))
     expect(handler).not.toMatch(/drawerVisible\.value\s*=\s*false/)
   })
 
@@ -265,9 +265,6 @@ describe('双击会话卡片在新面板打开（VS Code）', () => {
     // 双击开的是 `panel.viewColumn`（同列新 tab）。写成 `ViewColumn.Beside` 会变成分屏，
     // 分屏是明确不要的行为，这里一起守住。
     // 正则对换行/括号不敏感：表达式被 prettier 折行或补括号都不该让守卫变红。
-    expect(chatWebView).toMatch(
-      /planOpenInNewPanel\(message\.payload\)\s*\?\s*\(?panel\.viewColumn\s*\?\?\s*vscode\.ViewColumn\.One\)?\s*:\s*undefined/,
-    )
     expect(chatWebView).toMatch(
       /planOpenInNewPanel\(payload\)\s*\?\s*\(?panel\.viewColumn\s*\?\?\s*vscode\.ViewColumn\.One\)?\s*:\s*undefined/,
     )
@@ -303,7 +300,7 @@ describe('聊天页右上角「刷新页面」按钮（VS Code）', () => {
   })
 
   it('点击后请宿主重建面板，并把输入框草稿一起带上去', () => {
-    expect(flat(app)).toContain("postMessage({ type: 'refreshChat', payload: { draft: chat.input } })")
+    expect(flat(app)).toContain("call('refreshChat', { draft: chat.input })")
     // 新面板首屏把草稿回填进输入框（setup 里写，挂载前就生效）
     expect(flat(app)).toContain('if (initial?.draft) chat.input = initial.draft')
     expect(flat(vscodeApi)).toContain('draft?: string')

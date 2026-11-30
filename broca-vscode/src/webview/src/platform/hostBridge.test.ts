@@ -19,11 +19,8 @@ const theme = await import('./theme')
 const { createWebviewPlatform, createWebviewApp } = await import('./index')
 const vscodeApi = await import('./vscodeApi')
 
-type Legacy = { type: string; payload?: unknown }
-
 function createFakeMessenger() {
-  const legacyHandlers = new Set<(message: Legacy) => void>()
-  const posted: Array<[string, unknown?]> = []
+  const downlinkHandlers = new Map<string, Set<(payload: unknown) => void>>()
   const calls: Array<{ name: string; params: unknown }> = []
   let respond: (name: string, params: unknown) => ResponseEnvelope = () =>
     ({
@@ -38,26 +35,28 @@ function createFakeMessenger() {
       calls.push({ name, params })
       return respond(name, params)
     },
-    postLegacy(type: string, payload?: unknown) {
-      posted.push(payload === undefined ? [type] : [type, payload])
-    },
     onPush() {
       return () => {}
     },
-    onLegacy(handler: (message: Legacy) => void) {
-      legacyHandlers.add(handler)
+    onDownlink(name: string, handler: (payload: unknown) => void) {
+      let handlers = downlinkHandlers.get(name)
+      if (!handlers) {
+        handlers = new Set()
+        downlinkHandlers.set(name, handlers)
+      }
+      handlers.add(handler)
       return () => {
-        legacyHandlers.delete(handler)
+        handlers!.delete(handler)
+        if (handlers!.size === 0) downlinkHandlers.delete(name)
       }
     },
-    emitLegacy(message: Legacy) {
-      for (const handler of [...legacyHandlers]) handler(message)
+    emitDownlink(name: string, payload?: unknown) {
+      for (const handler of [...(downlinkHandlers.get(name) ?? [])]) handler(payload)
     },
     setResponder(next: typeof respond) {
       respond = next
     },
     calls,
-    posted,
   }
 }
 
@@ -65,15 +64,16 @@ describe('webview hostBridge', () => {
   it('posts the file actions to the extension host', async () => {
     const messenger = createFakeMessenger()
     const bridge = createHostBridge(messenger as never)
+    messenger.setResponder(() => ({ id: 'r', kind: 'call', ok: true, data: null }) as ResponseEnvelope)
 
     await bridge.openFile('/ws/a.md')
     await bridge.viewDiff({ filePath: '/ws/b.md', before: 'a', after: 'b' } as never)
     await expect(bridge.selectWorkspace()).resolves.toBeNull()
 
-    expect(messenger.posted).toEqual([
-      ['openFile', { path: '/ws/a.md' }],
-      ['viewDiff', { filePath: '/ws/b.md', before: 'a', after: 'b' }],
-      ['browseWorkspace', {}],
+    expect(messenger.calls).toEqual([
+      { name: 'openFile', params: { path: '/ws/a.md' } },
+      { name: 'viewDiff', params: { filePath: '/ws/b.md', before: 'a', after: 'b' } },
+      { name: 'browseWorkspace', params: {} },
     ])
   })
 
@@ -85,16 +85,17 @@ describe('webview hostBridge', () => {
       name: 'a.txt',
       content: new File(['x'], 'a.txt', { type: 'text/plain' }),
     } as never)
-    // `File` 不能跨 postMessage：上行必须是 base64 legacy 载荷，而不是 envelope。
-    await vi.waitFor(() => expect(messenger.posted).toHaveLength(1))
-    expect(messenger.calls).toHaveLength(0)
-    const [type, payload] = messenger.posted[0]!
-    expect(type).toBe('uploadFile')
-    expect(payload).toMatchObject({ fileName: 'a.txt', fileType: 'text/plain', fileSize: 1 })
+    // `File` 不能跨 postMessage：上行信封的 params 仍是 base64 载荷。
+    await vi.waitFor(() => expect(messenger.calls).toHaveLength(1))
+    expect(messenger.calls[0]!.name).toBe('uploadFile')
+    expect(messenger.calls[0]!.params).toMatchObject({ fileName: 'a.txt', fileType: 'text/plain', fileSize: 1 })
 
-    messenger.emitLegacy({
-      type: 'fileUploaded',
-      payload: { name: 'a.txt', url: 'https://cdn/a.txt', path: 'uploads/a.txt', size: 1, type: 'text/plain' },
+    messenger.emitDownlink('fileUploaded', {
+      name: 'a.txt',
+      url: 'https://cdn/a.txt',
+      path: 'uploads/a.txt',
+      size: 1,
+      type: 'text/plain',
     })
     await expect(pending).resolves.toEqual({
       path: 'uploads/a.txt',
@@ -112,36 +113,36 @@ describe('webview hostBridge', () => {
       name: 'a.txt',
       content: new File(['x'], 'a.txt', { type: 'text/plain' }),
     } as never)
-    await vi.waitFor(() => expect(messenger.posted).toHaveLength(1))
-    messenger.emitLegacy({ type: 'error', payload: { message: '磁盘已满', fileName: 'a.txt' } })
+    await vi.waitFor(() => expect(messenger.calls).toHaveLength(1))
+    messenger.emitDownlink('error', { message: '磁盘已满', fileName: 'a.txt' })
 
     await expect(pending).rejects.toThrow('磁盘已满')
   })
 
-  it('ASR start/stop go out as legacy uplinks and events come back', async () => {
+  it('ASR start/stop go out as envelope calls and events come back', async () => {
     const messenger = createFakeMessenger()
     const bridge = createHostBridge(messenger as never)
 
     expect(bridge.asr.supported).toBe(true)
     await bridge.asr.start({ locale: 'zh-CN' })
     await bridge.asr.stop()
-    expect(messenger.posted).toEqual([
+    expect(messenger.calls).toEqual([
       // 先问一次宿主采集能力（sox/ffmpeg 是否可用），再启动采集。
-      ['checkVoiceInput', {}],
-      ['startVoiceInput', { locale: 'zh-CN' }],
-      ['stopVoiceInput', {}],
+      { name: 'checkVoiceInput', params: {} },
+      { name: 'startVoiceInput', params: { locale: 'zh-CN' } },
+      { name: 'stopVoiceInput', params: {} },
     ])
 
     const received: unknown[] = []
     const off = bridge.asr.onEvent((event) => received.push(event))
     // 协议 payload 的 `message` 要映射成端口事件的 `error`。
-    messenger.emitLegacy({ type: 'asrEvent', payload: { type: 'error', message: 'sox 未安装' } })
-    messenger.emitLegacy({ type: 'asrEvent', payload: { type: 'final', text: '你好' } })
+    messenger.emitDownlink('asrEvent', { type: 'error', message: 'sox 未安装' })
+    messenger.emitDownlink('asrEvent', { type: 'final', text: '你好' })
     // a payload-less asrEvent degrades to an error event instead of throwing
-    messenger.emitLegacy({ type: 'asrEvent' })
+    messenger.emitDownlink('asrEvent')
     // 生命周期消息也要进同一个事件流，否则输入框停在「录音中」。
-    messenger.emitLegacy({ type: 'voiceInputStopped' })
-    messenger.emitLegacy({ type: 'voiceInputSupported', payload: { supported: false } })
+    messenger.emitDownlink('voiceInputStopped')
+    messenger.emitDownlink('voiceInputSupported', { supported: false })
     expect(received).toEqual([
       { type: 'error', text: undefined, error: 'sox 未安装' },
       { type: 'final', text: '你好', error: undefined },
@@ -152,7 +153,7 @@ describe('webview hostBridge', () => {
     expect(bridge.asr.supported).toBe(false)
 
     off()
-    messenger.emitLegacy({ type: 'asrEvent', payload: { type: 'final', text: 'x' } })
+    messenger.emitDownlink('asrEvent', { type: 'final', text: 'x' })
     expect(received).toHaveLength(5)
   })
 
@@ -167,11 +168,11 @@ describe('webview hostBridge', () => {
 
     const seen: string[] = []
     const off = bridge.theme.subscribe((value) => seen.push(value))
-    messenger.emitLegacy({ type: 'themeChanged', payload: 'vscode-light' })
+    messenger.emitDownlink('themeChanged', 'vscode-light')
     expect(seen).toEqual(['vscode-light'])
 
     off()
-    messenger.emitLegacy({ type: 'themeChanged', payload: 'vscode-dark' })
+    messenger.emitDownlink('themeChanged', 'vscode-dark')
     expect(seen).toHaveLength(1)
     document.documentElement.removeAttribute('data-broca-theme')
   })
@@ -183,10 +184,10 @@ describe('webview hostBridge', () => {
     bridge.theme.subscribe((value) => seen.push(value))
 
     // The extension host broadcasts `{ theme }` (preference), not a bare string.
-    messenger.emitLegacy({ type: 'themeChanged', payload: { theme: 'dark' } })
+    messenger.emitDownlink('themeChanged', { theme: 'dark' })
     // Malformed payloads must not reach the theme API (would throw on applyTheme).
-    messenger.emitLegacy({ type: 'themeChanged', payload: {} })
-    messenger.emitLegacy({ type: 'themeChanged', payload: '' })
+    messenger.emitDownlink('themeChanged', {})
+    messenger.emitDownlink('themeChanged', '')
     expect(seen).toEqual(['dark'])
   })
 

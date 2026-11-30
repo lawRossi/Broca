@@ -31,8 +31,8 @@ No runtime guessing: the transport order above is fixed by the contract (the `pi
 ### `via` and `subscription` in push routing
 
 `BoundEvent.via` describes **where the name lives** in an inbound push: `message_type` means the
-socket message's `message_type` field carries the event name; the default means the webview
-`postMessage({ type })` field carries it. `subscription` is a routing hint, not a transport:
+socket message's `message_type` field carries the event name; the default means a host→webview
+envelope's `name` field carries it. `subscription` is a routing hint, not a transport:
 `crewEventSignal` resolves to `target: 'system_message'` on web, and consumers must additionally
 check `data.crew_event` and the `crew:<session_id>` subscription before forwarding to the crew panel:
 

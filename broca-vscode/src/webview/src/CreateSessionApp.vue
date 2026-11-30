@@ -4,9 +4,8 @@
  *
  * 除下面三件事外没有平台逻辑，其余全部由共享 `CreateSessionDialog` 承担：
  *   1. 工作目录默认值 = 宿主注入的「VS Code 打开的项目路径」（`init-data.workspacePath`）；
- *   2. `create` → 上行 legacy `{ type: 'createSession', payload }`，创建由宿主执行
- *      （宿主负责提示 / 关面板 / 跳转新会话，与聊天抽屉里的创建走同一段宿主代码）；
- *   3. 宿主回 `{ type: 'error' }` 时把弹窗重新打开并显示错误文案。
+ *   2. `createSession` 信封调用由宿主执行创建（宿主负责提示 / 关面板 / 跳转新会话）；
+ *   3. 宿主回 `error` downlink 或失败信封时把弹窗重新打开并显示错误文案。
  *
  * 提交中要挡住「弹窗自己收起」：`CreateSessionDialog` 提交时会 emit
  * `update:visible(false)`，这里若照做就会闪一下白屏；只有用户主动取消时才通知宿主关面板。
@@ -14,9 +13,12 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { CreateSessionDialog } from '@broca/features'
 import type { CreateSessionParams } from '@broca/protocol'
-import { getInitialData, onMessage, postMessage } from './platform/vscodeApi'
+import { extensionToWebViewChannels } from '@broca/protocol'
+import { getMessenger } from './platform/messenger'
+import { getInitialData } from './platform/vscodeApi'
 
 const workspacePath = (getInitialData()?.workspacePath ?? '').trim()
+const messenger = getMessenger()
 
 const visible = ref(true)
 const creating = ref(false)
@@ -24,11 +26,19 @@ const errorMessage = ref('')
 let submitting = false
 let unsubscribe: (() => void) | null = null
 
-function submit(params: CreateSessionParams): void {
+function fail(message: string): void {
+  creating.value = false
+  submitting = false
+  visible.value = true
+  errorMessage.value = message || '创建会话失败'
+}
+
+async function submit(params: CreateSessionParams): Promise<void> {
   errorMessage.value = ''
   creating.value = true
   submitting = true
-  postMessage({ type: 'createSession', payload: params })
+  const response = await messenger.call('createSession', params)
+  if (!response.ok) fail(response.error.message)
 }
 
 function onVisible(value: boolean): void {
@@ -38,16 +48,13 @@ function onVisible(value: boolean): void {
   }
   // 提交中：保持打开（按钮显示「正在启动进程...」），等宿主回结果。
   if (submitting) return
-  postMessage({ type: 'cancel' })
+  void messenger.call('cancel', {})
 }
 
 onMounted(() => {
-  unsubscribe = onMessage((message: { type?: string; payload?: { message?: string } }) => {
-    if (message?.type !== 'error') return
-    creating.value = false
-    submitting = false
-    visible.value = true
-    errorMessage.value = message.payload?.message || '创建会话失败'
+  unsubscribe = messenger.onDownlink(extensionToWebViewChannels.error.name, (data) => {
+    const payload = data as { message?: string } | undefined
+    fail(payload?.message ?? '')
   })
 })
 

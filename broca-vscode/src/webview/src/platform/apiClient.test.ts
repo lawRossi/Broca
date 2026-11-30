@@ -1,8 +1,8 @@
 /**
- * R3.4 覆盖率补测 —— webview 端口：`apiClient` + `feedback` + `realtime`。
+ * webview 端口：`apiClient` + `feedback` + `realtime`。
  *
  * 三者共用一个 envelope messenger（`messenger.ts` 已有 C02 并发用例）。这里用假
- * messenger 顶替宿主，覆盖 web-only 拒绝、信封解包、legacy 适配与引用计数订阅。
+ * messenger 顶替宿主，覆盖 web-only 拒绝、信封解包与引用计数订阅。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProtocolError, type PushEnvelope, type ResponseEnvelope } from '@broca/protocol'
@@ -12,10 +12,7 @@ const { createApiClient, uplinkChannelFor } = await import('./apiClient')
 const { createFeedback } = await import('./feedback')
 const { createRealtime } = await import('./realtime')
 
-type LegacyMessage = { type: string; payload?: unknown }
-
 function createFakeMessenger() {
-  const legacyHandlers = new Set<(message: LegacyMessage) => void>()
   const pushHandlers = new Set<(envelope: PushEnvelope) => void>()
   const posted: Array<[string, unknown?]> = []
   const calls: Array<{ name: string; params: unknown }> = []
@@ -32,8 +29,8 @@ function createFakeMessenger() {
       calls.push({ name, params })
       return respond(name, params)
     },
-    postLegacy(type: string, payload?: unknown) {
-      posted.push(payload === undefined ? [type] : [type, payload])
+    notify(name: string, params?: unknown) {
+      posted.push([name, params])
     },
     onPush(handler: (envelope: PushEnvelope) => void) {
       pushHandlers.add(handler)
@@ -41,16 +38,7 @@ function createFakeMessenger() {
         pushHandlers.delete(handler)
       }
     },
-    onLegacy(handler: (message: LegacyMessage) => void) {
-      legacyHandlers.add(handler)
-      return () => {
-        legacyHandlers.delete(handler)
-      }
-    },
-    // ---- test drivers ----
-    emitLegacy(message: LegacyMessage) {
-      for (const handler of [...legacyHandlers]) handler(message)
-    },
+    // ---- test driver ----
     emitPush(envelope: PushEnvelope) {
       for (const handler of [...pushHandlers]) handler(envelope)
     },
@@ -178,7 +166,7 @@ describe('webview realtime', () => {
     messenger = createFakeMessenger()
   })
 
-  it('connect announces readiness on the legacy uplink', async () => {
+  it('connect announces readiness on the protocol uplink', async () => {
     const realtime = createRealtime(messenger as never)
     await realtime.connect()
     expect(messenger.posted).toEqual([['ready', {}]])
@@ -204,14 +192,19 @@ describe('webview realtime', () => {
     expect(otherHandler).not.toHaveBeenCalled()
   })
 
-  it('legacy downlink messages hit both onMessage listeners and typed channels', () => {
+  it('push envelopes hit both onMessage listeners and typed channels', () => {
     const realtime = createRealtime(messenger as never)
     const anyMessage = vi.fn()
     const typed = vi.fn()
     realtime.onMessage(anyMessage)
     realtime.on('agent_response', typed)
 
-    messenger.emitLegacy({ type: 'agent_response', payload: { message_id: 'm-2' } })
+    messenger.emitPush({
+      id: 'p-2',
+      kind: 'event',
+      name: 'agent_response',
+      payload: { message_id: 'm-2' },
+    } as PushEnvelope)
     expect(anyMessage).toHaveBeenCalledWith({ message_id: 'm-2' })
     expect(typed).toHaveBeenCalledWith({ message_id: 'm-2' })
   })
@@ -258,7 +251,7 @@ describe('webview realtime', () => {
     realtime.on('turn_start', onTurn)
 
     realtime.disconnect()
-    messenger.emitLegacy({ type: 'turn_start', payload: {} })
+    messenger.emitPush({ id: 'p-5', kind: 'event', name: 'turn_start', payload: {} } as PushEnvelope)
     messenger.emitPush({ id: 'p-5', kind: 'event', name: 'turn_start', payload: {} } as PushEnvelope)
     expect(onMessage).not.toHaveBeenCalled()
     expect(onTurn).not.toHaveBeenCalled()
@@ -269,7 +262,7 @@ describe('webview realtime', () => {
     const handler = vi.fn()
     const off = realtime.onMessage(handler)
     off()
-    messenger.emitLegacy({ type: 'agent_response', payload: {} })
+    messenger.emitPush({ id: 'p-6', kind: 'event', name: 'agent_response', payload: {} } as PushEnvelope)
     expect(handler).not.toHaveBeenCalled()
   })
 })

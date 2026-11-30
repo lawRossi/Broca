@@ -7,6 +7,7 @@ import {
   ProtocolError,
   errorEnvelope,
   nextRequestId,
+  pushEnvelope,
   requestEnvelope,
   serializeError,
   successEnvelope,
@@ -28,6 +29,15 @@ describe('envelope dispatcher', () => {
       kind: 'call',
       ok: false,
       error: { code: 'TIMEOUT', message: 'request timed out' },
+    })
+  })
+
+  it('serializes host downlinks as push envelopes with a stable name field', () => {
+    expect(pushEnvelope('connected', { connected: true }, 'push-1')).toEqual({
+      id: 'push-1',
+      kind: 'event',
+      name: 'connected',
+      payload: { connected: true },
     })
   })
 

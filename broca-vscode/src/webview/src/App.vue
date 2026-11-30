@@ -39,7 +39,8 @@ import {
   type NavigationPort,
 } from '@broca/features'
 import { saveConnectionConfig } from './platform/localConfig'
-import { getInitialData, postMessage } from './platform/vscodeApi'
+import { getMessenger } from './platform/messenger'
+import { getInitialData } from './platform/vscodeApi'
 import { isWebviewScreen } from './platform/navigation'
 import type { WebviewScreen } from './platform/navigation'
 import { useCurrentSession } from './shell/activeSession'
@@ -85,7 +86,7 @@ function setActiveSession(sessionId: string): void {
   const next = sessionId.trim()
   if (!next || next === activeSessionId.value) return
   activeSessionId.value = next
-  postMessage({ type: 'sessionChanged', payload: { sessionId: next } })
+  void getMessenger().call('sessionChanged', { sessionId: next })
 }
 
 setNavigationHooks({
@@ -298,7 +299,7 @@ async function selectSession(sessionId: string): Promise<void> {
 function openSessionInNewPanel(sessionId: string): void {
   const next = sessionId.trim()
   if (!next) return
-  postMessage({ type: 'openChat', payload: { sessionId: next, newPanel: true } })
+  void getMessenger().call('openChat', { sessionId: next, newPanel: true })
   closeDrawer()
 }
 
@@ -360,7 +361,7 @@ async function createTask(payload: { name: string; description: string }): Promi
  * 聊天面板不再内嵌一份 crew 屏幕 —— 避免两处 UI 各自演进（Phase 4.3）。
  */
 function openCrewPanel(): void {
-  postMessage({ type: 'openCrewPanel', payload: { sessionId: chat.sessionId } })
+  void getMessenger().call('openCrewPanel', { sessionId: chat.sessionId })
 }
 
 /**
@@ -374,7 +375,7 @@ function openCrewPanel(): void {
  * `init-data.draft`，本文件顶部再回填到 `chat.input`。
  */
 function refreshPage(): void {
-  postMessage({ type: 'refreshChat', payload: { draft: chat.input } })
+  void getMessenger().call('refreshChat', { draft: chat.input })
 }
 </script>
 

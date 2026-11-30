@@ -3,8 +3,8 @@
  *
  * Webview 沙箱里既没有 S3 凭证也没有文件系统权限，`File`/`Blob` 又无法原样跨
  * `postMessage`（结构化克隆会丢成 `{}`）。因此这里把文件读成 base64，走扩展侧的
- * legacy `uploadFile` 上行（`chatWebView.handleUploadFile`：S3 兼容直传），再由扩展
- * 回 `fileUploaded` / `error`。这条链路在 main 分支就存在，重构后只剩它没有接回来，
+ * `uploadFile` 信封上行（`chatWebView.handleUploadFile`：S3 兼容直传），再由扩展
+ * 回 `fileUploaded` / `error` 下联。这条链路在 main 分支就存在，重构后只剩它没有接回来，
  * 导致 `📎` 与粘贴上传在 VS Code 里整体不可用。
  *
  * 对齐 main 的 `utils/upload.ts`：按 `name + size` 认领结果，5 分钟超时。
@@ -84,30 +84,31 @@ export async function uploadFileViaHost(
       fn()
     }
 
-    const detach = messenger.onLegacy((message) => {
-      if (message.type === 'fileUploaded') {
-        const payload = message.payload as HostUploadedFile | undefined
-        if (!payload || payload.name !== file.name || payload.size !== file.size) return
-        finish(() =>
-          resolve({
-            path: payload.path,
-            url: payload.url,
-            size: payload.size,
-            type: payload.type,
-            storageKey: payload.storageKey,
-            localPath: payload.localPath,
-            sha256: payload.sha256,
-          }),
-        )
-        return
-      }
-      if (message.type === 'error') {
-        const payload = message.payload as { message?: string; fileName?: string } | undefined
-        // 只认领与本文件相关的错误，避免别的请求的错误串台。
-        if (payload?.fileName && payload.fileName !== file.name) return
-        finish(() => reject(new Error(payload?.message || '上传失败')))
-      }
+    const detachUploaded = messenger.onDownlink('fileUploaded', (data) => {
+      const payload = data as HostUploadedFile | undefined
+      if (!payload || payload.name !== file.name || payload.size !== file.size) return
+      finish(() =>
+        resolve({
+          path: payload.path,
+          url: payload.url,
+          size: payload.size,
+          type: payload.type,
+          storageKey: payload.storageKey,
+          localPath: payload.localPath,
+          sha256: payload.sha256,
+        }),
+      )
     })
+    const detachError = messenger.onDownlink('error', (data) => {
+      const payload = data as { message?: string; fileName?: string } | undefined
+      // 只认领与本文件相关的错误，避免别的请求的错误串台。
+      if (payload?.fileName && payload.fileName !== file.name) return
+      finish(() => reject(new Error(payload?.message || '上传失败')))
+    })
+    const detach = () => {
+      detachUploaded()
+      detachError()
+    }
 
     timerId = setTimeout(() => {
       finish(() => reject(new Error('上传超时')))
@@ -119,6 +120,10 @@ export async function uploadFileViaHost(
       base64Data,
       fileSize: file.size,
     }
-    messenger.postLegacy('uploadFile', payload)
+    void messenger.call('uploadFile', payload).then((response) => {
+      if (!response.ok) {
+        finish(() => reject(new Error(response.error.message)))
+      }
+    })
   })
 }

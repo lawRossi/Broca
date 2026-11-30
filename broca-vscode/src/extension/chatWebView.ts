@@ -1,4 +1,5 @@
 import * as vscode from 'vscode'
+import { pushEnvelope } from '@broca/protocol'
 import { createHash } from 'crypto'
 import { AuthManager } from './auth'
 import { ConfigManager } from './config'
@@ -8,7 +9,7 @@ import { extractErrorMessage, showErrorNotification } from './errors'
 import { resolveWorkspacePath } from './workspace'
 import { AudioCapture, audioCapture } from './audioCapture'
 import { asrClient } from './asrClient'
-import type { WebViewMessage, ExtensionToWebView } from './types'
+import type { ExtensionToWebView } from './types'
 import { createHostMessageRouter, type HostMessageRouter, type HostOverrides } from './bridge'
 import { injectFirstFrameTheme, postThemeChanged } from './theme'
 import { crewEventDownlink, isCrewEventMessage } from './crewEvent'
@@ -224,11 +225,13 @@ export class ChatWebViewManager {
   }
 
   /**
-   * Safely post a message to a WebView panel. Silently ignore if panel is disposed.
+   * Downlink helper: callers keep the typed `ExtensionToWebView` shape, but the
+   * wire format is always a protocol push envelope ({ id, kind:'event', name, payload }).
+   * Safely ignore panels disposed between the decision and the post.
    */
   private postToPanel(panel: vscode.WebviewPanel, message: ExtensionToWebView): void {
     try {
-      panel.webview.postMessage(message)
+      this.postEnvelope(panel, pushEnvelope(message.type, message.payload ?? null))
     } catch {
       // Panel was disposed, ignore
     }
@@ -261,10 +264,9 @@ export class ChatWebViewManager {
   /**
    * build the per-panel host router.
    *
-   * Every `onDidReceiveMessage` entry calls `router.handleMessage()` first:
+   * Every `onDidReceiveMessage` entry calls `router.handleMessage()`:
    * envelopes are answered by the bridge through the real `api.ts` HTTP client
-   * (or the panel overrides below), and legacy `{ type, payload }` messages fall
-   * back to the existing switch (`'legacy'`).
+   * or the panel overrides below. Other shapes are rejected.
    */
   private createPanelRouter(panel: vscode.WebviewPanel, overrides: HostOverrides): HostMessageRouter {
     return createHostMessageRouter({
@@ -279,9 +281,9 @@ export class ChatWebViewManager {
    * REST op. Everything else (`fetchTasks`, `searchMessages`, `getSessions`, …) is
    * routed to `api.ts` by the bridge from the protocol table.
    *
-   * These overrides keep the legacy downlink (`tasks`, `fileDiffResult`, …) for
-   * the Vue components that still listen on `onMessage`; the envelope only
-   * acknowledges that the host dispatched the request.
+   * These overrides dispatch panel/socket work and return an envelope ack;
+   * shared stores receive their data via downlink push envelopes (`tasks`,
+   * `fileDiffResult`, …) through the same wire format.
    */
   private chatPanelOverrides(sessionId: string, panel: vscode.WebviewPanel): HostOverrides {
     return {
@@ -323,6 +325,21 @@ export class ChatWebViewManager {
       },
       openFile: (params) => {
         this.handleOpenFile(params as { path: string })
+        return null
+      },
+      browseWorkspace: async () => {
+        const defaultUri = vscode.workspace.workspaceFolders?.[0]?.uri
+        const uris = await vscode.window.showOpenDialog({
+          canSelectFolders: true,
+          canSelectFiles: false,
+          canSelectMany: false,
+          defaultUri,
+          title: '选择工作空间目录',
+        })
+        return uris && uris.length > 0 ? uris[0].fsPath : null
+      },
+      uploadFile: async (params) => {
+        await this.handleUploadFile(panel, params as any)
         return null
       },
       openChat: (params) => {
@@ -500,14 +517,8 @@ export class ChatWebViewManager {
 
       // Handle messages from WebView
       const router = this.createPanelRouter(panel, this.chatPanelOverrides(sessionId, panel))
-      panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
-        if ((await router.handleMessage(message, { sessionId })) === 'envelope') return
-        console.log(
-          '[ChatWebView] received from WebView:',
-          message.type,
-          message.payload ? Object.keys(message.payload) : '',
-        )
-        await this.handleWebViewMessage(sessionId, panel, message)
+      panel.webview.onDidReceiveMessage(async (message: unknown) => {
+        await router.handleMessage(message, { sessionId })
       })
 
       // Handle view state changes (pause/resume polling, auto-refresh on long absence)
@@ -571,190 +582,10 @@ export class ChatWebViewManager {
     this.settingsPanels.add(panel)
     panel.onDidDispose(() => this.settingsPanels.delete(panel))
 
-    // Helper: determine if an error represents a missing/corrupt config file (404/500)
-    const isFileError = (e: any): boolean => e?.response?.status === 404 || e?.response?.status === 500
-
-    // Helper: return empty config shape for a given kind
-    const emptyConfigFor = (kind: string): any => {
-      if (kind === 'toolPermission') return { tools: {} }
-      return {}
-    }
-
-    // envelope path first (settings panels can call the config ops
-    // through the bridge); legacy `{ type, payload }` messages keep the switch below.
+    // Settings panels reach config ops through the protocol bridge (envelopes only).
     const configRouter = this.createPanelRouter(panel, this.configPanelOverrides(panel))
-    panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
-      if ((await configRouter.handleMessage(message)) === 'envelope') return
-      if (message.type === 'getConfig') {
-        this.postToPanel(panel, {
-          type: 'config',
-          payload: this.configManager.getAll(),
-        } as ExtensionToWebView)
-      } else if (message.type === 'saveConfig') {
-        console.log('[ChatWebView] Received saveConfig:', JSON.stringify(message.payload))
-        try {
-          await this.configManager.setAll(message.payload)
-          console.log('[ChatWebView] Config saved, reconfiguring auth')
-          this.authManager.reconfigure()
-          vscode.window.showInformationMessage('Configuration saved')
-          this.postToPanel(panel, { type: 'saved' } as ExtensionToWebView)
-        } catch (error: any) {
-          console.error('[ChatWebView] Failed to save config:', error)
-          showErrorNotification(error, 'Failed to save configuration')
-          this.postToPanel(panel, {
-            type: 'error',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      } else if (message.type === 'getProviders') {
-        try {
-          const providers = await this.apiClient.getLLMProviders()
-          this.postToPanel(panel, {
-            type: 'providers',
-            payload: providers,
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'error',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      } else if (message.type === 'getModels') {
-        try {
-          const models = await this.apiClient.getLLMModels(message.payload.provider)
-          this.postToPanel(panel, {
-            type: 'models',
-            payload: models,
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'error',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      }
-      // ==================== Server-side config panels ====================
-      else if (message.type === 'getGeneralConfig') {
-        try {
-          const config = await this.apiClient.getGeneralConfig()
-          this.postToPanel(panel, {
-            type: 'generalConfig',
-            payload: { config, damaged: false },
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          if (isFileError(error)) {
-            this.postToPanel(panel, {
-              type: 'generalConfig',
-              payload: { config: emptyConfigFor('general'), damaged: true },
-            } as ExtensionToWebView)
-          } else {
-            this.postToPanel(panel, {
-              type: 'generalConfigError',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-        }
-      } else if (message.type === 'saveGeneralConfig') {
-        try {
-          await this.apiClient.saveGeneralConfig(message.payload)
-          this.postToPanel(panel, { type: 'generalConfigSaved' } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'generalConfigError',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      } else if (message.type === 'getLLMConfig') {
-        try {
-          const config = await this.apiClient.getLLMConfig()
-          this.postToPanel(panel, {
-            type: 'llmConfig',
-            payload: { config, damaged: false },
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          if (isFileError(error)) {
-            this.postToPanel(panel, {
-              type: 'llmConfig',
-              payload: { config: emptyConfigFor('llm'), damaged: true },
-            } as ExtensionToWebView)
-          } else {
-            this.postToPanel(panel, {
-              type: 'llmConfigError',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-        }
-      } else if (message.type === 'saveLLMConfig') {
-        try {
-          await this.apiClient.saveLLMConfig(message.payload)
-          this.postToPanel(panel, { type: 'llmConfigSaved' } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'llmConfigError',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      } else if (message.type === 'getToolPermissionConfig') {
-        try {
-          const config = await this.apiClient.getToolPermissionConfig()
-          this.postToPanel(panel, {
-            type: 'toolPermission',
-            payload: { config, damaged: false },
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          if (isFileError(error)) {
-            this.postToPanel(panel, {
-              type: 'toolPermission',
-              payload: { config: emptyConfigFor('toolPermission'), damaged: true },
-            } as ExtensionToWebView)
-          } else {
-            this.postToPanel(panel, {
-              type: 'toolPermissionError',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-        }
-      } else if (message.type === 'saveToolPermissionConfig') {
-        try {
-          await this.apiClient.saveToolPermissionConfig(message.payload)
-          this.postToPanel(panel, { type: 'toolPermissionSaved' } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'toolPermissionError',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      } else if (message.type === 'getMcpConfig') {
-        try {
-          const config = await this.apiClient.getMcpConfig()
-          this.postToPanel(panel, {
-            type: 'mcpConfig',
-            payload: { config, damaged: false },
-          } as ExtensionToWebView)
-        } catch (error: any) {
-          if (isFileError(error)) {
-            this.postToPanel(panel, {
-              type: 'mcpConfig',
-              payload: { config: emptyConfigFor('mcp'), damaged: true },
-            } as ExtensionToWebView)
-          } else {
-            this.postToPanel(panel, {
-              type: 'mcpError',
-              payload: { message: extractErrorMessage(error) },
-            } as ExtensionToWebView)
-          }
-        }
-      } else if (message.type === 'saveMcpConfig') {
-        try {
-          await this.apiClient.saveMcpConfig(message.payload)
-          this.postToPanel(panel, { type: 'mcpSaved' } as ExtensionToWebView)
-        } catch (error: any) {
-          this.postToPanel(panel, {
-            type: 'mcpError',
-            payload: { message: extractErrorMessage(error) },
-          } as ExtensionToWebView)
-        }
-      }
+    panel.webview.onDidReceiveMessage(async (message: unknown) => {
+      await configRouter.handleMessage(message)
     })
   }
 
@@ -788,10 +619,8 @@ export class ChatWebViewManager {
       })
 
       const crewRouter = this.createPanelRouter(panel, this.chatPanelOverrides(sessionId, panel))
-      panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
-        if ((await crewRouter.handleMessage(message, { sessionId })) === 'envelope') return
-        console.log('[CrewPanel] received:', message.type)
-        await this.handleWebViewMessage(sessionId, panel, message)
+      panel.webview.onDidReceiveMessage(async (message: unknown) => {
+        await crewRouter.handleMessage(message, { sessionId })
       })
 
       // Ensure Socket connection exists for real-time crew events
@@ -845,9 +674,9 @@ export class ChatWebViewManager {
    * → `CreateSessionDialog`），与聊天抽屉里的创建弹窗同一份实现；宿主这边只保留
    * 「谁真正创建 + 创建完做什么」：提示、关面板、把新会话交给调用方跳转。
    *
-   * 提供商 / 模型 / 目录浏览都是 REST op，由 `createPanelRouter` 的 bridge 直接经
-   * `api.ts` 回答，不需要 panel override；只有创建会话要走一条 legacy 上行，
-   * 因为它带宿主副作用（关面板 + 回调），bridge 只回响应体做不到。
+   * 提供商 / 模型 / 目录浏览都是 REST op，由 `createPanelRouter` 的 bridge 经
+   * `api.ts` 回答；只有创建会话需要 panel override，因为它带宿主副作用
+   * （关面板 + 回调），bridge 只回响应体做不到。
    */
   async openCreateSessionDialog(onSessionCreated?: (created: CreatedSession) => void) {
     // Close existing panel if any
@@ -879,10 +708,23 @@ export class ChatWebViewManager {
 
     panel.webview.html = this.getCreateWebviewContent(panel.webview, workspacePath)
 
-    // 信封优先：providers / models / listFiles / getHomeDirectory 等 REST op 由 bridge 直接经
-    // `api.ts` 回答；下面两条是面板级动作（协议表里 `cancel` / `browseWorkspace` 是声明过的
-    // 上行通道，宿主侧必须始终有个处理点，否则它们的调用会变成 UNKNOWN_OP 死路）。
+    // providers / models / listFiles / getHomeDirectory 等 REST op 由 bridge 经 `api.ts`
+    // 回答；下面三条是面板级动作（协议表声明过的上行通道，宿主侧必须有处理点）。
     const createSessionRouter = this.createPanelRouter(panel, {
+      createSession: async (params) => {
+        try {
+          const result = await this.apiClient.createSession(params as any)
+          vscode.window.showInformationMessage('会话创建成功')
+          panel.dispose()
+          onSessionCreated?.({
+            sessionId: result.session_id,
+            category: (params as { category?: string } | undefined)?.category ?? 'normal',
+          })
+          return null
+        } catch (error: any) {
+          throw new Error(extractErrorMessage(error, '创建会话失败'))
+        }
+      },
       cancel: () => {
         panel.dispose()
         return null
@@ -899,30 +741,8 @@ export class ChatWebViewManager {
         return uris && uris.length > 0 ? uris[0].fsPath : null
       },
     })
-    panel.webview.onDidReceiveMessage(async (message: WebViewMessage) => {
-      if ((await createSessionRouter.handleMessage(message)) === 'envelope') return
-      switch (message.type) {
-        case 'createSession':
-          try {
-            const result = await this.apiClient.createSession(message.payload)
-            vscode.window.showInformationMessage('会话创建成功')
-            panel.dispose()
-            onSessionCreated?.({
-              sessionId: result.session_id,
-              category: message.payload?.category ?? 'normal',
-            })
-          } catch (error: any) {
-            this.postToPanel(panel, {
-              type: 'error',
-              payload: { message: extractErrorMessage(error, '创建会话失败') },
-            } as ExtensionToWebView)
-          }
-          break
-
-        case 'cancel':
-          panel.dispose()
-          break
-      }
+    panel.webview.onDidReceiveMessage(async (message: unknown) => {
+      await createSessionRouter.handleMessage(message)
     })
   }
 
@@ -951,249 +771,6 @@ export class ChatWebViewManager {
     html = this.addCSP(webview, html)
 
     return html
-  }
-
-  private async handleWebViewMessage(sessionId: string, panel: vscode.WebviewPanel, message: WebViewMessage) {
-    switch (message.type) {
-      case 'ready':
-        await this.initializeSession(sessionId, panel)
-        break
-
-      case 'sendMessage':
-        await this.handleSendMessage(sessionId, panel, message.payload)
-        break
-
-      case 'loadHistory':
-        await this.handleLoadHistory(sessionId, panel, message.payload)
-        break
-
-      case 'respondPermission':
-        await this.handlePermissionResponse(sessionId, message.payload)
-        break
-
-      case 'respondAgentQuery':
-        await this.handleAgentQueryResponse(sessionId, message.payload)
-        break
-
-      case 'redo':
-        await this.sendCommand(sessionId, 'redo', message.payload)
-        break
-
-      case 'undo':
-        await this.sendCommand(sessionId, 'undo', message.payload)
-        break
-
-      case 'abort':
-        await this.sendCommand(sessionId, 'abort', message.payload)
-        break
-
-      case 'openCrewPanel':
-        this.openCrewPanel(sessionId)
-        break
-
-      case 'openChat':
-        // `newPanel`（会话管理里双击卡片）→ 本列新开一个 tab（VS Code 的 webview 面板
-        // 同列共存为 tab，不分屏）；否则沿用默认列。目标会话已有面板时 `openChat`
-        // 只 reveal，不会再开第二个。
-        await this.openChat(
-          message.payload.sessionId,
-          message.payload.executionId,
-          planOpenInNewPanel(message.payload) ? (panel.viewColumn ?? vscode.ViewColumn.One) : undefined,
-        )
-        break
-
-      case 'sessionChanged':
-        await this.handleSessionChanged(panel, message.payload)
-        break
-
-      case 'runnerAction':
-        await this.handleRunnerAction(sessionId, panel, message.payload)
-        break
-
-      case 'fetchRunnerStatus':
-        await this.handleFetchRunnerStatus(sessionId, panel)
-        break
-
-      case 'fetchSessionStats':
-        await this.handleFetchSessionStats(sessionId, panel)
-        break
-
-      case 'getSession':
-        await this.handleGetSession(sessionId, panel)
-        break
-
-      case 'fetchAgents':
-        await this.handleFetchAgents(sessionId, panel)
-        break
-
-      case 'openFile':
-        this.handleOpenFile(message.payload)
-        break
-
-      case 'uploadFile':
-        await this.handleUploadFile(panel, message.payload)
-        break
-
-      case 'refreshChat':
-        await this.handleRefreshChat(sessionId, panel, message.payload)
-        break
-
-      case 'fetchTasks':
-        await this.handleFetchTasks(panel, message.payload)
-        break
-
-      case 'fetchTaskDetail':
-        await this.handleFetchTaskDetail(panel, message.payload)
-        break
-
-      case 'createTask':
-        await this.handleCreateTask(panel, message.payload)
-        break
-
-      case 'updateTask':
-        await this.handleUpdateTask(panel, message.payload)
-        break
-
-      case 'deleteTask':
-        await this.handleDeleteTask(panel, message.payload)
-        break
-
-      case 'addTaskComment':
-        await this.handleAddTaskComment(panel, message.payload)
-        break
-
-      case 'fetchJobs':
-        await this.handleFetchJobs(panel, message.payload)
-        break
-
-      case 'fetchJobDetail':
-        await this.handleFetchJobDetail(panel, message.payload)
-        break
-
-      case 'executeJob':
-        await this.handleExecuteJob(panel, message.payload)
-        break
-
-      case 'pauseJob':
-        await this.handlePauseJob(panel, message.payload)
-        break
-
-      case 'resumeJob':
-        await this.handleResumeJob(panel, message.payload)
-        break
-
-      case 'deleteJob':
-        await this.handleDeleteJob(panel, message.payload)
-        break
-
-      // ==================== Crew (Orchestration) handlers ====================
-      case 'fetchCrewExecutions':
-        await this.handleFetchCrewExecutions(panel, message.payload)
-        break
-
-      case 'fetchCrewDetail':
-        await this.handleFetchCrewDetail(panel, message.payload)
-        break
-
-      case 'submitCrew':
-        await this.handleSubmitCrew(panel, message.payload)
-        break
-
-      case 'abortCrew':
-        await this.handleAbortCrew(panel, message.payload)
-        break
-
-      case 'deleteCrew':
-        await this.handleDeleteCrew(panel, message.payload)
-        break
-
-      case 'fetchCrewConfigs':
-        await this.handleFetchCrewConfigs(panel, message.payload)
-        break
-
-      case 'fetchCrewConfigDetail':
-        await this.handleFetchCrewConfigDetail(panel, message.payload)
-        break
-
-      case 'saveCrewConfig':
-        await this.handleSaveCrewConfig(panel, message.payload)
-        break
-
-      case 'openCrewConfigFile':
-        await this.handleOpenCrewConfigFile(message.payload)
-        break
-
-      case 'confirmAction':
-        await this.handleConfirmAction(panel, message.payload)
-        break
-
-      // ==================== Agent Config handlers ====================
-      case 'fetchAgentConfig':
-        await this.handleFetchAgentConfig(sessionId, panel, message.payload)
-        break
-
-      case 'updateAgentConfig':
-        await this.handleUpdateAgentConfig(sessionId, panel, message.payload)
-        break
-
-      case 'fetchLLMProviders':
-        await this.handleFetchLLMProviders(panel)
-        break
-
-      case 'fetchLLMModels':
-        await this.handleFetchLLMModels(panel, message.payload)
-        break
-
-      case 'fetchAvailableTools':
-        await this.handleFetchAvailableTools(sessionId, panel)
-        break
-
-      case 'fetchAvailableSkills':
-        await this.handleFetchAvailableSkills(sessionId, panel)
-        break
-
-      // ==================== Commands handlers ====================
-      case 'fetchCommands':
-        await this.handleFetchCommands(panel)
-        break
-
-      // ==================== Files completion handlers ====================
-      case 'listFiles':
-        await this.handleListFiles(panel, sessionId, message.payload)
-        break
-
-      // ==================== Turn summary (concise mode) handlers ====================
-      case 'fetchTurns':
-        await this.handleFetchTurns(panel, message.payload)
-        break
-
-      // ==================== Search handlers ====================
-      case 'searchMessages':
-        await this.handleSearchMessages(panel, sessionId, message.payload)
-        break
-
-      case 'getSearchFilters':
-        await this.handleGetSearchFilters(panel, sessionId)
-        break
-
-      // ==================== File diff handlers ====================
-      case 'viewDiff':
-        await this.handleViewFileDiff(panel, sessionId, message.payload)
-        break
-
-      // ==================== Voice input handlers ====================
-      case 'checkVoiceInput':
-        await this.handleCheckVoiceInput(panel)
-        break
-
-      case 'startVoiceInput':
-        await this.handleStartVoiceInput(panel)
-        break
-
-      case 'stopVoiceInput':
-        this.handleStopVoiceInput(panel)
-        break
-    }
   }
 
   private async initializeSession(sessionId: string, panel: vscode.WebviewPanel) {

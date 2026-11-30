@@ -19,25 +19,33 @@ interface FakeHost {
   messenger: Messenger
   /** 模拟宿主下发 envelope push（`kind: 'event'`）。 */
   push(name: string, payload: unknown): void
-  /** 模拟宿主下发 legacy `{ type, payload }` 消息。 */
+  /** 模拟宿主下发 downlink（历史测试名沿用 legacy，实际走 envelope push）。 */
   legacy(type: string, payload?: unknown): void
 }
 
 function createFakeHost(): FakeHost {
   const pushHandlers = new Set<(envelope: PushEnvelope) => void>()
-  const legacyHandlers = new Set<(message: { type: string; payload?: unknown }) => void>()
+  const downlinkHandlers = new Map<string, Set<(payload: unknown) => void>>()
   const messenger: Messenger = {
     call: async () => {
       throw new Error('call is not used in these tests')
     },
-    postLegacy: vi.fn(),
+    notify() {},
     onPush(handler) {
       pushHandlers.add(handler)
       return () => pushHandlers.delete(handler)
     },
-    onLegacy(handler) {
-      legacyHandlers.add(handler)
-      return () => legacyHandlers.delete(handler)
+    onDownlink(name, handler) {
+      let handlers = downlinkHandlers.get(name)
+      if (!handlers) {
+        handlers = new Set()
+        downlinkHandlers.set(name, handlers)
+      }
+      handlers.add(handler)
+      return () => {
+        handlers!.delete(handler)
+        if (handlers!.size === 0) downlinkHandlers.delete(name)
+      }
     },
   }
   return {
@@ -48,7 +56,10 @@ function createFakeHost(): FakeHost {
       }
     },
     legacy(type, payload) {
-      for (const handler of [...legacyHandlers]) handler({ type, payload })
+      for (const handler of [...pushHandlers]) {
+        handler({ id: `push_${type}`, kind: 'event', name: type, payload })
+      }
+      for (const handler of [...(downlinkHandlers.get(type) ?? [])]) handler(payload)
     },
   }
 }
@@ -208,10 +219,8 @@ describe('vscode webview Realtime — message_type 子通道（弹窗类消息�
     expect(onAgentResponse).toHaveBeenCalledTimes(1)
   })
 
-  it('delivers one message exactly once when the host emits both the legacy and envelope form', () => {
-    // `messenger` 对 downlink 名单里的名字会同时走 legacy 与 event-envelope 两条路
-    // （同一个 payload 引用）。若不合并，`permission_request` 会开两次弹窗、
-    // `agent_response` 会把同一段文本处理两次。
+  it('delivers one message exactly once from the envelope downlink', () => {
+    // 统一报文后宿主只发一条 event envelope；没有第二套 legacy 投递需要去重。
     const host = createFakeHost()
     const realtime = createRealtime(host.messenger)
     const onRequest = vi.fn()
@@ -220,7 +229,6 @@ describe('vscode webview Realtime — message_type 子通道（弹窗类消息�
     realtime.on('message', onMessage)
 
     const request = readMessage('permission_request', { request_id: 'r-1', message: '允许写文件?' })
-    host.legacy('message', request)
     host.push('message', request)
 
     expect(onMessage).toHaveBeenCalledTimes(1)
@@ -272,7 +280,7 @@ describe('vscode webview Realtime — 订阅串到频道映射（Web 对齐）',
     expect(onSession).toHaveBeenCalledWith(message)
   })
 
-  it('deduplicates the legacy + envelope form of a crew event as well', () => {
+  it('delivers a crew event exactly once from the envelope downlink', () => {
     const host = createFakeHost()
     const realtime = createRealtime(host.messenger)
     const onCrew = vi.fn()
@@ -284,7 +292,6 @@ describe('vscode webview Realtime — 订阅串到频道映射（Web 对齐）',
       role: 'system',
       data: { crew_event: 'progress', payload: { execution_id: 'e-1' } },
     }
-    host.legacy('crewEvent', message)
     host.push('crewEvent', message)
 
     expect(onCrew).toHaveBeenCalledTimes(1)
