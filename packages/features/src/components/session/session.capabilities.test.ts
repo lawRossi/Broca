@@ -219,7 +219,12 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
 
   it('saveHandler 成功时等请求落定再关闭弹窗', async () => {
     let resolveSave!: (ok: boolean) => void
-    const saveHandler = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave = resolve }))
+    const saveHandler = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          resolveSave = resolve
+        }),
+    )
     const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: api('Alice'), saveHandler } })
     await vi.waitFor(() =>
       expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
@@ -228,7 +233,7 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
     await wrapper.get('[data-testid="config-save"]').trigger('click')
     expect(saveHandler).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's-1', agentId: 'a1' }))
     expect(wrapper.emitted('close')).toBeUndefined()
-    expect((wrapper.get('[data-testid="config-save"]').attributes('disabled'))).toBeDefined()
+    expect(wrapper.get('[data-testid="config-save"]').attributes('disabled')).toBeDefined()
 
     resolveSave(true)
     await flushPromises()
@@ -255,8 +260,8 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
       modelsByProvider: { 'p-single': [{ id: 'only-model', name: 'only-model' }] },
     })
     const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
-    await vi.waitFor(
-      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    await vi.waitFor(() =>
+      expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
     )
 
     await chooseSelectOption(wrapper, 'config-provider', 'Single Provider')
@@ -282,8 +287,8 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
       },
     })
     const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
-    await vi.waitFor(
-      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    await vi.waitFor(() =>
+      expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
     )
 
     await chooseSelectOption(wrapper, 'config-provider', 'Single Provider')
@@ -317,8 +322,8 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
       },
     })
     const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
-    await vi.waitFor(
-      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    await vi.waitFor(() =>
+      expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
     )
 
     await chooseSelectOption(wrapper, 'config-provider', 'Slow Provider')
