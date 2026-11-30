@@ -217,7 +217,7 @@ class TestLoadSkillStepSkipsSnapshot:
         await hook.on_step_end(ctx)
 
         assert ctx.has_write_ops is True
-        assert manager.acquire_calls == [True]  # blocking (waiting) acquire
+        assert manager.acquire_calls and all(c is False for c in manager.acquire_calls)
         assert manager.track_calls >= 1
         assert manager.release_calls == 1
 
@@ -228,11 +228,17 @@ class TestLoadSkillStepSkipsSnapshot:
 class TestSnapshotLockNonBlocking:
     @pytest.mark.asyncio
     async def test_acquire_failure_skips_snapshot(self):
-        """A manager that reports failure (lock unavailable) degrades to skip."""
+        """A manager that never grants the lock degrades to skip (bounded wait).
+
+        With the non-blocking poll loop a persistent ``False`` means "busy", so
+        the bounded ``_lock_timeout`` is what makes it give up.  The step still
+        degrades to "no snapshot" and returns fast.
+        """
         manager = FakeSnapshotManager(acquire_result=False)
         hook = SnapshotHook(
             manager, "/tmp/ws", FakeConfig(), tool_executor=FakeToolExecutor(set())
         )
+        hook._lock_timeout = 0.05
 
         started = time.monotonic()
         ctx = make_step_ctx(["edit_file"])
@@ -240,7 +246,7 @@ class TestSnapshotLockNonBlocking:
         elapsed = time.monotonic() - started
 
         assert elapsed < 1.0
-        assert manager.acquire_calls == [True]
+        assert manager.acquire_calls and all(c is False for c in manager.acquire_calls)
         assert manager.track_calls == 0  # degraded: no snapshot this step
         assert hook._lock_held is False
         assert ctx.step_start_snapshot == ""
@@ -261,7 +267,7 @@ class TestSnapshotLockNonBlocking:
         ctx = make_step_ctx(["edit_file"])
         await hook.on_step_start(ctx)
 
-        assert manager.acquire_calls == [True]
+        assert manager.acquire_calls == [False]  # non-blocking poll attempt
         assert manager.track_calls == 1  # snapshot captured, not skipped
         assert hook._lock_held is True
         assert ctx.step_start_snapshot != ""
@@ -272,6 +278,7 @@ class TestSnapshotLockNonBlocking:
         hook = SnapshotHook(
             manager, "/tmp/ws", FakeConfig(), tool_executor=FakeToolExecutor(set())
         )
+        hook._lock_timeout = 0.05
 
         ctx = make_step_ctx(["edit_file"])
         await hook.on_step_start(ctx)

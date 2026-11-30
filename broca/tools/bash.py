@@ -318,7 +318,16 @@ class Bash(Tool):
                 if sys.platform == "win32":
                     kwargs["creationflags"] = 0x00000200  # CREATE_NEW_PROCESS_GROUP
                 else:
-                    kwargs["preexec_fn"] = os.setsid
+                    # ``start_new_session=True`` runs ``setsid()`` in the C
+                    # layer before exec, so the child joins its own session /
+                    # process group *without* executing Python in the forked
+                    # child.  ``preexec_fn=os.setsid`` did the same, but
+                    # ``preexec_fn`` is unsafe in a multi-threaded process
+                    # (the runner has ``to_thread`` snapshot workers) and can
+                    # deadlock the child before exec — which would hang this
+                    # tool, leave the step unfinished and keep the snapshot
+                    # lock held forever.  Mirrors session_runner/launcher.py.
+                    kwargs["start_new_session"] = True
 
                 process = await asyncio.create_subprocess_shell(
                     code,

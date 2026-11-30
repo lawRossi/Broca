@@ -2,13 +2,23 @@
 进程管理器模块
 
 管理长时间运行的子进程的生命周期。
-使用文件重定向捕获输出，通过进程组和父死亡信号确保进程清理。
+使用文件重定向捕获输出，通过独立进程组确保进程清理。
+
+跨平台说明：
+- POSIX 用 ``start_new_session=True``、Windows 用 ``CREATE_NEW_PROCESS_GROUP``
+  建立独立进程组，**不使用** ``preexec_fn``（多线程进程里 ``fork`` 后执行
+  Python 回调有文档化的死锁风险，runner 里的 ``to_thread`` 快照线程会触发）。
+- TODO(pdeathsig): 旧实现在 Linux 上额外用 ``prctl(PR_SET_PDEATHSIG)`` 做
+  「父进程被 kill -9 / 段错误时子进程收到 SIGTERM」的第 2 层兜底。该能力无
+  跨平台等价物，已随 ``preexec_fn`` 一起移除；如有需要，应在 Linux 上改用
+  单独的 exec-wrapper（prctl 后 exec）而非 ``preexec_fn`` 重新引入。
 """
 
 import asyncio
 import json
 import os
 import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -51,27 +61,35 @@ class ProcessInfo:
     _wait_task: Optional[asyncio.Task] = field(default=None, repr=False)
 
 
-def _preexec():
-    """子进程初始化函数：跨平台进程生命周期防御
+def _spawn_kwargs() -> dict:
+    """跨平台「独立进程组」启动参数（与 session_runner/launcher.py 一致）。
 
-    第 1 层 — 独立进程组（所有平台）
-        确保 stop_process 能通过 killpg 杀死整个进程树。
-        Shell 退出时自动发 SIGHUP 给后台任务（Shell 固有行为）。
-
-    第 2 层 — 父死亡信号（Linux only）
-        内核级保证：ProcessManager 进程无论怎么死（段错误/kill -9），
-        子进程都立即收到 SIGTERM。
-        macOS/Windows：静默降级，不影响主逻辑。
+    - POSIX: ``start_new_session=True`` —— 在 C 层 exec 前 ``setsid()``，
+      子进程成为新 session/进程组 leader，``killpg`` 可清理整棵树；且不经过
+      ``preexec_fn``，避免多线程 fork 死锁。
+    - Windows: ``CREATE_NEW_PROCESS_GROUP`` —— 配合 ``taskkill /T`` 清理进程树。
     """
-    os.setsid()
+    if sys.platform == "win32":
+        return {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    return {"start_new_session": True}
 
-    try:
-        import ctypes
-        libc = ctypes.CDLL(ctypes.util.find_library('c'))
-        # PR_SET_PDEATHSIG = 1, SIGTERM = 15
-        libc.prctl(1, signal.SIGTERM, 0, 0, 0)
-    except Exception:
-        pass  # 非 Linux 平台安全降级
+
+def _kill_process_tree(pid: int, force: bool) -> None:
+    """按进程组/进程树杀死后台进程（跨平台）。
+
+    POSIX 上子进程由 ``start_new_session`` 成为进程组 leader（pgid == pid）。
+    Windows 上没有 ``killpg``，用 ``taskkill /T`` 按父子关系递归结束整棵树。
+    """
+    if sys.platform == "win32":
+        args = ["taskkill", "/T", "/PID", str(pid)]
+        if force:
+            args.insert(1, "/F")
+        try:
+            subprocess.run(args, capture_output=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as e:
+            logger.debug(f"taskkill failed for pid {pid}: {e}")
+        return
+    os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
 
 
 class LocalProcessManager(ProcessManagerABC):
@@ -158,7 +176,7 @@ class LocalProcessManager(ProcessManagerABC):
                 shell=True,
                 cwd=cwd,
                 env=env,
-                preexec_fn=_preexec,
+                **_spawn_kwargs(),
                 # 不设置 stdout/stderr 管道 — 输出直接写入文件
             )
 
@@ -235,7 +253,6 @@ class LocalProcessManager(ProcessManagerABC):
             )
             return False
 
-        sig = signal.SIGKILL if force else signal.SIGTERM
         sig_name = "SIGKILL" if force else "SIGTERM"
         new_status = ProcessStatus.KILLED if force else ProcessStatus.STOPPED
 
@@ -244,15 +261,9 @@ class LocalProcessManager(ProcessManagerABC):
         )
 
         try:
-            if sys.platform == "win32":
-                # Windows 不支持 killpg/进程组，回退到 terminate
-                if force:
-                    info._process.kill()
-                else:
-                    info._process.terminate()
-            else:
-                # 杀整个进程组（由 os.setsid 创建）
-                os.killpg(info.pid, sig)
+            # 杀整个进程组/进程树（POSIX: killpg；Windows: taskkill /T）。
+            # 子进程由 start_new_session / CREATE_NEW_PROCESS_GROUP 成为独立组。
+            _kill_process_tree(info.pid, force)
         except ProcessLookupError:
             logger.warning(f"Process {process_id} already dead")
             return False
@@ -287,10 +298,8 @@ class LocalProcessManager(ProcessManagerABC):
         for process_id, info in list(self._processes.items()):
             if info.status == ProcessStatus.RUNNING:
                 try:
-                    if sys.platform == "win32":
-                        info._process.terminate()
-                    else:
-                        os.killpg(info.pid, signal.SIGTERM)
+                    # SIGTERM/优雅结束整棵进程树（POSIX: killpg；Windows: taskkill /T）
+                    _kill_process_tree(info.pid, force=False)
                     cleaned += 1
                     logger.info(
                         f"Cleaned up process {process_id} (PID: {info.pid})"

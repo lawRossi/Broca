@@ -204,6 +204,18 @@ class DefaultLoopEngine(LoopEngine):
         self._llm_strategy = llm_strategy or create_llm_strategy(config)
         self._tool_strategy = tool_strategy or create_tool_strategy(config)
         self._hooks = list(hooks or [])
+        # Let hooks (e.g. SnapshotHook) observe the abort signal so a lock wait
+        # can be interrupted even when only ``abort_event`` is flipped.
+        for _hook in self._hooks:
+            _bind = getattr(_hook, "bind_abort_event", None)
+            if callable(_bind):
+                try:
+                    _bind(self.abort_event)
+                except Exception as e:  # pragma: no cover - defensive
+                    logger.warning(
+                        f"Hook {getattr(_hook, 'name', '?')}.bind_abort_event "
+                        f"failed: {e}"
+                    )
         self._strategies_ready = False
         self._initialized = True
 

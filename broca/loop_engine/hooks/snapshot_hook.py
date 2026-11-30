@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
+import time
 from typing import TYPE_CHECKING, Any, Optional
 
 from broca.components.loop_hook import LoopHook, StepContext, TurnContext
@@ -37,6 +39,11 @@ logger = get_logger(__name__)
 #: normal contention resolves in milliseconds.  Override via
 #: ``config.snapshot_lock_timeout``.
 DEFAULT_LOCK_TIMEOUT = 30.0
+
+#: Interval (seconds) between non-blocking ``flock`` attempts while waiting for
+#: the snapshot lock.  Small enough that an abort is handled promptly, large
+#: enough not to busy-spin a worker thread.
+DEFAULT_LOCK_POLL_INTERVAL = 0.05
 
 
 class SnapshotHook(LoopHook):
@@ -66,6 +73,19 @@ class SnapshotHook(LoopHook):
         self._lock_timeout = float(
             getattr(config, "snapshot_lock_timeout", DEFAULT_LOCK_TIMEOUT)
         )
+        self._lock_poll_interval = DEFAULT_LOCK_POLL_INTERVAL
+        # Bound by the engine so an abort (``abort_event``) can break the lock
+        # wait even when the turn task itself is *not* cancelled.
+        self._abort_event: Optional[asyncio.Event] = None
+
+    def bind_abort_event(self, abort_event: Optional[asyncio.Event]) -> None:
+        """Receive the engine's abort signal (see ``DefaultLoopEngine``).
+
+        ``agent.abort()`` both sets this event *and* cancels the turn task, but
+        other callers only flip the event.  Polling it lets the lock wait bail
+        out on either signal.
+        """
+        self._abort_event = abort_event
 
     # ------------------------------------------------------------------
     # Gating
@@ -167,37 +187,53 @@ class SnapshotHook(LoopHook):
         tool timeouts all live on that loop) whenever another session/sub-agent
         process holds ``.snapshot.lock`` for the same workspace.
 
-        So: perform a **blocking** acquire inside a worker thread.  When the
-        lock is busy we *wait* for it (the event loop stays free) instead of
-        skipping the snapshot — dropping an undo point every time two processes
-        snapshot the same workspace was the wrong trade-off.  The wait is
-        bounded by ``_lock_timeout`` purely as a guard against a wedged holder;
-        real contention (another process finishing its step) resolves quickly.
+        The wait runs in a worker thread as a **non-blocking** ``flock`` poll
+        loop (see :meth:`_poll_acquire`).  Polling (instead of a single blocking
+        ``flock``) is what makes the wait *abortable*: the worker checks the
+        abandonment flag and ``abort_event`` between attempts, so an abort ends
+        the wait in ~one poll interval and — crucially — **never holds a lock it
+        then leaks**.
+
+        Leak safety: a ``done_callback`` is attached *immediately* (not only on
+        timeout).  Cancellation (``agent.abort()`` → ``task.cancel()``) raises
+        ``CancelledError``, which is a ``BaseException`` and bypasses
+        ``except Exception``; without an always-attached callback a late acquire
+        would leak the cross-process lock and deadlock every other session.
 
         Returns:
-            ``True`` when the lock is held by this hook, ``False`` only when the
-            bounded wait timed out (last-resort degradation).
+            ``True`` when the lock is held by this hook, ``False`` when the wait
+            timed out / was aborted / the manager is unavailable.
         """
         if self._snapshot_manager is None:
             return False
+        abandoned = threading.Event()
         future = asyncio.ensure_future(
-            asyncio.to_thread(self._try_acquire_blocking)
+            asyncio.to_thread(self._poll_acquire, abandoned)
+        )
+        # Attach now so *any* abandonment path (timeout, abort, cancellation)
+        # releases a late acquire instead of leaking the lock.
+        future.add_done_callback(
+            lambda f: self._release_if_abandoned(f, abandoned)
         )
         try:
             acquired = await asyncio.wait_for(
                 asyncio.shield(future), timeout=self._lock_timeout
             )
         except asyncio.TimeoutError:
-            # The worker thread keeps blocking on the lock: make sure a late
-            # acquire is released instead of leaking the cross-process lock.
-            future.add_done_callback(self._release_late_acquire)
+            abandoned.set()
             logger.warning(
                 "Snapshot lock still busy after %.1fs (another writer is "
                 "snapshotting this workspace), skipping snapshot for this step",
                 self._lock_timeout,
             )
             return False
+        except asyncio.CancelledError:
+            # User abort / shutdown. Tell the worker to stop; a race where it
+            # acquired during cancellation is handled by the done-callback.
+            abandoned.set()
+            raise
         except Exception as e:
+            abandoned.set()
             logger.warning(f"Failed to acquire snapshot lock: {e}")
             return False
         if not acquired:
@@ -205,37 +241,73 @@ class SnapshotHook(LoopHook):
         self._lock_held = True
         return True
 
-    def _release_late_acquire(self, future: "asyncio.Future[bool]") -> None:
-        """Release a lock that was acquired after ``_acquire_lock`` gave up."""
+    def _release_if_abandoned(
+        self, future: "asyncio.Future[bool]", abandoned: "threading.Event"
+    ) -> None:
+        """Release a lock acquired *after* the wait was abandoned.
+
+        Only fires when the worker reports it got the lock **and** the waiter
+        already gave up (timeout/cancel).  On the success path ``abandoned`` is
+        never set, so the hook keeps ownership.
+        """
         if self._snapshot_manager is None:
             return
         try:
-            if future.result():
-                self._snapshot_manager.release_lock()
-                logger.warning(
-                    "Snapshot lock acquired after timeout — released it to "
-                    "avoid leaking the lock"
-                )
+            acquired = future.result()
         except Exception as e:  # cancelled / raised in the worker thread
-            logger.debug(f"Late snapshot lock acquire failed: {e}")
+            logger.debug(f"Snapshot lock acquire attempt failed: {e}")
+            return
+        if not acquired or not abandoned.is_set():
+            return
+        try:
+            self._snapshot_manager.release_lock()
+            logger.warning(
+                "Snapshot lock acquired after abandonment (abort/timeout) — "
+                "released it to avoid leaking the lock"
+            )
+        except Exception as e:
+            logger.debug(f"Failed to release abandoned snapshot lock: {e}")
 
-    def _try_acquire_blocking(self) -> bool:
-        """Worker-thread half of :meth:`_acquire_lock` (blocks the *thread* only).
+    def _poll_acquire(self, abandoned: "threading.Event") -> bool:
+        """Worker-thread half of :meth:`_acquire_lock` (poll, never hard-blocks).
 
-        Blocks the calling worker thread until the cross-process lock is
-        available, so the event loop is never frozen while we wait.
+        Uses a **non-blocking** ``acquire(blocking=False)`` in a loop so the
+        wait can be interrupted by ``abandoned`` (set on timeout/cancel) or by
+        ``abort_event``.  A legacy manager without the ``blocking`` kwarg has no
+        non-blocking mode: fall back to a single blocking call (the
+        done-callback still prevents a leak, only abortability is lost).
         """
+        assert self._snapshot_manager is not None
         acquire = self._snapshot_manager.acquire_lock
         try:
             params = inspect.signature(acquire).parameters
         except (TypeError, ValueError):  # builtins / C callables
             params = {}
-        if "blocking" in params:
-            return acquire(blocking=True) is not False
-        # Legacy manager without the ``blocking`` kwarg: default behaviour is
-        # blocking, so just call it (still off the event loop).
-        acquire()
-        return True
+        if "blocking" not in params:
+            if abandoned.is_set():
+                return False
+            try:
+                acquire()
+                return True
+            except Exception as e:
+                logger.warning(f"Failed to acquire snapshot lock: {e}")
+                return False
+
+        deadline = time.monotonic() + self._lock_timeout
+        while not abandoned.is_set():
+            if self._abort_event is not None and self._abort_event.is_set():
+                return False
+            if time.monotonic() >= deadline:
+                return False
+            try:
+                if acquire(blocking=False):
+                    return True
+            except Exception as e:
+                logger.warning(f"Failed to acquire snapshot lock: {e}")
+                return False
+            # Wake up early when abandonment is signalled during the sleep.
+            abandoned.wait(self._lock_poll_interval)
+        return False
 
     def _release_lock(self) -> None:
         if self._lock_held and self._snapshot_manager is not None:
