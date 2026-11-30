@@ -55,6 +55,14 @@ const navigation = inject<NavigationPort | null>(BrocaNavigationKey, null)
 const initial = getInitialData()
 const activeSessionId = ref(initial?.sessionId ?? '')
 /**
+ * 「刷新页面」后宿主回填的输入框草稿（见 `refreshPage`）。
+ *
+ * 在 setup 里（挂载之前）就写回 store：面板重建后的第一帧输入框就带着内容，
+ * 不会先闪一下空输入框。`chat.input` 是共享 `ChatInput` 的 `model-value` 源，
+ * 这里不碰别的状态。
+ */
+if (initial?.draft) chat.input = initial.draft
+/**
  * 创建会话弹窗的工作目录默认值。
  *
  * VS Code 的「打开的项目」就是用户此时所在的文件夹，创建会话时九成就是它：
@@ -354,6 +362,20 @@ async function createTask(payload: { name: string; description: string }): Promi
 function openCrewPanel(): void {
   postMessage({ type: 'openCrewPanel', payload: { sessionId: chat.sessionId } })
 }
+
+/**
+ * 顶栏右上角「刷新页面」（🔄）：请宿主重建本面板。
+ *
+ * 走宿主已有通道（`refreshChat` → `handleRefreshChat`）：宿主销毁当前面板并在**同一列**
+ * 新开一个，于是 socket 订阅、历史、runner 轮询、权限对话框全部按首屏流程重来 ——
+ * 这才是真的「整页刷新」（只重拉消息治不了「实时通道卡住」这类问题）。
+ *
+ * 面板重建会带走 webview 的本地状态，所以草稿随消息上行：宿主把它注入新面板的
+ * `init-data.draft`，本文件顶部再回填到 `chat.input`。
+ */
+function refreshPage(): void {
+  postMessage({ type: 'refreshChat', payload: { draft: chat.input } })
+}
 </script>
 
 <template>
@@ -365,6 +387,23 @@ function openCrewPanel(): void {
           <span>⚡ Agent 编排会话（只读）</span>
           <button type="button" @click="openCrewPanel">查看编排</button>
         </div>
+      </template>
+
+      <!-- 右上角宿主工具入口（共享顶栏的 `header-tools` 槽）：目前只有「刷新页面」。
+           图标按钮复用共享顶栏的 `broca-chat-workspace__icon-button` 类，
+           字号/无边框样式与 ⚙️ 一致（该规则写在 ChatWorkspace 的 scoped CSS 里，
+           `:deep` 命中后作用在槽内容上）。 -->
+      <template #header-tools>
+        <UiButton
+          class="broca-chat-workspace__icon-button"
+          size="small"
+          text
+          aria-label="刷新页面"
+          title="刷新页面"
+          data-testid="reload-page"
+          @click="refreshPage"
+          >🔄</UiButton
+        >
       </template>
 
       <template #left>

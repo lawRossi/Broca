@@ -282,6 +282,46 @@ describe('双击会话卡片在新面板打开（VS Code）', () => {
 })
 
 /**
+ * 顶栏右上角「刷新页面」（🔄）。
+ *
+ * 回归背景：页面卡住 / 实时通道掉线时用户没有任何刷新入口，只能关掉面板再开。
+ * 这里钉住刷新的**两端契约**：
+ *   - 按钮由宿主投进共享顶栏的 `header-tools` 槽（Web 端没有这个入口）；
+ *   - 刷新 = 宿主重建面板（`refreshChat`），因此草稿必须随消息上行、由宿主注入
+ *     `init-data.draft` 再由 webview 回填 —— 少任一半，点一下 🔄 就丢掉没发出去的话。
+ */
+describe('聊天页右上角「刷新页面」按钮（VS Code）', () => {
+  const app = read('src/webview/src/App.vue')
+  const chatWebView = read('src/extension/chatWebView.ts')
+  const vscodeApi = read('src/webview/src/platform/vscodeApi.ts')
+
+  it('按钮投在共享顶栏右上角的宿主槽里', () => {
+    expect(flat(app)).toContain('<template #header-tools>')
+    expect(flat(app)).toContain('data-testid="reload-page"')
+    expect(flat(app)).toContain('aria-label="刷新页面"')
+    expect(flat(app)).toContain('@click="refreshPage"')
+  })
+
+  it('点击后请宿主重建面板，并把输入框草稿一起带上去', () => {
+    expect(flat(app)).toContain("postMessage({ type: 'refreshChat', payload: { draft: chat.input } })")
+    // 新面板首屏把草稿回填进输入框（setup 里写，挂载前就生效）
+    expect(flat(app)).toContain('if (initial?.draft) chat.input = initial.draft')
+    expect(flat(vscodeApi)).toContain('draft?: string')
+  })
+
+  it('宿主：草稿一次性注入 init-data，刷新后仍留在同一列与同一 execution', () => {
+    expect(flat(chatWebView)).toContain('private pendingDrafts = new Map<string, string>()')
+    // 取出即删：否则下次正常打开该会话会把旧草稿塞回输入框
+    expect(flat(chatWebView)).toContain('this.pendingDrafts.delete(sessionId)')
+    // dispose 会清掉 sessionExecutionIds，所以 executionId 必须提前取出；
+    // 顺带守住「同一列重开」（刷新不能把用户甩到别的分屏/tab）
+    expect(chatWebView).toMatch(
+      /const executionId = this\.sessionExecutionIds\.get\(sessionId\)[\s\S]{0,400}?await this\.openChat\(sessionId, executionId, viewColumn\)/,
+    )
+  })
+})
+
+/**
  * 回归：会话管理页没有 runner 状态轮询 → 状态经常不对、点「启动」后一直显示启动中。
  *
  * 逻辑只有一份，全在共享层：

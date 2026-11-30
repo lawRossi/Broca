@@ -291,6 +291,63 @@ describe('ChatWebViewManager — leave / return refresh', () => {
   })
 })
 
+describe('ChatWebViewManager — 顶栏「刷新页面」（refreshChat）', () => {
+  /** 面板 HTML 里注入的 `init-data`（与上面 CSP 用例同一套解析方式）。 */
+  const initDataOf = (panel: FakePanel) => {
+    const matched = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(panel.webview.html)
+    return matched ? (JSON.parse(matched[1]) as Record<string, unknown>) : {}
+  }
+
+  /**
+   * 刷新 = 销毁旧面板 + 同一列新开一个，所以草稿与 executionId 都得由宿主接住再注入，
+   * 否则点一下 🔄 就丢掉没发出去的话、编排会话还会退化成整段历史。
+   */
+  it('同一列重建面板，并保留 executionId 与草稿', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1', 'exec-9', vscode.ViewColumn.Two)
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage({ type: 'refreshChat', payload: { draft: '还没发出去的话' } })
+
+    // 旧面板必须真的销毁（socket / 轮询在 onDidDispose 里清理）
+    expect(oldPanel.disposed).toBe(true)
+    const fresh = panels().at(-1)!
+    expect(fresh).not.toBe(oldPanel)
+    // 同一列：刷新不能把用户甩到别的 tab / 分屏
+    expect(fresh.viewColumn).toBe(vscode.ViewColumn.Two)
+    expect(initDataOf(fresh)).toMatchObject({
+      sessionId: 'sess-1',
+      // dispose 会清掉 sessionExecutionIds → executionId 必须在 dispose 前取出
+      executionId: 'exec-9',
+      // 草稿随上行消息交给宿主，注入新面板后由 webview 首屏回填输入框
+      draft: '还没发出去的话',
+    })
+  })
+
+  it('草稿是一次性的：之后正常打开同一会话不再回填', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await panels()[0].__emitMessage({ type: 'refreshChat', payload: { draft: 'draft-1' } })
+    expect(initDataOf(panels().at(-1)!)).toMatchObject({ draft: 'draft-1' })
+
+    // 用户关掉面板后再从抽屉打开同一个会话：不能把上次的草稿又塞回输入框
+    panels().at(-1)!.dispose()
+    await manager.openChat('sess-1')
+    expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('draft')
+  })
+
+  it('没有草稿（或缺省 payload）时照常刷新，不注入空 draft', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage({ type: 'refreshChat' })
+
+    expect(oldPanel.disposed).toBe(true)
+    expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('draft')
+  })
+})
+
 describe('ChatWebViewManager — theme', () => {
   it('broadcasts the persisted theme preference to every live panel', async () => {
     const manager = createManager()

@@ -291,6 +291,35 @@ describe('ChatWorkspace', () => {
     expect(wrapper.findComponent({ name: 'ExtensionSlot' }).exists()).toBe(true)
   })
 
+  /**
+   * 右上角「宿主工具」槽（`header-tools`）。
+   *
+   * 平台专属的顶栏入口（如 VS Code 的 🔄 刷新页面）不再塞进共享组件内部：宿主把
+   * 内容投进这个槽，Web 端不投 → DOM 与基线完全一致（`extensions/wiring.test.ts`
+   * 的 BASELINE_TESTIDS 依赖这一点）。
+   */
+  it('右上角宿主工具槽渲染在操作区最右侧，不传则不留任何节点', () => {
+    const bare = mount(ChatWorkspace, {
+      props: { messages: [] },
+      global: { provide: globalProvides() },
+    })
+    const bareActions = bare.get('.broca-chat-workspace__actions').element
+    expect(bareActions.children).toHaveLength(0)
+
+    const withTool = mount(ChatWorkspace, {
+      props: { messages: [] },
+      slots: { 'header-tools': '<button data-testid="host-tool">🔄</button>' },
+      global: { provide: globalProvides() },
+    })
+    const actions = withTool.get('.broca-chat-workspace__actions').element
+    // 只落在右上角操作区，且是最后一个入口（扩展贡献的 header-actions 在它左边）
+    expect(withTool.find(`.broca-chat-workspace__header [data-testid="host-tool"]`).exists()).toBe(true)
+    expect(actions.children).toHaveLength(1)
+    expect(actions.children[0]?.getAttribute('data-testid')).toBe('host-tool')
+    // 中间列不受影响（简洁/明细 切换仍然居中）
+    expect(withTool.get('.broca-chat-workspace__center').find('[data-testid="host-tool"]').exists()).toBe(false)
+  })
+
   it('keeps the mobile class and no longer renders a duplicate 附件 entry in the header', () => {
     // 回归：头部曾有一个与输入框 📎 重复的「附件」按钮（只在 VS Code 的
     // nativeFilePicker 能力位下出现），点了只是复用输入框的文件选择器。

@@ -59,6 +59,14 @@ export class ChatWebViewManager {
   onSessionOpened: ((sessionId: string) => void) | null = null
   /** 最近一次打开 / 切到的会话 id：`focusMostRecentChatPanel()` 用它决定先聚焦谁。 */
   private lastOpenedSessionId: string | null = null
+  /**
+   * 「刷新页面」时暂存的输入框草稿（`sessionId → draft`）。
+   *
+   * 刷新走的是「销毁旧面板 → 同一列新开一个」（见 `handleRefreshChat`），webview 的
+   * 本地状态会随之消失。宿主在重建前把草稿收在这里，`getWebviewContent()` 建新面板
+   * 时**取出即删**（一次性），注入 `init-data.draft`，webview 首屏回填输入框。
+   */
+  private pendingDrafts = new Map<string, string>()
 
   constructor(
     private context: vscode.ExtensionContext,
@@ -331,8 +339,8 @@ export class ChatWebViewManager {
         void this.openCrewPanel(sessionId)
         return null
       },
-      refreshChat: async () => {
-        await this.handleRefreshChat(sessionId, panel)
+      refreshChat: async (params) => {
+        await this.handleRefreshChat(sessionId, panel, params as { draft?: string } | undefined)
         return null
       },
       viewDiff: async (params) => {
@@ -1027,7 +1035,7 @@ export class ChatWebViewManager {
         break
 
       case 'refreshChat':
-        await this.handleRefreshChat(sessionId, panel)
+        await this.handleRefreshChat(sessionId, panel, message.payload)
         break
 
       case 'fetchTasks':
@@ -1701,14 +1709,23 @@ export class ChatWebViewManager {
     } as ExtensionToWebView)
   }
 
-  private async handleRefreshChat(sessionId: string, panel: vscode.WebviewPanel) {
+  private async handleRefreshChat(sessionId: string, panel: vscode.WebviewPanel, payload?: { draft?: unknown }) {
     console.log('[ChatWebView] Refreshing chat session:', sessionId)
+    // 草稿必须在 dispose 之前接住：新面板靠它把输入框还原（用户点 🔄 不该丢没发出去的话）。
+    const draft = typeof payload?.draft === 'string' ? payload.draft : ''
+    if (draft) this.pendingDrafts.set(sessionId, draft)
+    // executionId 也必须先取出来：`panel.dispose()` 会触发 `onDidDispose` 把它删掉，
+    // 编排会话刷新后就会退化成「整段历史」而不是该 execution 的视图。
+    const executionId = this.sessionExecutionIds.get(sessionId)
     // Remember the current view column so the new panel opens in the same spot
     const viewColumn = panel.viewColumn ?? vscode.ViewColumn.One
     // Close current panel — onDidDispose cleans up socket + poll timers
     panel.dispose()
     // Open a brand new chat panel in the same column to avoid jumping to other tabs
-    await this.openChat(sessionId, undefined, viewColumn)
+    await this.openChat(sessionId, executionId, viewColumn)
+    // 新面板接过焦点：用户点的是当前页面上的 🔄，若焦点留在已销毁的旧面板上，
+    // VS Code 可能把注意力交给别的编辑器组，看起来像「页面开丢了」。
+    this.panels.get(sessionId)?.reveal()
   }
 
   private async handleFetchTasks(
@@ -2118,6 +2135,13 @@ export class ChatWebViewManager {
       wsUrl: wsUrl || 'http://localhost:6868',
       // 当前打开的项目路径：创建会话弹窗拿它当工作目录默认值（webview 里读不到 VS Code API）。
       workspacePath: vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath || '',
+    }
+    // 「刷新页面」带回来的草稿：取出即删（只喂给这一次重建的面板），
+    // 否则下次正常打开该会话时会莫名其妙地把旧草稿塞回输入框。
+    const draft = this.pendingDrafts.get(sessionId)
+    if (draft !== undefined) {
+      this.pendingDrafts.delete(sessionId)
+      initData.draft = draft
     }
     if (category) {
       initData.category = category

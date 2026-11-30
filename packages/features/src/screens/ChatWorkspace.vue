@@ -229,6 +229,11 @@ const agentNames = computed<Record<string, string>>(() =>
         </template>
         <!-- 功能入口（📂 等）由扩展通过 `header-actions` 槽贡献；宿主不再内建任何一项。 -->
         <ExtensionSlot name="header-actions" />
+        <!-- 宿主专属的右上角工具入口（VS Code 的「刷新页面」🔄）。
+             平台差异只由宿主注入：Web 端不传这个槽，渲染结果与基线保持一致
+             （`extensions/wiring.test.ts` 的 BASELINE_TESTIDS 因此不会多出节点）。
+             槽内容落在最右侧，紧跟在扩展贡献的入口之后。 -->
+        <slot name="header-tools" />
       </div>
     </header>
 
