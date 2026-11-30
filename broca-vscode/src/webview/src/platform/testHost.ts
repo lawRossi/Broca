@@ -95,6 +95,7 @@ export function createPlatform({ realtime, api = {} }: PlatformOptions): Platfor
       remove: () => {},
     },
     feedback: {
+      success: () => {},
       info: () => {},
       warn: () => {},
       error: () => {},

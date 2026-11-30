@@ -4,6 +4,7 @@
 // contract, so they are pinned here with the storage spy. (主题侧的 C14 由
 // `themes/theme.test.ts` 覆盖真实实现，旧的 themeSlice 已删除。)
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { reactive } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 import { providePlatform, resetPlatformForTests } from '@broca/protocol'
 import { createAgentSlice } from './agentSlice.ts'
@@ -176,6 +177,61 @@ describe('agent slice', () => {
 
     await expect(agents.saveAgentConfig('s-1', 'a-main', {})).resolves.toBe(false)
     expect(error).toHaveBeenCalledWith('保存配置失败: readonly')
+  })
+
+  it('saveAgentConfig 成功后给出 success 反馈并更新缓存', async () => {
+    const call = api(ctx, { updateAgentConfig: () => ({}) })
+    const success = vi.spyOn(ctx.feedback, 'success')
+    const agents = createAgentSlice()
+    agents.agentConfigs.value.set('s-1_a-main', {
+      config_id: 'cfg-1',
+      agent_name: 'Main',
+      agent_role: 'main_agent',
+      config_content: { name: 'Before' },
+    })
+
+    await expect(agents.saveAgentConfig('s-1', 'a-main', { name: 'After' })).resolves.toBe(true)
+    expect(success).toHaveBeenCalledWith('配置已保存')
+    expect(call).toHaveBeenCalledWith('updateAgentConfig', {
+      session_id: 's-1',
+      agent_id: 'a-main',
+      config_content: { name: 'After' },
+    })
+    expect(agents.getAgentConfigById('s-1', 'a-main')).toMatchObject({ config_content: { name: 'After' } })
+    expect(agents.selectedAgentConfig.value).toMatchObject({ config_content: { name: 'After' } })
+  })
+
+  it('saveAgentConfig 失败时只报 error 不报 success', async () => {
+    vi.spyOn(ctx.apiClient, 'call').mockRejectedValueOnce(new Error('readonly') as never)
+    const success = vi.spyOn(ctx.feedback, 'success')
+    const error = vi.spyOn(ctx.feedback, 'error')
+    const agents = createAgentSlice()
+
+    await expect(agents.saveAgentConfig('s-1', 'a-main', {})).resolves.toBe(false)
+    expect(error).toHaveBeenCalledWith('保存配置失败: readonly')
+    expect(success).not.toHaveBeenCalled()
+  })
+
+  it('saveAgentConfig 发送可结构化克隆的配置（VS Code postMessage DataCloneError 回归）', async () => {
+    // 真实场景：弹窗从 ref 里展开配置，嵌套对象仍是 Vue Proxy。HTTP 端 JSON 序列化
+    // 无感，但 VS Code 的 postMessage 用结构化克隆，Proxy 会直接抛 DataCloneError。
+    const nested = reactive({ max_steps: 3 })
+    const config = { name: 'Bob', communication_policy: nested }
+    let sent: unknown
+    vi.spyOn(ctx.apiClient, 'call').mockImplementation((async (op: string, payload?: never) => {
+      if (op !== 'updateAgentConfig') throw new Error(`unexpected op: ${op}`)
+      // 模拟 webview → 宿主的结构化克隆边界。
+      sent = structuredClone(payload)
+      return {}
+    }) as never)
+    const agents = createAgentSlice()
+
+    await expect(agents.saveAgentConfig('s-1', 'a-main', config)).resolves.toBe(true)
+    expect(sent).toEqual({
+      session_id: 's-1',
+      agent_id: 'a-main',
+      config_content: { name: 'Bob', communication_policy: { max_steps: 3 } },
+    })
   })
 
   it('fetchAgentConfig returns null when the host has no config; fetchAgentConfigs fills the cache', async () => {

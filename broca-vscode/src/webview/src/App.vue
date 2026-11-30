@@ -449,7 +449,7 @@ function openCrewPanel(): void {
       :agent-id="shell.agentConfigId"
       :agent-name="shell.agentConfigName"
       @update:visible="agentConfigVisible = $event"
-      @save="shell.saveAgentConfig"
+      :save-handler="shell.saveAgentConfig"
     />
 
     <!-- Shared overlay hosts: toasts (HTTP/feedback errors) and confirm dialogs (undo). -->

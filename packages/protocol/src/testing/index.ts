@@ -108,6 +108,7 @@ export function createMockPlatform(options: MockOptions = {}): PlatformContext {
       },
     },
     feedback: {
+      success() {},
       info() {},
       warn() {},
       error() {},

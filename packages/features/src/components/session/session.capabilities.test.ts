@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import type { Agent, ApiClient } from '@broca/protocol'
 import AgentSidebar from './AgentSidebar.vue'
 import AgentConfigDialog from './AgentConfigDialog.vue'
@@ -8,10 +8,20 @@ const agents: Agent[] = [
   { agent_id: 'a1', config_id: 'c1', session_id: 's-1', name: 'Alice', status: 'busy', created_at: '2025-01-01' },
 ]
 
+interface SelectOption {
+  id: string
+  name: string
+}
+
 /** Mock client mirroring the config panel protocol ops (agent config + LLM + tools/skills). */
-function api(name = 'Alice'): ApiClient {
+function api(
+  name = 'Alice',
+  options: { providers?: SelectOption[]; modelsByProvider?: Record<string, unknown> } = {},
+): ApiClient {
+  const providers = options.providers ?? [{ id: 'p1', name: 'Provider 1' }]
+  const modelsByProvider: Record<string, unknown> = { p1: [{ id: 'm1', name: 'Model 1' }], ...options.modelsByProvider }
   return {
-    call: vi.fn().mockImplementation(async (op: string) => {
+    call: vi.fn().mockImplementation(async (op: string, payload?: { provider?: string }) => {
       if (op === 'getAgentConfig') {
         return {
           config_id: 'c1',
@@ -22,13 +32,30 @@ function api(name = 'Alice'): ApiClient {
           config_content: { name, role: 'researcher', tools: ['bash', 'read_file'], skills: ['review'], provider: '' },
         }
       }
-      if (op === 'getLLMProviders') return [{ id: 'p1', name: 'Provider 1' }]
-      if (op === 'getLLMModels') return [{ id: 'm1', name: 'Model 1' }]
+      if (op === 'getLLMProviders') return providers
+      if (op === 'getLLMModels') {
+        const provider = payload?.provider ?? ''
+        // 按 provider 返回不同模型列表（也允许注入可控 Promise 验证过期响应）。
+        return modelsByProvider[provider] ?? [{ id: 'm1', name: 'Model 1' }]
+      }
       if (op === 'getAvailableTools') return { tools: ['bash', 'read_file'] }
       if (op === 'getAvailableSkills') return { skills: ['review', 'plan'] }
       return {}
     }),
   } as unknown as ApiClient
+}
+
+/** 通过真实 UiSelect 下拉选项切换，覆盖 `@update:model-value` → `onProviderChange` 链路。 */
+async function chooseSelectOption(wrapper: VueWrapper, testId: string, label: string): Promise<void> {
+  const select = wrapper.get(`[data-testid="${testId}"]`)
+  await select.get('.ui-select__values').trigger('click')
+  const option = select.findAll('.ui-select__option').find((item) => item.text() === label)
+  expect(option, `未找到 ${testId} 的选项 ${label}`).toBeDefined()
+  await option!.trigger('click')
+}
+
+function modelInput(wrapper: VueWrapper): string {
+  return (wrapper.get('[data-testid="config-model"] input').element as HTMLInputElement).value
 }
 
 describe('shared AgentSidebar configuration entry (4.3d)', () => {
@@ -188,5 +215,125 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
     await wrapper.find('[data-testid="config-save"]').trigger('click')
     expect(wrapper.find('[role="alert"]').exists()).toBe(true)
     expect(wrapper.emitted('save')).toBeUndefined()
+  })
+
+  it('saveHandler 成功时等请求落定再关闭弹窗', async () => {
+    let resolveSave!: (ok: boolean) => void
+    const saveHandler = vi.fn(() => new Promise<boolean>((resolve) => { resolveSave = resolve }))
+    const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: api('Alice'), saveHandler } })
+    await vi.waitFor(() =>
+      expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    )
+
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    expect(saveHandler).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's-1', agentId: 'a1' }))
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect((wrapper.get('[data-testid="config-save"]').attributes('disabled'))).toBeDefined()
+
+    resolveSave(true)
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  it('saveHandler 失败时保持弹窗打开并显示错误（VS Code 点保存无反应回归）', async () => {
+    const saveHandler = vi.fn(async () => false)
+    const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: api('Alice'), saveHandler } })
+    await vi.waitFor(() =>
+      expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    )
+
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.emitted('save')).toBeUndefined()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    expect(wrapper.find('[role="alert"]').text()).toContain('保存配置失败')
+  })
+
+  it('选择只有一个模型的 provider 后自动回填 model', async () => {
+    const client = api('Alice', {
+      providers: [{ id: 'p-single', name: 'Single Provider' }],
+      modelsByProvider: { 'p-single': [{ id: 'only-model', name: 'only-model' }] },
+    })
+    const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
+    await vi.waitFor(
+      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    )
+
+    await chooseSelectOption(wrapper, 'config-provider', 'Single Provider')
+
+    await vi.waitFor(() => expect(modelInput(wrapper)).toBe('only-model'))
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, unknown> }
+    expect(saved.config.model).toBe('only-model')
+  })
+
+  it('provider 有多个模型时不清空/不误选 model', async () => {
+    const client = api('Alice', {
+      providers: [
+        { id: 'p-single', name: 'Single Provider' },
+        { id: 'p-multi', name: 'Multi Provider' },
+      ],
+      modelsByProvider: {
+        'p-single': [{ id: 'only-model', name: 'only-model' }],
+        'p-multi': [
+          { id: 'multi-a', name: 'Multi A' },
+          { id: 'multi-b', name: 'Multi B' },
+        ],
+      },
+    })
+    const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
+    await vi.waitFor(
+      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    )
+
+    await chooseSelectOption(wrapper, 'config-provider', 'Single Provider')
+    await vi.waitFor(() => expect(modelInput(wrapper)).toBe('only-model'))
+
+    await chooseSelectOption(wrapper, 'config-provider', 'Multi Provider')
+    // 展开 model 下拉等待多个模型响应渲染，避免只等请求发出就断言。
+    await wrapper.get('[data-testid="config-model"] input').trigger('focus')
+    await vi.waitFor(() => expect(wrapper.findAll('[data-testid="config-model"] .ui-select__option')).toHaveLength(2))
+    expect(modelInput(wrapper)).toBe('')
+
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, unknown> }
+    expect(saved.config.model).toBeUndefined()
+    expect(saved.config.model).not.toBe('only-model')
+  })
+
+  it('切换 provider 后过期模型响应被丢弃', async () => {
+    let resolveOldResponse!: (value: unknown) => void
+    const slowResponse = new Promise<unknown>((resolve) => {
+      resolveOldResponse = resolve
+    })
+    const client = api('Alice', {
+      providers: [
+        { id: 'p-slow', name: 'Slow Provider' },
+        { id: 'p-new', name: 'New Provider' },
+      ],
+      modelsByProvider: {
+        'p-slow': slowResponse,
+        'p-new': [{ id: 'new-model', name: 'new-model' }],
+      },
+    })
+    const wrapper = mount(AgentConfigDialog, { props: { ...base, apiClient: client } })
+    await vi.waitFor(
+      () => expect((wrapper.find('[data-testid="config-name"] input').element as HTMLInputElement).value).toBe('Alice'),
+    )
+
+    await chooseSelectOption(wrapper, 'config-provider', 'Slow Provider')
+    await vi.waitFor(() => expect(client.call).toHaveBeenCalledWith('getLLMModels', { provider: 'p-slow' }))
+    await chooseSelectOption(wrapper, 'config-provider', 'New Provider')
+    await vi.waitFor(() => expect(modelInput(wrapper)).toBe('new-model'))
+
+    // 旧 provider 的慢响应最后回来：过期守卫必须丢弃它。
+    resolveOldResponse([{ id: 'old-model', name: 'old-model' }])
+    await flushPromises()
+    await vi.waitFor(() => expect(modelInput(wrapper)).toBe('new-model'))
+
+    await wrapper.get('[data-testid="config-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, unknown> }
+    expect(saved.config.model).toBe('new-model')
+    expect(saved.config.model).not.toBe('old-model')
   })
 })

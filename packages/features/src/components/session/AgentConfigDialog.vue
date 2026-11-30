@@ -56,8 +56,18 @@ const props = withDefaults(
     config?: Partial<AgentConfigForm>
     /** Optional override; falls back to usePlatform().apiClient when provided. */
     apiClient?: ApiClient
+    /**
+     * 共享保存入口（两端都传 `shell.saveAgentConfig`）。用 prop 而不是只靠
+     * `emit('save')`：VS Code 外壳用 `v-if` 控制弹窗，关闭会让组件立刻卸载，
+     * 必须能 await 这次保存并只在成功后关闭。未传时保留 emit 以兼容独立使用。
+     */
+    saveHandler?: (payload: {
+      sessionId: string
+      agentId: string
+      config: Record<string, unknown>
+    }) => Promise<boolean | void> | boolean | void
   }>(),
-  { agentName: '', config: () => ({}), apiClient: undefined },
+  { agentName: '', config: () => ({}), apiClient: undefined, saveHandler: undefined },
 )
 
 const emit = defineEmits<{
@@ -187,8 +197,15 @@ async function loadModels(provider: string): Promise<void> {
     availableModels.value = []
     return
   }
+  const requested = provider
   try {
-    availableModels.value = (await api.call('getLLMModels', { provider })) ?? []
+    const result = await api.call('getLLMModels', { provider })
+    // 慢响应：用户已经切到别的提供商时丢弃，否则会覆盖新 provider 的模型列表/回填。
+    if (form.provider !== requested) return
+    availableModels.value = Array.isArray(result) ? result : []
+    // 只有一个可选模型时直接回填，用户不用再多点一次下拉。
+    const [only] = availableModels.value
+    if (availableModels.value.length === 1 && only) form.model = String(only.id)
   } catch {
     availableModels.value = []
   }
@@ -292,15 +309,32 @@ function close(): void {
   emit('close')
 }
 
-function submit(): void {
+async function submit(): Promise<void> {
   if (!form.name.trim()) {
     error.value = 'Agent name is required.'
     return
   }
+  error.value = ''
   saving.value = true
-  emit('save', { sessionId: props.sessionId, agentId: props.agentId, config: buildConfigContent() })
-  saving.value = false
-  close()
+  const payload = { sessionId: props.sessionId, agentId: props.agentId, config: buildConfigContent() }
+  try {
+    if (props.saveHandler) {
+      // 只有保存真正成功才关闭：Web/VS Code 共用同一个 handler，失败时弹窗保持打开，
+      // 用户能看到错误提示并重试（否则 VS Code 里表现为「点了保存什么都没发生」）。
+      const result = await props.saveHandler(payload)
+      if (result === false) {
+        error.value = '保存配置失败，请重试。'
+        return
+      }
+    } else {
+      emit('save', payload)
+    }
+    close()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : String(cause)
+  } finally {
+    saving.value = false
+  }
 }
 </script>
 

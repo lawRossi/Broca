@@ -17,7 +17,7 @@ const mock = vi.hoisted(() => {
     logout: vi.fn(),
   }
   const platform = {
-    feedback: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    feedback: { success: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     apiClient: { call: vi.fn(() => Promise.resolve({})) },
     hostBridge: { uploadFile: vi.fn(() => Promise.resolve({ path: '', url: '' })) },
   }

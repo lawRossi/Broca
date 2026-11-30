@@ -34,7 +34,7 @@ export function createWebviewPlatform(): PlatformContext {
     realtime: createRealtime(messenger),
     hostBridge: createHostBridge(messenger),
     storage: createStorage(),
-    feedback: createFeedback(messenger),
+    feedback: createFeedback(),
     // Capability declaration lives in ./capabilities (asserted by the vscode tests).
     capabilities: createWebviewCapabilities(),
   }

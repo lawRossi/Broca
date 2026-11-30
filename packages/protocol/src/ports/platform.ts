@@ -11,6 +11,8 @@ export interface StoragePort {
 }
 
 export interface FeedbackPort {
+  /** 成功提示（两端均为应用内 toast，由各平台 adapter 映射到 @broca/ui）。 */
+  success(message: string): void
   info(message: string): void
   warn(message: string): void
   error(message: string): void

@@ -86,6 +86,32 @@ describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
   })
 })
 
+describe('Agent 配置保存统一走共享绑定层', () => {
+  const app = read('src/webview/src/App.vue')
+  const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
+  const shell = readRepo('packages/features/src/screens/useChatShell.ts')
+  const agentSlice = readRepo('packages/features/src/stores/agentSlice.ts')
+
+  it('Web 与 VS Code 的弹窗都把保存交给同一个 shell.saveAgentConfig', () => {
+    // 用可 await 的 prop 而不是 emit：VS Code 的 v-if 会在 emit 后立刻卸载弹窗。
+    expect(flat(app)).toContain(':save-handler="shell.saveAgentConfig"')
+    expect(flat(webChat)).toContain(':save-handler="shell.saveAgentConfig"')
+    expect(app).not.toMatch(/@save="shell\.saveAgentConfig"/)
+    expect(webChat).not.toMatch(/@save="shell\.saveAgentConfig"/)
+    expect(app).not.toMatch(/updateAgentConfig/)
+    expect(webChat).not.toMatch(/updateAgentConfig/)
+  })
+
+  it('请求与成功反馈只有共享 store 一份实现（无平台分支）', () => {
+    expect(shell).toMatch(/async function saveAgentConfig\(/)
+    expect(shell).toMatch(/await agentStore\.saveAgentConfig\(/)
+    expect(agentSlice).toMatch(/await ctx\.apiClient\.call\('updateAgentConfig'/)
+    expect(agentSlice).toContain("ctx.feedback.success('配置已保存')")
+    expect(agentSlice).not.toMatch(/platform ===/)
+    expect(agentSlice).not.toMatch(/vscode|isWeb|browser/)
+  })
+})
+
 describe('VS Code entry wiring for attachment display URLs', () => {
   const main = read('src/webview/src/main.ts')
 

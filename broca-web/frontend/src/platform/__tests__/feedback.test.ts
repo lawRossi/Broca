@@ -26,6 +26,11 @@ describe('webFeedback', () => {
     expect(toast.error).toHaveBeenCalledWith('失败')
   })
 
+  it('success maps to toast.success', () => {
+    webFeedback.success('配置已保存')
+    expect(toast.success).toHaveBeenCalledWith('配置已保存')
+  })
+
   it('confirm uses the shared dialog title and returns the answer', async () => {
     await expect(webFeedback.confirm('删除该会话？')).resolves.toBe(true)
     expect(confirmFn).toHaveBeenCalledWith('删除该会话？', '确认')

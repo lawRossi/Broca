@@ -352,7 +352,7 @@ async function removeSession(sessionId: string): Promise<void> {
           :agent-id="shell.agentConfigId"
           :agent-name="shell.agentConfigName"
           @update:visible="agentConfigVisible = $event"
-          @save="shell.saveAgentConfig"
+          :save-handler="shell.saveAgentConfig"
         />
         <SessionDrawerScreen
           :visible="drawerOpen"

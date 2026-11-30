@@ -4,8 +4,9 @@
  * 三者共用一个 envelope messenger（`messenger.ts` 已有 C02 并发用例）。这里用假
  * messenger 顶替宿主，覆盖 web-only 拒绝、信封解包、legacy 适配与引用计数订阅。
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProtocolError, type PushEnvelope, type ResponseEnvelope } from '@broca/protocol'
+import { toastItems } from '@broca/ui'
 
 const { createApiClient, uplinkChannelFor } = await import('./apiClient')
 const { createFeedback } = await import('./feedback')
@@ -118,23 +119,26 @@ describe('webview apiClient', () => {
 })
 
 describe('webview feedback', () => {
-  it('posts showMessage with the matching level', () => {
-    const messenger = createFakeMessenger()
-    const feedback = createFeedback(messenger as never)
+  afterEach(() => {
+    toastItems.splice(0)
+  })
+
+  it('posts every level to the in-app toast host (no legacy uplink)', () => {
+    toastItems.splice(0)
+    const feedback = createFeedback()
 
     feedback.info('已保存')
     feedback.warn('注意')
     feedback.error('失败')
-    expect(messenger.posted).toEqual([
-      ['showMessage', { level: 'info', message: '已保存' }],
-      ['showMessage', { level: 'warn', message: '注意' }],
-      ['showMessage', { level: 'error', message: '失败' }],
+    expect(toastItems.map((item) => [item.type, item.message])).toEqual([
+      ['info', '已保存'],
+      ['warning', '注意'],
+      ['error', '失败'],
     ])
   })
 
   it('confirm defers to window.confirm and defaults to false when absent', async () => {
-    const messenger = createFakeMessenger()
-    const feedback = createFeedback(messenger as never)
+    const feedback = createFeedback()
 
     const confirmFn = vi.fn(() => true)
     vi.stubGlobal('confirm', confirmFn)
@@ -155,7 +159,7 @@ describe('webview feedback', () => {
     const native = vi.fn(() => true)
     vi.stubGlobal('confirm', native)
 
-    const feedback = createFeedback(createFakeMessenger() as never)
+    const feedback = createFeedback()
     const pending = feedback.confirm('确定要删除会话「s-1」吗？')
     expect(native).not.toHaveBeenCalled()
     expect(confirmRequests).toHaveLength(1)

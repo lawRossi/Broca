@@ -1,8 +1,6 @@
-/** Task 3.5b — webview feedback: confirm goes through the extension host capability. */
-import { confirm as confirmDialog } from '@broca/ui'
+/** VS Code webview feedback: all notifications stay in the webview via @broca/ui. */
+import { confirm as confirmDialog, toast } from '@broca/ui'
 import type { FeedbackPort } from '@broca/protocol'
-import { getMessenger } from './messenger'
-import type { Messenger } from './messenger'
 
 /**
  * 是否运行在 VS Code webview 里（webview 沙箱注入了 `acquireVsCodeApi`）。
@@ -15,17 +13,18 @@ function inWebview(): boolean {
   return typeof (globalThis as { acquireVsCodeApi?: unknown }).acquireVsCodeApi === 'function'
 }
 
-export function createFeedback(messenger: Messenger = getMessenger()): FeedbackPort {
-  const notify = (level: string, message: string) => {
-    messenger.postLegacy('showMessage', { level, message })
-  }
+/**
+ * 所有级别都直接调用应用内 toast。早期版本把提示发到 legacy
+ * `postLegacy('showMessage')`，但扩展宿主从来没有对应 case —— 保存失败等提示
+ * 会静默丢失。反馈是纯前端关注点，不再经过 messenger。
+ */
+export function createFeedback(): FeedbackPort {
   return {
-    info: (message) => notify('info', message),
-    warn: (message) => notify('warn', message),
-    error: (message) => notify('error', message),
+    success: (message) => toast.success(message),
+    info: (message) => toast.info(message),
+    warn: (message) => toast.warning(message),
+    error: (message) => toast.error(message),
     async confirm(message) {
-      // webview 里用内置对话框（App / CrewApp / ConfigApp 都挂了 `UiConfirmHost`）：
-      // 沙箱会吞掉 `window.confirm`，删除会话、删除任务这类确认必须要能真正弹出来。
       if (inWebview()) return await confirmDialog(message, '确认')
       const native = globalThis.confirm
       return typeof native === 'function' ? native(message) : false

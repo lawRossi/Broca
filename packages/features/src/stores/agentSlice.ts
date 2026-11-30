@@ -180,18 +180,26 @@ export function createAgentSlice(): AgentSlice {
     configContent: Record<string, unknown>,
   ): Promise<boolean> {
     try {
+      // Vue 的 ref/reactive 会把嵌套对象包成 Proxy：Web 端 JSON 序列化无感，但 VS Code
+      // webview 的 postMessage 用结构化克隆，Proxy 会直接抛 DataCloneError（用户报过
+      // 「保存配置失败: ... could not be cloned」）。配置内容本就是 JSON，发送前统一
+      // 拍平成纯对象；两端共用这一条保存路径，缓存也只存拍平后的值。
+      const config = JSON.parse(JSON.stringify(configContent)) as Record<string, unknown>
       await ctx.apiClient.call('updateAgentConfig', {
         session_id: id,
         agent_id: agentId,
-        config_content: configContent,
+        config_content: config,
       })
       const key = `${id}_${agentId}`
       const cached = agentConfigs.value.get(key)
-      if (cached) agentConfigs.value.set(key, { ...cached, config_content: configContent })
+      if (cached) agentConfigs.value.set(key, { ...cached, config_content: config })
       selectedAgentConfig.value = {
         ...(selectedAgentConfig.value ?? ({} as AgentConfig)),
-        config_content: configContent,
+        config_content: config,
       }
+      // Web 与 VS Code 共用这条保存路径，成功提示也只在这里发一次：两端
+      // 的 feedback adapter 都把它映射成应用内 toast。
+      ctx.feedback.success('配置已保存')
       return true
     } catch (err) {
       ctx.feedback.error(`保存配置失败: ${errorText(err)}`)

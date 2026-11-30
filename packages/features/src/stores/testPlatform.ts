@@ -80,6 +80,7 @@ export function createTestPlatform(): TestPlatform {
     },
     storage,
     feedback: {
+      success() {},
       info() {},
       warn() {},
       error() {},

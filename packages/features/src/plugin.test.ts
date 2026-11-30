@@ -14,7 +14,7 @@ function platform(): PlatformContext {
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
-    feedback: { info() {}, warn() {}, error() {}, confirm: async () => true },
+    feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
     capabilities: {} as PlatformContext['capabilities'],
   }
 }

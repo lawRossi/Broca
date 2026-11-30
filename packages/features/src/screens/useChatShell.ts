@@ -144,7 +144,11 @@ export interface ChatShellBinding {
   openSearch: () => void
   openAgentConfig: (agentId: string) => void
   closeAgentConfig: () => void
-  saveAgentConfig: (payload: { sessionId: string; agentId: string; config: Record<string, unknown> }) => Promise<void>
+  saveAgentConfig: (payload: {
+    sessionId: string
+    agentId: string
+    config: Record<string, unknown>
+  }) => Promise<boolean>
   respondPermission: (granted: boolean, sessionAction?: string) => void
   respondUserAnswer: (answer: string) => void
   sendWithFiles: (payload: { text: string; files: readonly UploadedFileData[] }) => void
@@ -230,14 +234,16 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
   /**
    * Agent 配置保存：统一走 store（`agentStore.saveAgentConfig` 会更新缓存并给出
    * 失败提示）。Web 端此前直接 `apiClient.call('updateAgentConfig')`，缓存不更新、
-   * 失败无提示 —— 与 VS Code 行为不一致。对话框成功后自己关闭。
+   * 失败无提示 —— 与 VS Code 行为不一致。返回是否成功，供共享弹窗决定何时关闭：
+   * VS Code 外壳用 `v-if` 挂载弹窗，保存事件刚发出就关闭会把异步请求连带卸载，
+   * 必须等这次调用落定。
    */
   async function saveAgentConfig(payload: {
     sessionId: string
     agentId: string
     config: Record<string, unknown>
-  }): Promise<void> {
-    await agentStore.saveAgentConfig(payload.sessionId, payload.agentId, payload.config)
+  }): Promise<boolean> {
+    return await agentStore.saveAgentConfig(payload.sessionId, payload.agentId, payload.config)
   }
 
   /**

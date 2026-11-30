@@ -15,6 +15,9 @@ function muted(): boolean {
 }
 
 export const webFeedback: FeedbackPort = {
+  success(message) {
+    if (!muted()) toast.success(message)
+  },
   info(message) {
     if (!muted()) toast.info(message)
   },
