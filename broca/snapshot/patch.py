@@ -175,7 +175,10 @@ class PatchCalculator:
             cmd = ["diff-tree", "--no-commit-id", "-r", "-p", "-U3", from_hash, to_hash]
             if file_paths:
                 cmd.extend(["--", *file_paths])
-            return await self.git_manager._run_git_command(*cmd)
+            # 纯读对象库：不读写 index、不移动 refs，无需快照文件锁。
+            # 走 run_read_command 而不是 _run_git_command，避免一次文件 diff 请求
+            # 排在同 workspace 的快照写入后面，并阻塞调用方的事件循环。
+            return await self.git_manager.run_read_command(*cmd)
         except git.GitCommandError as e:
             raise e
 

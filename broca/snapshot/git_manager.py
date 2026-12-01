@@ -495,6 +495,23 @@ class GitManager:
             if not already_locked:
                 self._lock.release()
 
+    async def run_read_command(self, *args, **kwargs) -> str:
+        """执行**纯读** Git 命令，全程不获取快照文件锁。
+
+        只读命令（``diff-tree`` / ``cat-file`` / ``ls-tree`` …）只从对象库读取
+        已有对象，既不读写 index，也不移动 refs，因此不需要跨进程互斥：
+        git 写对象是「写临时文件 + rename」的原子操作，读者不可能看到半写状态。
+
+        反之，加锁的代价很大——``FileLock.acquire`` 是阻塞式 ``flock``（无超时），
+        而调用方常常就运行在事件循环线程上（例如 Web 后端计算文件 diff）。
+        一旦同 workspace 的 runner 子进程正在快照写入，读请求不仅会排在写入后面，
+        还会把整个事件循环冻住。
+
+        需要读写 index 的命令**不要**走这里，例如 ``PatchCalculator._get_changed_files``
+        会 ``read-tree`` + ``reset --mixed`` 改写共享 index，必须持锁。
+        """
+        return await self._run_git_command_no_lock(*args, **kwargs)
+
     async def _run_git_command_no_lock(
         self, *args, input_data: Optional[bytes] = None, **kwargs
     ) -> str:
