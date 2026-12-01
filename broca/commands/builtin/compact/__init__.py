@@ -3,6 +3,9 @@ Compact Command
 
 Manually triggers context compression for the current agent:
 - Attempt session memory truncation (if session memory is available and aligned)
+- Rewrites ``Agent.last_context_length`` with the post-compaction **estimate**
+  (there is no LLM round-trip here, so no real token count is available) so the
+  sidebar 「上下文」 counter drops immediately instead of showing the stale value
 
 Unlike the automatic compression (which waits for token thresholds), /compact forces
 compression regardless of current token count. This is useful when:
@@ -13,9 +16,39 @@ compression regardless of current token count. This is useful when:
 from typing import Optional
 
 from broca.commands.base import CommandContext, CommandResult, LocalCommand
+from broca.commands.context_counter import set_agent_context_length
 from broca.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+
+def _estimate_context_tokens(compressor, context) -> Optional[int]:
+    """用压缩器的估算器算出压缩后 context 的 token 数。
+
+    估算器属于 ``ContextCompressor`` 契约的一部分，但缺失/实现异常时不应
+    让 ``/compact`` 整体失败，因此这里做防御式调用。
+    """
+    estimator = getattr(compressor, "estimate_context_tokens", None)
+    if not callable(estimator):
+        logger.warning(
+            "Compressor %s has no estimate_context_tokens; "
+            "context counter left unchanged",
+            type(compressor).__name__,
+        )
+        return None
+    try:
+        value = estimator(context)
+    except Exception as e:
+        logger.warning(f"Failed to estimate context tokens for compact: {e}")
+        return None
+    if isinstance(value, bool) or not isinstance(value, int):
+        logger.warning(
+            "estimate_context_tokens returned non-int %r; "
+            "context counter left unchanged",
+            value,
+        )
+        return None
+    return max(0, value)
 
 
 class CompactCommand(LocalCommand):
@@ -67,6 +100,18 @@ class CompactCommand(LocalCommand):
             )
 
             # ================================================================
+            # Refresh the context counter with the post-compaction estimate
+            # ================================================================
+            # 压缩发生在 LLM 调用之外，没有真实 token 数可用，所以用估算值覆盖
+            # ``Agent.last_context_length``，让侧栏「上下文」立刻反映压缩结果。
+            estimated_tokens = _estimate_context_tokens(compressor, context)
+            counter_updated = False
+            if estimated_tokens is not None:
+                counter_updated = await set_agent_context_length(
+                    agent, estimated_tokens
+                )
+
+            # ================================================================
             # Build result message
             # ================================================================
             parts = [f"Context compression completed for agent: **{agent_name}**"]
@@ -80,6 +125,12 @@ class CompactCommand(LocalCommand):
                 parts.append(
                     "ℹ️ Session memory truncation not applicable "
                     "(session memory unavailable, empty, or index misaligned)"
+                )
+
+            if estimated_tokens is not None:
+                parts.append(
+                    f"📄 Context counter updated to **{estimated_tokens}** tokens "
+                    f"(estimated)"
                 )
 
             result_text = "\n".join(parts)
@@ -98,7 +149,8 @@ class CompactCommand(LocalCommand):
                 )
 
             logger.info(
-                f"Compact command: truncated={stats.truncated_count} "
+                f"Compact command: truncated={stats.truncated_count}, "
+                f"context_length={estimated_tokens} (persisted={counter_updated}) "
                 f"for agent {agent.agent_id}"
             )
 

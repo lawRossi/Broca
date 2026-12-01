@@ -9,6 +9,11 @@
 #   5. 检测 nginx 情况，配置前端部署方式
 #   6. 创建 supervisor 配置，管理后端/前端进程
 #   7. 创建日志与运行目录，完成安装
+#
+# 可选环境变量（默认都不开）：
+#   BROCA_INSTALL_FEISHU=true   额外安装 broca-web/backend 的 feishu extra（lark-oapi），
+#                               用于飞书桥接扩展 extensions/feishu-bridge。
+#                               默认不装：装不上也不影响后端启动，扩展会优雅降级。
 # ============================================================================
 
 set -euo pipefail
@@ -460,13 +465,27 @@ PIP_OUTPUT=$($BROCA_PIP install supervisor 2>&1) || {
 echo "$PIP_OUTPUT" | { grep -v -E "^$|Requirement already" || true; }
 
 # 安装后端（broca-web/backend）依赖到虚拟环境
+#
+# 可选 extra：feishu（= lark-oapi，飞书桥接扩展用）。
+# 声明在 broca-web/backend/pyproject.toml 的 [project.optional-dependencies]，
+# **默认不装**（保持安装轻量）；装不上也不影响后端启动 —— 扩展的 startup()
+# 会优雅降级，/api/feishu-bridge/status 的 reason 里说明缺依赖。
+# 需要时用 BROCA_INSTALL_FEISHU=true 重跑安装脚本，或事后手动装。
+BACKEND_REQ="$PROJECT_ROOT/broca-web/backend"
+if [[ "${BROCA_INSTALL_FEISHU:-false}" == "true" ]]; then
+    BACKEND_REQ="$PROJECT_ROOT/broca-web/backend[feishu]"
+    info "已启用 feishu extra（lark-oapi），飞书桥接扩展可用"
+fi
 info "安装后端依赖..."
-if PIP_OUTPUT=$($BROCA_PIP install "$PROJECT_ROOT/broca-web/backend" 2>&1); then
+if PIP_OUTPUT=$($BROCA_PIP install "$BACKEND_REQ" 2>&1); then
     echo "$PIP_OUTPUT" | { grep -v -E "^$|Requirement already|poetry.core" || true; }
     info "后端依赖安装完成"
 else
     echo "$PIP_OUTPUT" | tail -10
-    warn "后端依赖安装失败，可之后手动执行: $BROCA_PIP install $PROJECT_ROOT/broca-web/backend"
+    warn "后端依赖安装失败，可之后手动执行: $BROCA_PIP install $BACKEND_REQ"
+    if [[ "${BROCA_INSTALL_FEISHU:-false}" == "true" ]]; then
+        warn "feishu extra 装不上不影响后端启动，稍后可单独重试: $BROCA_PIP install 'lark-oapi>=1.4,<2'"
+    fi
 fi
 
 # 将后续所有 $PYTHON 指向（虚拟环境的）Python
@@ -1313,6 +1332,12 @@ else
 fi
 
 echo ""
+if [[ "${BROCA_INSTALL_FEISHU:-false}" != "true" ]]; then
+    echo "  飞书桥接扩展（extensions/feishu-bridge）默认未启用：可选依赖 lark-oapi 未安装"
+    echo "    需要时：  $BROCA_PIP install 'lark-oapi>=1.4,<2'   # 装完 ≤30s 自动连上，无需重启"
+    echo "    重装启用：BROCA_INSTALL_FEISHU=true broca service install"
+    echo ""
+fi
 echo "  如需手动激活虚拟环境:"
 echo "    source $BROCA_VENV/bin/activate"
 echo ""

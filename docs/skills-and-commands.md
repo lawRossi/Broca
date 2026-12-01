@@ -148,10 +148,10 @@ class HelpCommand(LocalCommand):
 | `/abort` | local | 中止当前 Agent 执行（隐藏，不显示在补全中） |
 | `/undo` | local | 撤销上一步操作（隐藏） |
 | `/redo` | local | 重做上一次撤销的操作（隐藏） |
-| `/compact` | local | 手动触发上下文压缩（无需等待自动阈值） |
-| `/clear-context` | local | 清除指定 Agent 的上下文并清理会话记忆 |
-| `/clear-all-context` | local | 清除会话中所有 Agent 的上下文 |
-| `/clear-history` | local | 清除会话中所有 Agent 的消息历史 |
+| `/compact` | local | 手动触发上下文压缩（无需等待自动阈值）；压缩后用估算值刷新「上下文」计数 |
+| `/clear-context` | local | 清除指定 Agent 的上下文并清理会话记忆；「上下文」计数置 0 |
+| `/clear-all-context` | local | 清除会话中所有 Agent 的上下文；所有 Agent 的「上下文」计数置 0 |
+| `/clear-history` | local | 清除会话中所有 Agent 的消息历史；所有 Agent 的「上下文」计数置 0 |
 | `/remember [hint]` | local | 手动触发持久化记忆提取，可带关注点提示 |
 | `/plan` | prompt | 根据用户目标制定进化计划并形成文档，不执行 |
 | `/init` | prompt | 初始化项目，扫描工作区并生成 `.agents/AGENTS.md` 概要 |

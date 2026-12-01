@@ -22,15 +22,22 @@ Socket.IO 地址全部硬编码在源码里，只能在终端手工 `python feis
 
 ## 1. 安装可选依赖
 
-`lark-oapi` 是**可选依赖**，不在后端主依赖里（装不上时后端必须照常启动）：
+`lark-oapi` 是**可选依赖**，不在后端主依赖里（装不上时后端必须照常启动）。
+它已在 `broca-web/backend/pyproject.toml` 声明为 extra、并已锁进 `poetry.lock`：
 
 ```bash
+# 开发环境（仓库内）
 cd broca-web/backend && poetry install --extras feishu
-# 或： pip install 'lark-oapi>=1.4,<2'
+
+# 生产环境（~/.broca/venv，`broca service install` 装出来的那个）
+BROCA_INSTALL_FEISHU=true broca service install
+# 或者只补这一条（最快，装完 ≤30s 扩展自动连上，不用重启后端）：
+~/.broca/venv/bin/pip install 'lark-oapi>=1.4,<2'
 ```
 
-未安装时扩展仍然可被发现、`/api/feishu-bridge/status` 仍可达，只是 `configured:false`
-并在 `reason` 里说明原因。
+> `install.sh` **默认不装**这个 extra（保持安装轻量）；不装时扩展仍然可被发现、
+> `/api/feishu-bridge/status` 仍可达，只是 `running:false`，并在 `reason` 里说明
+> 「缺少可选依赖 lark-oapi」。装好后守护逻辑每 30s 重试一次，会**自愈**，无需重启。
 
 ## 2. 填配置
 

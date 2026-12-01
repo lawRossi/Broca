@@ -5,11 +5,14 @@ Clears **all agents'** history in the same session by:
 1. Marking ALL messages and turns (across all agents) as reverted=True in database
 2. Clearing session memory (shared across agents in the session)
 3. Rebuilding context for ALL agents in the session via build_history_from_session
+4. Resetting ``Agent.last_context_length`` to 0 for every agent of the session
+   (in-memory agents + DB rows) so the sidebar counters reflect the empty context
 """
 
 from typing import List, Optional
 
 from broca.commands.base import CommandContext, CommandResult, LocalCommand
+from broca.commands.context_counter import set_session_agents_context_length
 from broca.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -81,6 +84,7 @@ class ClearHistoryCommand(LocalCommand):
             # AgentFactory._session_agents[session_id] maps agent_name -> Agent,
             # covering all agents (main, sub, explorer, custom, etc.) in this session.
             rebuilt_agents: List[str] = []
+            live_agents: List = []
             try:
                 from broca.components import ComponentRegistry
                 from broca.components.agent_factory import (
@@ -90,6 +94,7 @@ class ClearHistoryCommand(LocalCommand):
                 factory = ComponentRegistry.get_instance().get(AgentFactoryABC)
                 session_agents_map = factory._session_agents.get(session_id, {})
                 all_agents = list(session_agents_map.values())
+                live_agents = all_agents
 
                 for a in all_agents:
                     try:
@@ -118,9 +123,26 @@ class ClearHistoryCommand(LocalCommand):
                     agent.agent_id, rebuild_system_prompt=True
                 )
                 rebuilt_agents.append(agent.agent_id)
+                live_agents = [agent]
 
             # ================================================================
-            # 4b. Clear the entire session's media cache (all agents)
+            # 4b. Reset the context counter to 0 for every agent (memory + DB)
+            # ================================================================
+            reset_agents = await set_session_agents_context_length(
+                session_manager,
+                session_id,
+                0,
+                live_agents=live_agents,
+            )
+            logger.info(
+                "Reset last_context_length to 0 for %d agent(s) in session %s "
+                "after clear_history",
+                len(reset_agents),
+                session_id,
+            )
+
+            # ================================================================
+            # 4c. Clear the entire session's media cache (all agents)
             # ================================================================
             try:
                 from broca.media.cache import MediaCache
@@ -153,6 +175,9 @@ class ClearHistoryCommand(LocalCommand):
                 parts.append("Session memory cleared")
             parts.append(
                 f"Context rebuilt for {len(rebuilt_agents)} agent(s)"
+            )
+            parts.append(
+                f"Context counter reset to 0 for {len(reset_agents)} agent(s)"
             )
 
             return CommandResult(

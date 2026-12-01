@@ -508,7 +508,7 @@ pnpm --filter @broca/ext-my-thing build && pnpm build:extensions
 | `package.json` | `"build": "node -e \"\""`（no-op）。`build:extensions` 会为**每个**扩展目录跑 `pnpm --filter @broca/ext-<id> build`，没有 no-op 就会构建失败。 |
 | `src/` | **不建**。根 `vitest.config.ts` 只给「有 `extension.json` **且**有 `src/` 子目录」的扩展生成 `ext-<id>` project —— 否则会凭空多出一个零用例 project，让 `pnpm test:all` 因 "no test files found" 变红。 |
 | `hosts` | 写 `["web"]` 之类，按实际支持的宿主来；纯后端扩展通常只关心 `web`。 |
-| 可选依赖 | 用 `[project.optional-dependencies]` 声明（如 `feishu = ["lark-oapi>=1.4,<2"]`），安装方式 `poetry install --extras feishu`；**不要写进主依赖** —— 装不上时后端必须照常启动（见 §6.1 的顶层 import 告警）。 |
+| 可选依赖 | 用 `[project.optional-dependencies]` 声明（如 `feishu = ["lark-oapi>=1.4,<2"]`），开发环境 `poetry install --extras feishu`、生产环境 `BROCA_INSTALL_FEISHU=true broca service install`（`scripts/install.sh` 默认不装 extra，保持安装轻量）；**不要写进主依赖** —— 装不上时后端必须照常启动（见 §6.1 的顶层 import 告警）。改了 extra 后记得 `poetry lock`，否则 `poetry install --extras` 会因 lock 过期直接失败。 |
 | 测试 | `pytest.importorskip("<可选依赖>")` 放在测试文件顶部：没装时 skip 而不是 error。 |
 | 配置 | 用 `load_extension_config`（§6.2），不要往 `configs.json` 里加字段。 |
 

@@ -5,6 +5,8 @@ Clears **all agents'** context in the same session by:
 1. Marking ALL messages (across all agents) as compressed (is_expired=True, is_truncated=True)
 2. Clearing session memory (shared across agents in the session)
 3. Rebuilding context for ALL agents via build_history_from_session
+4. Resetting ``Agent.last_context_length`` to 0 for every agent of the session
+   (in-memory agents + DB rows) so the sidebar counters reflect the empty context
 
 Use /clear_context to clear context for a single agent.
 """
@@ -12,6 +14,7 @@ Use /clear_context to clear context for a single agent.
 from typing import List, Optional
 
 from broca.commands.base import CommandContext, CommandResult, LocalCommand
+from broca.commands.context_counter import set_session_agents_context_length
 from broca.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -74,6 +77,7 @@ class ClearAllContextCommand(LocalCommand):
             # 3. Rebuild context for ALL agents in the session
             # ================================================================
             rebuilt_agents: List[str] = []
+            live_agents: List = []
             try:
                 from broca.components import ComponentRegistry
                 from broca.components.agent_factory import (
@@ -83,6 +87,7 @@ class ClearAllContextCommand(LocalCommand):
                 factory = ComponentRegistry.get_instance().get(AgentFactoryABC)
                 session_agents_map = factory._session_agents.get(session_id, {})
                 all_agents = list(session_agents_map.values())
+                live_agents = all_agents
 
                 for a in all_agents:
                     try:
@@ -101,6 +106,7 @@ class ClearAllContextCommand(LocalCommand):
                         )
             except Exception as e:
                 # Fallback: rebuild only the current agent's context
+                live_agents = [agent]
                 logger.error(
                     "Could not get all agents from AgentFactory (%s), "
                     "rebuilding only current agent's context",
@@ -108,7 +114,23 @@ class ClearAllContextCommand(LocalCommand):
                 )
 
             # ================================================================
-            # 3b. Clear the entire session's media cache (all agents)
+            # 3b. Reset the context counter to 0 for every agent (memory + DB)
+            # ================================================================
+            reset_agents = await set_session_agents_context_length(
+                session_manager,
+                session_id,
+                0,
+                live_agents=live_agents,
+            )
+            logger.info(
+                "Reset last_context_length to 0 for %d agent(s) in session %s "
+                "after clear_all_context",
+                len(reset_agents),
+                session_id,
+            )
+
+            # ================================================================
+            # 3c. Clear the entire session's media cache (all agents)
             # ================================================================
             try:
                 from broca.media.cache import MediaCache
@@ -141,6 +163,9 @@ class ClearAllContextCommand(LocalCommand):
             if cleared_session_memory:
                 parts.append("Session memory cleared")
             parts.append(f"Context rebuilt for {len(rebuilt_agents)} agent(s)")
+            parts.append(
+                f"Context counter reset to 0 for {len(reset_agents)} agent(s)"
+            )
 
             return CommandResult(
                 type="text",

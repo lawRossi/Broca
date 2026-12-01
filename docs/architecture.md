@@ -277,6 +277,7 @@ SocketIOServer 是一个多端通信服务器，支持：
 - **触发阈值**：`compact_config.session_trunc_threshold`（默认 250000）与 `session_trunc_percentage`（默认 0.5，钳制到 `[0.05, 1.0]`），有效阈值取 `min(绝对阈值, LLM context_window × 百分比)`；未配置 context window 时用绝对阈值
 - **唯一门控**：`enable_context_compression`（`AgentConfig` 上，默认 false）；由 `CompressionMemoryHook` 在每步后调用，`/compact` 命令可强制触发。内置 `explorer` agent 默认开启压缩并使用 `sliding_window` 策略，其他 agent 默认使用 `session_memory`
 - 产物：压缩统计 `CompressionStats`（执行器）与 `SessionMemoryState`（`broca/session_memory.py`）
+- **上下文计数同步**：侧栏「上下文」= `Agent.last_context_length`（DB `agent` 表，Web / TUI 每 10s 轮询）。平时由 LLM 调用写入；`/clear_*` 命令把它置 **0**，`/compact` 用 `ContextCompressor.estimate_context_tokens()` 的估算值覆盖（`broca/commands/context_counter.py`），避免侧栏显示压缩前的旧 token 数，也避免下一次 token 门控立刻用陈旧值再次触发压缩
 
 **Session Memory**（会话短期记忆）：
 - 在上下文中注入当前会话的历史摘要

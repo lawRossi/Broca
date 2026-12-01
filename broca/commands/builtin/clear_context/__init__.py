@@ -5,6 +5,8 @@ Clears the **current agent's** context by:
 1. Marking all agent messages as compressed (is_expired=True, is_truncated=True) in database
 2. If enable_context_compression is on, also clears session memory via ContextCompressor
 3. Rebuilds context from scratch via build_history_from_session
+4. Resets ``Agent.last_context_length`` to 0 (memory + DB) so the sidebar
+   「上下文」 counter reflects the now-empty context
 
 Use /clear_all_context to clear context for ALL agents in the session.
 """
@@ -12,6 +14,7 @@ Use /clear_all_context to clear context for ALL agents in the session.
 from typing import Optional
 
 from broca.commands.base import CommandContext, CommandResult, LocalCommand
+from broca.commands.context_counter import set_agent_context_length
 from broca.logging_config import get_logger
 
 logger = get_logger(__name__)
@@ -75,7 +78,16 @@ class ClearContextCommand(LocalCommand):
             )
 
             # ================================================================
-            # 3b. Clear this agent's media materialization cache
+            # 3b. Reset the context counter to 0 (memory + DB)
+            # ================================================================
+            await set_agent_context_length(agent, 0)
+            logger.info(
+                "Reset last_context_length to 0 for agent %s after clear_context",
+                agent.agent_id,
+            )
+
+            # ================================================================
+            # 3c. Clear this agent's media materialization cache
             # ================================================================
             try:
                 from broca.media.cache import MediaCache
@@ -109,6 +121,7 @@ class ClearContextCommand(LocalCommand):
             if cleared_session_memory:
                 parts.append("Session memory cleared")
             parts.append("Context rebuilt")
+            parts.append("Context counter reset to 0")
 
             return CommandResult(
                 type="text",

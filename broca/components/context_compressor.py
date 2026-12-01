@@ -56,6 +56,23 @@ class ContextCompressor(BaseComponent, ABC):
         ...
 
     @abstractmethod
+    def estimate_context_tokens(self, context: "Context") -> int:
+        """Estimate the token count of the current context.
+
+        Used when no real token count is available from an LLM round-trip —
+        most notably by ``/compact``, which rewrites
+        ``Agent.last_context_length`` with the post-compression estimate so
+        the sidebar counter reflects the new context size.
+
+        Args:
+            context: The ``Context`` instance to measure.
+
+        Returns:
+            Estimated token count (heuristic, not provider-exact).
+        """
+        ...
+
+    @abstractmethod
     def clear_compression_state(self) -> None:
         """Clear the compressor's persisted state for the current agent.
 

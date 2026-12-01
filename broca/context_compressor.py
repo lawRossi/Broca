@@ -290,7 +290,15 @@ class DefaultContextCompressor(ContextCompressor):
         return last_ctx + tool_result_tokens
 
     def _estimate_context_tokens(self, context) -> int:
-        """估算 context 的总 token 数 (~3 chars/token)."""
+        """向后兼容别名，见 :meth:`estimate_context_tokens`。"""
+        return self.estimate_context_tokens(context)
+
+    def estimate_context_tokens(self, context) -> int:
+        """估算 context 的总 token 数（公开接口，~3 chars/token）。
+
+        公开是因为 ``/compact`` 在压缩后没有 LLM 返回的真实 token 数，
+        需要用它刷新 ``Agent.last_context_length``。
+        """
         total_chars = 0
         for msg in context.history:
             if isinstance(msg, dict):
