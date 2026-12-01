@@ -165,7 +165,8 @@ const currentToolText = computed(() => props.turn.currentTool || '')
  * 会误导（摘要其余三行都是累计值），又会在摘要折叠/换行时和统计数字混在一起。
  *
  * 仍然按工具名收窄：`currentFilePath` 只在文件类工具的分支里被写，切到别的工具时
- * 不会被清空 —— 不判断工具名就会把上一次的文件路径挂在 `bash` 后面。
+ * 不会被清空 —— 不判断工具名就会把上一次的文件路径挂在 `bash` 后面。此外路径只接受
+ * 当前代表调用（`currentToolCallId`）的参数，同轮其他文件调用不会覆盖它。
  */
 const showCurrentFilePath = computed(
   () =>

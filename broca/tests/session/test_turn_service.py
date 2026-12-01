@@ -703,3 +703,45 @@ class TestTurnPageSummaries:
         finally:
             for tid in twenty_ids:
                 await turn_svc.delete(tid)
+
+
+def test_current_file_path_comes_from_first_tool_call_only():
+    """历史摘要的 current_file_path 必须属于「当前调用」（本轮第一条 TOOL_CALL）。
+
+    回归：一轮内 write_file 之后又有 read_file/write_file 时，旧逻辑取最后一条带
+    path 的文件调用，导致简洁模式 TurnCard 显示的 write_file 路径属于别的调用。
+    """
+    from types import SimpleNamespace
+
+    from broca.session.service import _apply_content_messages, _empty_turn_stats
+
+    def tool_call(message_id: str, tool_name: str, path: str):
+        return SimpleNamespace(
+            message_id=message_id,
+            message_type=MessageType.TOOL_CALL,
+            data={
+                "tool_name": tool_name,
+                "arguments": json.dumps({"path": path}),
+            },
+        )
+
+    stats = _empty_turn_stats()
+    _apply_content_messages(
+        stats,
+        [
+            tool_call("m1", "write_file", "/repo/a.py"),
+            tool_call("m2", "read_file", "/repo/b.py"),
+            tool_call("m3", "write_file", "/repo/c.py"),
+        ],
+    )
+    assert stats["current_file_path"] == "/repo/a.py"
+
+    stats = _empty_turn_stats()
+    _apply_content_messages(
+        stats,
+        [
+            tool_call("m1", "bash", "/repo/not-a-file-tool"),
+            tool_call("m2", "write_file", "/repo/a.py"),
+        ],
+    )
+    assert stats["current_file_path"] is None

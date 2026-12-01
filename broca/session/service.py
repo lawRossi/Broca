@@ -286,6 +286,9 @@ def _apply_content_messages(stats: Dict[str, Any], messages: List[Message]) -> N
     本函数逐行照搬历史 get_turn_stats 中的 Python 解析逻辑，供单 turn 与整页
     批量摘要共用，确保两者逐字段等价。
     """
+    # 「当前调用」以本轮第一条 TOOL_CALL 为代表：路径只能来自这一条，
+    # 否则同轮并行/连续的文件工具会让历史快照挂上别的调用的路径。
+    seen_tool_call = False
     for m in messages:
         if m.message_type == MessageType.USER_MESSAGE:
             # Skip tool-injected internal messages (e.g., read_image)
@@ -330,7 +333,9 @@ def _apply_content_messages(stats: Dict[str, Any], messages: List[Message]) -> N
 
         elif m.message_type == MessageType.TOOL_CALL:
             tool_name = m.data.get("tool_name") if m.data else None
-            if tool_name in ("read_file", "edit_file", "write_file"):
+            is_current_call = not seen_tool_call
+            seen_tool_call = True
+            if is_current_call and tool_name in ("read_file", "edit_file", "write_file"):
                 args = m.data.get("arguments")
                 if args:
                     try:

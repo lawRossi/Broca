@@ -76,6 +76,7 @@ class TurnSummary:
     status: str = "active"  # active, thinking, calling_tool, completed, error
     current_tool: str | None = None
     current_file_path: str | None = None
+    current_tool_call_id: str | None = None
     current_todo_list: list[dict[str, Any]] = field(default_factory=list)
     total_duration: float = 0.0
     total_steps: int = 0
@@ -882,7 +883,13 @@ class ChatStore:
             return
 
         # 更新当前工具（仅第一次更新：同 tool_call_id 会收到 preview→actual→result 三次）
+        # 路径只接受代表当前调用的 id，避免同轮其他文件工具的路径串味。
         tool_call_id = data.get("tool_call_id", "")
+        call_id = (
+            tool_call_id
+            if isinstance(tool_call_id, str) and tool_call_id
+            else f"anonymous:{tool_name}"
+        )
         is_first_seen = True
         if tool_call_id:
             seen_ids = self._turn_seen_tool_call_ids.get(turn_id, set())
@@ -894,6 +901,11 @@ class ChatStore:
 
         if is_first_seen:
             turn.current_tool = tool_name
+            if turn.current_tool_call_id != call_id:
+                # 新调用先清掉上一次的路径：预览消息通常不带 arguments，
+                # 不清理就会把旧路径挂到新调用上。
+                turn.current_file_path = None
+            turn.current_tool_call_id = call_id
             # 更新工具调用统计
             found = False
             for stat in turn.tool_call_stats:
@@ -904,8 +916,13 @@ class ChatStore:
             if not found:
                 turn.tool_call_stats.append({"tool_name": tool_name, "count": 1})
 
-        # 提取文件路径
-        if tool_name in ("read_file", "edit_file", "write_file"):
+        # 提取文件路径：仅来自代表当前调用的那条消息（同一 id 的 preview 无参数，
+        # actual 消息带参数时会补上），后续其他文件调用不得覆盖。
+        if turn.current_tool_call_id == call_id and tool_name in (
+            "read_file",
+            "edit_file",
+            "write_file",
+        ):
             args = data.get("arguments", {})
             if isinstance(args, str):
                 try:

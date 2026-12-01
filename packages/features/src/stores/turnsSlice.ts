@@ -37,6 +37,8 @@ export interface TurnSummary {
   status: TurnStatus
   currentTool: string | null
   currentFilePath: string | null
+  /** tool_call this 「当前调用」row represents; path only accepts args from this id. */
+  currentToolCallId?: string | null
   currentTodoList: TodoItem[]
   totalDuration: number
   totalSteps: number
@@ -193,7 +195,13 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     const turn = turnSummaries.value.find((t) => t.turnId === message.turn_id)
     if (!turn) return
     if (message.message_type === 'step_start') turn.totalSteps += 1
-    else turn.currentTool = null
+    else {
+      // 「当前调用」属于上一个 step：工具名、代表调用 id 与路径必须一起清掉，
+      // 否则下一步的预览消息（不带 arguments）会挂上上一步残留的路径。
+      turn.currentTool = null
+      turn.currentToolCallId = null
+      turn.currentFilePath = null
+    }
   }
 
   function updateTurnSummaryOnMessage(message: Message): void {
@@ -215,21 +223,33 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     if (message.message_type === 'tool_call') {
       const toolName = data.tool_name
       if (!toolName) return
-      if (!turn.currentTool) turn.currentTool = toolName
-      const id = data.tool_call_id
+      const rawId = data.tool_call_id
+      // 一轮的「当前调用」以首个 tool_call 为代表；后续并行/连续调用的 path
+      // 不能覆盖它。无 id 的旧消息用工具名做哨兵，避免和别的调用串味。
+      const callId = typeof rawId === 'string' && rawId ? rawId : `anonymous:${toolName}`
       let first = true
-      if (id) {
+      if (rawId && typeof rawId === 'string') {
         const seen = seenToolIds.get(turnId) ?? new Set<string>()
-        first = !seen.has(id)
-        seen.add(id)
+        first = !seen.has(rawId)
+        seen.add(rawId)
         seenToolIds.set(turnId, seen)
+      }
+      if (!turn.currentTool) {
+        turn.currentTool = toolName
+        turn.currentToolCallId = callId
       }
       if (first) {
         const stat = turn.toolCallStats.find((s) => s.toolName === toolName)
         if (stat) stat.count += 1
         else turn.toolCallStats.push({ toolName, count: 1 })
       }
-      if (['read_file', 'edit_file', 'write_file'].includes(toolName) && data.arguments) {
+      // 只有代表当前调用的这条消息才允许写路径；同一 id 的预览→正式消息
+      // 会先后到达，正式消息补上 arguments.path。
+      if (
+        turn.currentToolCallId === callId &&
+        ['read_file', 'edit_file', 'write_file'].includes(toolName) &&
+        data.arguments
+      ) {
         let args: Record<string, unknown> = {}
         try {
           args =
@@ -319,6 +339,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       status: 'active',
       currentTool: null,
       currentFilePath: null,
+      currentToolCallId: null,
       currentTodoList: [],
       totalDuration: 0,
       totalSteps: 0,
@@ -504,6 +525,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
         status: t.status === 'error' ? 'error' : !t.ended_at ? 'active' : 'completed',
         currentTool: null,
         currentFilePath: t.current_file_path,
+        currentToolCallId: null,
         currentTodoList: (t.current_todo_list || []) as TodoItem[],
         totalDuration: t.duration_seconds || 0,
         totalSteps: t.total_steps || 0,

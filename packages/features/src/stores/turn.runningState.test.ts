@@ -171,3 +171,48 @@ describe('turn card live state — reasoning accumulation', () => {
     expect(turn().reasoningContent).toBe('一次')
   })
 })
+
+describe('turn card live state — 当前调用文件路径归属', () => {
+  function tool(id: string, toolName: string, path?: string): Message {
+    return msg('tool_call', {
+      tool_call_id: id,
+      tool_name: toolName,
+      ...(path === undefined ? {} : { arguments: JSON.stringify({ path }) }),
+    })
+  }
+
+  it('一轮内后续文件工具不会覆盖当前调用的路径，同 id 的正式消息能补上预览缺失的路径', async () => {
+    const chat = boot()
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    // write_file 的预览没有 arguments；此时另一文件调用带着自己的 path 先到。
+    ctx.emitEvent(messageEvent.name, tool('tc-a', 'write_file'))
+    ctx.emitEvent(messageEvent.name, tool('tc-b', 'read_file', '/repo/b.ts'))
+    expect(turn().currentTool).toBe('write_file')
+    expect(turn().currentFilePath).toBeNull()
+
+    // 同一 write_file 调用的正式消息到达，才允许写入路径。
+    ctx.emitEvent(messageEvent.name, tool('tc-a', 'write_file', '/repo/a.ts'))
+    expect(turn().currentFilePath).toBe('/repo/a.ts')
+  })
+
+  it('step 切换后新调用的预览不会挂上上一步的路径', async () => {
+    const chat = boot()
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    ctx.emitEvent(messageEvent.name, msg('step_start', { step_id: 's-1' }))
+    ctx.emitEvent(messageEvent.name, tool('tc-a', 'write_file', '/repo/step1.ts'))
+    expect(turn().currentFilePath).toBe('/repo/step1.ts')
+
+    ctx.emitEvent(messageEvent.name, msg('step_end', { step_id: 's-1' }))
+    ctx.emitEvent(messageEvent.name, msg('step_start', { step_id: 's-2' }))
+    ctx.emitEvent(messageEvent.name, tool('tc-c', 'write_file'))
+    expect(turn().currentTool).toBe('write_file')
+    expect(turn().currentFilePath).toBeNull()
+
+    ctx.emitEvent(messageEvent.name, tool('tc-c', 'write_file', '/repo/step2.ts'))
+    expect(turn().currentFilePath).toBe('/repo/step2.ts')
+  })
+})
