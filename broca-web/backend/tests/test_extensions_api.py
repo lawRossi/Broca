@@ -77,9 +77,11 @@ def test_list_extensions_includes_fixture_extension(client):
     assert body["code"] == 200
 
     extensions = body["data"]["extensions"]
-    assert [item["id"] for item in extensions] == [DEMO_ID]
+    # fixtures 根目录里还有 ext-capabilities（Phase 1 平台能力集成 fixture）；
+    # 列表顺序 = 目录名排序，两者都必须被列出（不是"只列 ext-demo"）。
+    assert [item["id"] for item in extensions] == ["ext-capabilities", DEMO_ID]
 
-    item = extensions[0]
+    item = next(entry for entry in extensions if entry["id"] == DEMO_ID)
     assert set(item) == SUMMARY_KEYS
     assert item["name"] == "扩展示例"
     assert item["version"] == "0.1.0"
@@ -104,7 +106,9 @@ def test_put_extension_writes_state_file(client, state_path):
 
     # 管理面不受扩展启停影响：停用后列表仍可读，且如实反映 enabled=false
     listed = client.get("/api/extensions").json()["data"]["extensions"]
-    assert listed[0]["enabled"] is False
+    by_id = {item["id"]: item for item in listed}
+    assert by_id[DEMO_ID]["enabled"] is False
+    assert by_id["ext-capabilities"]["enabled"] is True  # 别的扩展不受影响
 
 
 def test_put_unknown_extension_returns_404_and_does_not_write(client, state_path):

@@ -1,0 +1,14 @@
+{
+  "id": "feishu-bridge",
+  "name": "飞书桥接",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web"],
+  "description": "飞书 WebSocket 长连接 → Broca agent 的单向消息桥接（凭据与 agent_id 全在扩展配置文件里）",
+  "author": "broca",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/feishu-bridge"
+  }
+}

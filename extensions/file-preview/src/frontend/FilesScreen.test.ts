@@ -74,6 +74,36 @@ describe('FilesScreen (migrated)', () => {
     expect(navigation.current.screen).toBe('filePreview')
   })
 
+  /**
+   * 回归：带边界（`basePath` = 会话 workspace）时，面包屑只显示 workspace **以下**的部分。
+   *
+   * `/ws/proj/src` 若照旧渲染 `ws` / `proj`，点一下就是一次越界请求 —— 后端现在会 403，
+   * 用户看到的是「点了面包屑，文件列表空掉 + 报错」。根按钮代表 workspace 本身，用目录名。
+   */
+  it('FilesScreen trims breadcrumbs to the workspace boundary', async () => {
+    const wrapper = mount(FilesScreen, {
+      props: { files: [], currentPath: '/ws/proj/src/lib', basePath: '/ws/proj' },
+      global: { provide: globalProvides() },
+    })
+
+    const crumbs = wrapper.findAll('.broca-files__crumb').map((crumb) => crumb.text())
+    // 根按钮（workspace 名）+ src + lib；祖先 `ws` / `proj` 不再出现
+    expect(crumbs).toEqual(['proj', 'src', 'lib'])
+    expect(wrapper.get('[data-testid="files-crumb-root"]').attributes('title')).toBe('/ws/proj')
+
+    await wrapper.findAll('.broca-files__crumb')[1]!.trigger('click')
+    expect(wrapper.emitted('navigatePath')?.[0]).toEqual(['/ws/proj/src'])
+  })
+
+  it('FilesScreen keeps the full path breadcrumb when there is no boundary', async () => {
+    const wrapper = mount(FilesScreen, {
+      props: { files: [], currentPath: '/ws/proj/src' },
+      global: { provide: globalProvides() },
+    })
+
+    expect(wrapper.findAll('.broca-files__crumb').map((crumb) => crumb.text())).toEqual(['Root', 'ws', 'proj', 'src'])
+  })
+
   it('FilesScreen hides the native picker entry when the capability is missing', () => {
     const wrapper = mount(FilesScreen, {
       props: { files: [] },

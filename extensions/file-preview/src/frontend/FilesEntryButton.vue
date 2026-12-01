@@ -15,12 +15,22 @@
  */
 import { inject } from 'vue'
 import { UiButton } from '@broca/ui'
-import { BrocaNavigationKey } from '@broca/features'
+import { BrocaNavigationKey, useChatStore } from '@broca/features'
 
 const navigation = inject(BrocaNavigationKey, null)
+/**
+ * 当前会话 id：文件浏览页的**默认目录**是会话 workspace，而 workspace 只有后端知道
+ * （`/api/files?path=.&session_id=…` → `Session.workspace`）。不带这个参数时 📂 只能
+ * 落到后端进程 cwd —— 「从聊天页进来不是我正在改的项目」就是这个缺口。
+ *
+ * `urlSessionId` 优先：切换会话的瞬间 `sessionId` 可能还是上一个会话的值。
+ */
+const chat = useChatStore()
 
 function openFiles(): void {
-  navigation?.navigate({ screen: 'files' })
+  const sessionId = chat.urlSessionId || chat.sessionId
+  // 没有会话时发出的 ref 与改造前逐字一致（不多一个 `params: undefined`，可断言可对比）。
+  navigation?.navigate(sessionId ? { screen: 'files', params: { session_id: sessionId } } : { screen: 'files' })
 }
 </script>
 

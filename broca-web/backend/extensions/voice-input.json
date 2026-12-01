@@ -1,0 +1,9 @@
+{
+  "model_dir": "/tmp/broca-smoke-home/.broca/models/asr",
+  "model_name": "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30",
+  "num_threads": 0,
+  "provider": "cpu",
+  "sample_rate": 16000,
+  "decoding_method": "modified_beam_search",
+  "noise_gate_rms": 0.005
+}

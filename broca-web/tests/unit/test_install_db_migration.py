@@ -140,6 +140,46 @@ class TestInstallPs1Migration:
         )
 
 
+class TestInstallersLiteLLMOfflineCostMap:
+    """回归：安装脚本必须在迁移前禁用 LiteLLM 的远程 model cost map 拉取。
+
+    背景：
+        alembic/env.py 导入 ``broca.session.models``，会连带执行
+        ``broca/session/__init__.py`` → ``session_manager.py`` → ``import litellm``。
+        LiteLLM 初始化时默认联网拉 raw.githubusercontent.com 的
+        ``model_prices_and_context_window.json``；网络受限时打 WARNING 并重试，
+        拖慢安装（旧版 3 次约 20s）。项目的 dev.sh / conftest.py / launcher.py
+        都已设置 ``LITELLM_LOCAL_MODEL_COST_MAP``，两个安装脚本不能漏。
+    """
+
+    def test_install_sh_sets_local_cost_map_before_migration(self):
+        text = _read(INSTALL_SH)
+        setup_idx = text.find("export LITELLM_LOCAL_MODEL_COST_MAP=")
+        alembic_idx = text.find("-m alembic")
+        assert setup_idx != -1, "install.sh 没有设置 LITELLM_LOCAL_MODEL_COST_MAP"
+        assert alembic_idx != -1, "install.sh 没有 alembic 迁移"
+        assert setup_idx < alembic_idx, (
+            "设置出现在迁移之后 —— alembic 子进程仍会联网拉取计价表"
+        )
+        # 默认值必须为 true，同时保留用户显式覆盖的能力
+        assert '"${LITELLM_LOCAL_MODEL_COST_MAP:-true}"' in text, (
+            "install.sh 的默认计价表来源不是本地（或不允许显式覆盖）"
+        )
+
+    def test_install_ps1_sets_local_cost_map_before_migration(self):
+        text = _read(INSTALL_PS1)
+        setup_idx = text.find('$env:LITELLM_LOCAL_MODEL_COST_MAP = "true"')
+        alembic_idx = text.find("-m alembic")
+        assert setup_idx != -1, "install.ps1 没有设置 LITELLM_LOCAL_MODEL_COST_MAP"
+        assert alembic_idx != -1, "install.ps1 没有 alembic 迁移"
+        assert setup_idx < alembic_idx, (
+            "设置出现在迁移之后 —— alembic 子进程仍会联网拉取计价表"
+        )
+        assert "if (-not $env:LITELLM_LOCAL_MODEL_COST_MAP)" in text, (
+            "install.ps1 没有保留用户显式覆盖的能力"
+        )
+
+
 class TestGeneratorContract:
     """迁移目标与 .env 里的 SQLITE_DATABASE_PATH 必须同源（同一个公式）。"""
 

@@ -96,6 +96,8 @@ describe('ChatWorkspace', () => {
       data: {
         tool_name: 'ask_user',
         arguments: JSON.stringify({ question: 'Q?', options: [{ name: 'A' }, { name: 'B' }] }),
+        result: 'A - use the first option',
+        status: 'success',
       },
     }
     const todoMsg: Message = {
@@ -134,9 +136,37 @@ describe('ChatWorkspace', () => {
     })
     expect(wrapper.find('.broca-tool-ask').exists()).toBe(true)
     expect(wrapper.find('.broca-tool-ask__question').text()).toContain('Q?')
+    expect(wrapper.find('[data-testid="ask-user-answer"]').text()).toContain('A - use the first option')
     expect(wrapper.findAll('.broca-tool-todo__item')).toHaveLength(2)
     expect(wrapper.find('.broca-tool-diff').exists()).toBe(true)
     expect(wrapper.find('[data-testid="write-file-content"]').text()).toContain('file body')
+  })
+
+  it('only shows the ask_user answer once the tool actually succeeded', () => {
+    const base: Message = {
+      message_id: 't-ask',
+      message_type: 'tool_call',
+      role: 'tool',
+      timestamp: '2025-01-01T00:00:00Z',
+      data: {
+        tool_name: 'ask_user',
+        arguments: JSON.stringify({ question: 'Which one?' }),
+      },
+    }
+    const render = (data: Record<string, unknown>) =>
+      mount(ChatWorkspace, {
+        props: { messages: [{ ...base, data: { ...base.data, ...data } }] },
+        global: { provide: globalProvides() },
+      })
+
+    // Pending: no result yet — the question is still on screen.
+    const pending = render({})
+    expect(pending.find('.broca-tool-ask__question').text()).toContain('Which one?')
+    expect(pending.find('[data-testid="ask-user-answer"]').exists()).toBe(false)
+
+    // Error results ("Question timed out..." / "No answer received...") are not answers.
+    const failed = render({ status: 'error', result: 'Question timed out. No answer received from user.' })
+    expect(failed.find('[data-testid="ask-user-answer"]').exists()).toBe(false)
   })
 
   it('wraps both sidebars in layout panels (2/6/2 shell regression)', () => {

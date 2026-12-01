@@ -77,17 +77,6 @@ export type LLMConfig = Record<string, LLMProviderConfig>
 
 export type LLMWireConfig = Record<string, LLMProviderConfig | LLMDefaultConfig>
 
-/** ASR 语音识别配置（configs.json 中的 asr 分组） */
-
-export interface ASRConfig {
-  /** 模型名称（~/.broca/models/asr/ 下的子目录名） */
-  model_name?: string
-  /** 解码方式: greedy_search | modified_beam_search */
-  decoding_method?: string
-  /** RMS 噪声门控阈值（0 禁用） */
-  noise_gate_rms?: number
-}
-
 /** 文件上传存储配置（configs.json 中的 storage 分组） */
 
 export interface StorageConfig {
@@ -135,7 +124,6 @@ export interface GeneralConfig {
   socket_server_url?: string
   api_server_url?: string
   execution?: ExecutionConfig
-  asr?: ASRConfig
   storage?: StorageConfig
   search?: SearchConfig
 }

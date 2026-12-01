@@ -360,7 +360,8 @@ vi.mock('@broca/features', async () => {
           return chatStore.isMobile
         },
         attachmentAdapter,
-        asrAdapter: platform.hostBridge?.asr,
+        // Phase 3：语音端口不再经绑定层透传（麦克风由 voice-input 扩展的
+        // `AudioInput` token 提供），这里只留附件与草稿。
         draftStorage: platform.storage,
         completionSources: [],
       }

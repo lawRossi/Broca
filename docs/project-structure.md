@@ -177,7 +177,7 @@ Broca/
 │   │   │   ├── models/             # 数据模型
 │   │   │   ├── schemas/            # Pydantic schema
 │   │   │   ├── services/           # 业务服务
-│   │   │   ├── asr/                # 语音识别（ASR）
+│   │   │   ├── extensions/         # 扩展平台（发现/装配/配置）；语音识别已迁到 extensions/voice-input
 │   │   │   ├── utils/              # 工具函数
 │   │   │   └── main.py             # 应用入口
 │   │   ├── alembic/                # 数据库迁移脚本

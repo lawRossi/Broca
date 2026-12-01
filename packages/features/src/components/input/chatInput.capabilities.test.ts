@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { BrocaCapabilitiesKey } from '@broca/ui'
+import { defineComponent, h } from 'vue'
+import { BrocaCapabilitiesKey, BrocaRegistryKey, ComponentRegistry } from '@broca/ui'
 import ChatInput from './ChatInput.vue'
-import type { AsrAdapter, AsrAdapterEvent, AttachmentAdapter } from './attachment.ts'
+import type { AttachmentAdapter } from './attachment.ts'
 import type { StoragePort } from '@broca/protocol'
 
 function memoryStorage(initial: Record<string, unknown> = {}): StoragePort & { data: Map<string, unknown> } {
@@ -21,11 +22,16 @@ function memoryStorage(initial: Record<string, unknown> = {}): StoragePort & { d
   }
 }
 
-function mountInput(props: Record<string, unknown> = {}, hasAudio = true) {
+function mountInput(props: Record<string, unknown> = {}, hasAudio = true, registry?: ComponentRegistry) {
   return mount(ChatInput, {
     props,
     global: {
-      provide: { [BrocaCapabilitiesKey as symbol]: { has: (name: string) => name === 'nativeAudio' && hasAudio } },
+      provide: {
+        [BrocaCapabilitiesKey as symbol]: { has: (name: string) => name === 'nativeAudio' && hasAudio },
+        // Only provided when a case needs a real token; otherwise `ChatInput` falls back
+        // to `defaultRegistry` (empty), which is the honest "no implementation" state.
+        ...(registry ? { [BrocaRegistryKey as symbol]: registry } : {}),
+      },
     },
   })
 }
@@ -173,98 +179,45 @@ describe('shared ChatInput draft recovery', () => {
   })
 })
 
-describe('shared ChatInput voice chain (I15)', () => {
-  function asr(overrides: Partial<AsrAdapter> = {}) {
-    const handlers = new Set<(e: AsrAdapterEvent) => void>()
-    return {
-      supported: true,
-      start: vi.fn().mockResolvedValue(undefined),
-      stop: vi.fn().mockResolvedValue(undefined),
-      onEvent(handler: (e: AsrAdapterEvent) => void) {
-        handlers.add(handler)
-        return () => handlers.delete(handler)
-      },
-      emit(event: AsrAdapterEvent) {
-        for (const handler of [...handlers]) handler(event)
-      },
-      ...overrides,
-    }
-  }
-
-  it('starts/stops via injected ASR and shows partial transcript', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    expect(bridge.start).toHaveBeenCalledOnce()
-
-    // Hosts forward the AsrEventPayload discriminant (`partial`), never `asrEvent`.
-    bridge.emit({ type: 'partial', text: 'hello voice' })
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="voice-status"]').text()).toContain('hello voice'))
-    expect(wrapper.emitted('voice-text')?.[0]).toEqual(['hello voice'])
-    // partial is a preview only — it must not pollute the composer yet.
-    expect(textareaValue(wrapper)).toBe('')
-
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    expect(bridge.stop).toHaveBeenCalledOnce()
-    // Stopping commits the residual partial (main's stopVoiceRecording(true)).
-    expect(textareaValue(wrapper)).toBe('hello voice')
+/**
+ * I15 was rewritten in Phase 3: the voice *chain* (start/stop, partial/final/error
+ * events, unsupported host, host-driven stop) migrated into `extensions/voice-input`
+ * together with the implementation, and is covered there by `AudioInput.test.ts`.
+ *
+ * Core keeps exactly two assertions — it owns the mount point and the text append,
+ * nothing else:
+ * 1. no registered `AudioInput` → no mic, only the `voice-hidden` marker;
+ * 2. a registered one that emits `text` → the composer gets the text.
+ */
+describe('shared ChatInput voice mount point (I15, Phase 3)', () => {
+  const FakeAudioInput = defineComponent({
+    name: 'FakeAudioInput',
+    emits: ['text', 'recording'],
+    setup(_props, { emit }) {
+      return () => h('button', { 'data-testid': 'voice-button', onClick: () => emit('text', '语音文本') })
+    },
   })
 
-  it('appends final transcripts to the composer and clears the preview', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
+  it('renders the mic only when the AudioInput token is registered', async () => {
+    const withoutToken = mountInput()
+    expect(withoutToken.find('[data-testid="voice-button"]').exists()).toBe(false)
+    expect(withoutToken.find('[data-testid="voice-hidden"]').exists()).toBe(true)
 
-    bridge.emit({ type: 'partial', text: '你好' })
-    bridge.emit({ type: 'final', text: '你好' })
-    await vi.waitFor(() => expect(textareaValue(wrapper)).toBe('你好'))
-    expect(wrapper.find('[data-testid="voice-status"]').exists()).toBe(true) // still recording, empty partial
-
-    bridge.emit({ type: 'final', text: '世界' })
-    await vi.waitFor(() => expect(textareaValue(wrapper)).toBe('你好世界'))
-
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    expect(textareaValue(wrapper)).toBe('你好世界')
+    const registry = new ComponentRegistry()
+    registry.register('AudioInput', FakeAudioInput)
+    const withToken = mountInput({}, true, registry)
+    expect(withToken.find('[data-testid="voice-button"]').exists()).toBe(true)
+    expect(withToken.find('[data-testid="voice-hidden"]').exists()).toBe(false)
   })
 
-  it('surfaces ASR errors and leaves the recording state', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
+  it('appends text from the registered implementation into the composer', async () => {
+    const registry = new ComponentRegistry()
+    registry.register('AudioInput', FakeAudioInput)
+    const wrapper = mountInput({}, true, registry)
+
     await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    bridge.emit({ type: 'error', error: 'ASR 连接已断开' })
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="voice-status"]').text()).toContain('ASR 连接已断开'))
-    // Recording stopped: the button is back to its idle title.
-    expect(wrapper.find('[data-testid="voice-button"]').attributes('title')).toBe('点击开始语音输入')
-  })
 
-  it('disables voice when ASR reports unsupported', () => {
-    const wrapper = mountInput({ asr: asr({ supported: false }) })
-    expect(wrapper.find('[data-testid="voice-button"]').attributes('disabled')).toBeDefined()
-  })
-
-  it('disables voice when the host reports no capture capability', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
-    bridge.emit({ type: 'voiceInputSupported', supported: false })
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="voice-button"]').attributes('disabled')).toBeDefined())
-    expect(wrapper.find('[data-testid="voice-button"]').attributes('title')).toContain('不支持语音输入')
-  })
-
-  it('resets recording state when the host stops capturing', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    bridge.emit({ type: 'partial', text: '残句' })
-    bridge.emit({ type: 'voiceInputStopped' })
-    await vi.waitFor(() => expect(wrapper.find('[data-testid="voice-status"]').exists()).toBe(false))
-    expect(textareaValue(wrapper)).toBe('残句')
-  })
-
-  it('stops capture when unmounted mid-recording', async () => {
-    const bridge = asr()
-    const wrapper = mountInput({ asr: bridge })
-    await wrapper.find('[data-testid="voice-button"]').trigger('click')
-    wrapper.unmount()
-    expect(bridge.stop).toHaveBeenCalled()
+    expect(textareaValue(wrapper)).toBe('语音文本')
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['语音文本'])
   })
 })

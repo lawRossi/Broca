@@ -13,6 +13,7 @@ from loguru import logger
 from pydantic import BaseModel
 
 from app.schemas.schemas import ApiResponse
+from app.utils.workspace_scope import is_inside_workspace, session_workspace_dir
 
 router = APIRouter()
 
@@ -34,6 +35,9 @@ class FileListResponse(BaseModel):
 
     current_path: str
     parent_path: str | None = None
+    #: 浏览边界（带 `session_id` 时为会话 workspace）。前端据此把面包屑裁到边界以内 ——
+    #: 否则 `/ws/proj/src` 会渲染出 `ws` / `proj` 这些点一下就 403 的祖先目录。
+    root_path: str | None = None
     files: list[FileItem]
     total: int
 
@@ -60,31 +64,59 @@ class FileCompleteResponse(BaseModel):
 MAX_COMPLETE_ITEMS = 200
 
 
+async def _session_workspace_dir(session_id: str | None) -> Path | None:
+    """`session_id` 对应会话的 workspace 目录；解析不出来返回 `None`。
+
+    实现搬到 `app/utils/workspace_scope.py`（`file-preview` 扩展的 `/files/{info,preview,edit}`
+    要用同一份口径），这里保留薄封装只为不改本文件其余调用点。
+    """
+    return await session_workspace_dir(session_id)
+
+
 @router.get("/files", response_model=ApiResponse)
-async def list_files(path: str = ".") -> ApiResponse:
+async def list_files(path: str | None = None, session_id: str | None = None) -> ApiResponse:
     """获取指定路径的文件列表
 
     Args:
-        path: 要浏览的路径，默认为当前目录
+        path: 要浏览的路径。缺省或 `'.'` 表示「没指定具体目录」——此时带 `session_id`
+            就浏览该会话的 workspace，否则浏览后端 cwd。
+        session_id: 会话 id。既用来给**默认目录**兜底（`'.'` → 会话 workspace），也用来
+            把浏览**限制在该 workspace 内**（403 越界）。
 
     """
+    requested = (path or "").strip() or "."
     try:
+        workspace = await _session_workspace_dir(session_id)
+        # 给了会话却拿不到 workspace：不退回 cwd（那正是「从聊天页进来是服务器目录」的
+        # 老 bug），直接 403 —— 宁可报错，也不要把用户带到一个不属于他的目录里。
+        if session_id and workspace is None:
+            raise HTTPException(status_code=403, detail="会话工作区不可用（会话不存在或目录已删除）")
+
         # 解析路径
-        if path == ".":
-            target_path = Path.cwd()
+        if requested == ".":
+            target_path = workspace or Path.cwd()
         else:
-            target_path = Path(path).expanduser().resolve()
+            target_path = Path(requested).expanduser().resolve()
+
+        # 边界：带 session_id 时只能在会话 workspace 内部浏览（`..` / 软链接都按真实路径判）
+        if workspace is not None and not is_inside_workspace(target_path, workspace):
+            raise HTTPException(status_code=403, detail=f"路径超出会话工作区：{requested}")
 
         # 安全检查：确保路径在允许的范围内
         # 这里可以添加更多的安全检查，比如限制在项目目录内
         if not target_path.exists():
-            raise HTTPException(status_code=404, detail=f"Path not found: {path}")
+            raise HTTPException(status_code=404, detail=f"Path not found: {requested}")
 
         if not target_path.is_dir():
-            raise HTTPException(status_code=400, detail=f"Not a directory: {path}")
+            raise HTTPException(status_code=400, detail=f"Not a directory: {requested}")
 
-        # 获取父目录路径
+        # 获取父目录路径（workspace 根目录不给父目录：前端据此禁用「‹ 返回」，避免
+        # 一步就爬出会话工作区）
         parent_path = str(target_path.parent) if str(target_path.parent) != str(target_path) else None
+        if workspace is not None and target_path.resolve() == workspace:
+            parent_path = None
+        elif parent_path is not None and workspace is not None and not is_inside_workspace(Path(parent_path), workspace):
+            parent_path = None
 
         # 获取文件列表
         files = []
@@ -127,7 +159,11 @@ async def list_files(path: str = ".") -> ApiResponse:
         files.sort(key=lambda x: (not x.is_dir, x.name.lower()))
 
         response_data = FileListResponse(
-            current_path=str(target_path), parent_path=parent_path, files=files, total=len(files)
+            current_path=str(target_path),
+            parent_path=parent_path,
+            root_path=str(workspace) if workspace is not None else None,
+            files=files,
+            total=len(files),
         )
 
         return ApiResponse.success(response_data.dict())
@@ -135,7 +171,7 @@ async def list_files(path: str = ".") -> ApiResponse:
     except HTTPException:
         raise
     except Exception as e:
-        logger.exception(f"Error listing files in {path}")
+        logger.exception(f"Error listing files in {requested}")
         raise HTTPException(status_code=500, detail="Internal server error") from e
 
 

@@ -20,10 +20,17 @@ const props = withDefaults(
     files: readonly FileRow[]
     currentPath?: string
     parentPath?: string
+    /**
+     * 浏览边界（后端 `root_path`，带会话时就是会话 workspace）。
+     *
+     * 面包屑必须裁到边界以内：`/ws/proj/src` 若照旧渲染 `ws` / `proj`，点一下就是一次
+     * 越界 403。边界缺失（没有会话）时保持改造前的「从 `/` 开始」行为。
+     */
+    basePath?: string
     loading?: boolean
     navigation?: NavigationPort | null
   }>(),
-  { currentPath: '.', parentPath: undefined, loading: false, navigation: undefined },
+  { currentPath: '.', parentPath: undefined, basePath: undefined, loading: false, navigation: undefined },
 )
 
 const emit = defineEmits<{
@@ -43,9 +50,18 @@ const filtered = computed(() => {
   return props.files.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
 })
 
-/** Build breadcrumb segments from the absolute current path. */
+/** Build breadcrumb segments from the absolute current path, trimmed to `basePath`. */
 const crumbs = computed(() => {
   const path = props.currentPath || '.'
+  const base = props.basePath && props.basePath !== '/' ? props.basePath.replace(/\/$/, '') : ''
+  if (base && (path === base || path.startsWith(`${base}/`))) {
+    // 边界内：只列 workspace 以下的部分（workspace 本身由最左侧的根按钮代表）
+    return path
+      .slice(base.length)
+      .split('/')
+      .filter(Boolean)
+      .map((part, i, parts) => ({ label: part, path: `${base}/${parts.slice(0, i + 1).join('/')}` }))
+  }
   if (path === '.' || path === '/') return [] as { label: string; path: string }[]
   const isAbs = path.startsWith('/')
   const parts = path.split('/').filter(Boolean)
@@ -56,6 +72,14 @@ const crumbs = computed(() => {
     out.push({ label: part, path: isAbs ? acc : parts.slice(0, i + 1).join('/') })
   })
   return out
+})
+
+/** 根按钮的字面：有边界时用目录名（用户看到的是「我的项目」而不是笼统的 Root）。 */
+const rootLabel = computed(() => {
+  const base = (props.basePath || '').replace(/\/$/, '')
+  if (!base) return 'Root'
+  const name = base.split('/').filter(Boolean).pop()
+  return name || base
 })
 
 function formatSize(bytes?: number): string {
@@ -107,7 +131,15 @@ function openRow(file: FileRow): void {
         >‹ 返回</UiButton
       >
       <nav class="broca-files__crumbs" aria-label="Breadcrumb">
-        <button type="button" class="broca-files__crumb" @click="emit('navigatePath', '.')">Root</button>
+        <button
+          type="button"
+          class="broca-files__crumb"
+          :title="basePath || 'Root'"
+          data-testid="files-crumb-root"
+          @click="emit('navigatePath', '.')"
+        >
+          {{ rootLabel }}
+        </button>
         <template v-for="crumb in crumbs" :key="crumb.path">
           <span class="broca-files__sep">/</span>
           <button type="button" class="broca-files__crumb" @click="emit('navigatePath', crumb.path)">

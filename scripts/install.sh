@@ -18,6 +18,15 @@ set -euo pipefail
 # 用 id -un 作为可靠回退。
 USER="${USER:-$(id -un)}"
 
+# ---- LiteLLM 模型计价表：安装期只用包内本地表 ----
+# alembic 迁移会 import broca.session.models → broca.session.__init__ →
+# session_manager → litellm；litellm 在 import 时默认联网拉取
+# raw.githubusercontent.com 的 model_prices_and_context_window.json。
+# 网络受限（SSL 握手失败/代理）时会打 WARNING 并重试，无谓地拖慢安装。
+# 安装阶段不需要联网计价数据，与 dev.sh / tests/conftest.py 的做法一致。
+# 用 :- 保留用户显式设置（例如调试时想验证远程拉取）。
+export LITELLM_LOCAL_MODEL_COST_MAP="${LITELLM_LOCAL_MODEL_COST_MAP:-true}"
+
 # 检测是否为 root 用户（云容器常见：root 但无 sudo）
 IS_ROOT=false
 if [[ $(id -u) -eq 0 ]]; then

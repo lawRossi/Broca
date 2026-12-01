@@ -38,6 +38,9 @@ api_router.include_router(extensions_router, tags=["extensions"])
 # 可能抛异常 —— ExtensionHost 只记 warning 并跳过，这里再兜一层，保证核心 API 起得来。
 # 扩展 router 不得自带 /api 前缀（api_router 整体挂在 /api 下），manifest.prefix 用于
 # /session 这类公共前缀。
+#
+# 注意：**WS 由 app/main.py 单独装配，且不吃 manifest.prefix**（固定挂 /api、不带
+# verify_token，见 app/extensions/host.py::mount_extension_ws_routers）。本文件只装 router。
 try:
     from app.extensions.host import get_extension_host
 

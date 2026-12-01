@@ -51,13 +51,6 @@ const uploadResponse = {
   sha256: 'h',
 }
 
-vi.mock('@/platform/asrClient', () => ({
-  asrClient: {
-    connect: vi.fn(async () => {}),
-    disconnect: vi.fn(),
-  },
-}))
-
 describe('Task 3.4 Web platform adapters', () => {
   beforeEach(() => {
     vi.clearAllMocks()

@@ -30,9 +30,25 @@ const props = withDefaults(
     modelValue: boolean
     /** 要预览的文件路径（绝对路径，后端按此读取）。 */
     path?: string
+    /**
+     * 当前会话 id（文件浏览页一直带着）：后端据此把**读取/保存**收敛在会话 workspace 内。
+     * 缺省时不设边界（聊天页的消息附件预览走这条，附件可能在 `~/.broca/uploads`）。
+     */
+    sessionId?: string
   }>(),
-  { path: '' },
+  { path: '', sessionId: '' },
 )
+
+/**
+ * 会话参数：**有值才带**。
+ *
+ * 两个原因：一是无会话的调用（附件预览）请求体要与改造前逐字一致；二是后端把
+ * `session_id` 当边界开关 —— 带上了却解析不出 workspace 就是 403，不能靠 `undefined`
+ * 蒙混过去。
+ */
+function sessionParams(): { session_id?: string } {
+  return props.sessionId ? { session_id: props.sessionId } : {}
+}
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -100,7 +116,7 @@ async function load(): Promise<void> {
 
   loading.value = true
   try {
-    const res = await api.call('previewFile', { path, encoding })
+    const res = await api.call('previewFile', { path, encoding, ...sessionParams() })
     const payload = (res ?? {}) as {
       size?: number
       preview?: string | null
@@ -178,7 +194,7 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = ''
   try {
-    const res = (await api.call('editFile', { path, content: draft.value })) as
+    const res = (await api.call('editFile', { path, content: draft.value, ...sessionParams() })) as
       | {
           size?: number
           modified_time?: number

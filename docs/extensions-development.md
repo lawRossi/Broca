@@ -48,8 +48,10 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 │   ├── index.ts                 # 入口：导出 extension（内置）/ register（外部）
 │   ├── activate.ts              # 激活逻辑：注册贡献点
 │   └── activate.test.ts
-└── backend/
-    └── extension.py             # 可选：FastAPI router + startup/shutdown
+└── backend/                     # 可选：后端部分（可以多文件，见 §6）
+    ├── extension.py             # 入口：router / 可选 ws_router / startup / shutdown
+    ├── <helper>.py              # 实现细节：用 load_sibling_module 加载，不污染 sys.path
+    └── tests/
 ```
 
 **两个必须记住的位置约定**
@@ -59,6 +61,10 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 2. **`extensions/<id>/` 的目录名必须等于 `extension.json` 的 `id`**（正则
    `^[a-z][a-z0-9-]{1,31}$`）。两处不一致时前后端都会拒绝加载 —— 这是刻意的，因为
    宿主靠目录名找清单、靠清单找入口。
+
+> **扩展的配置不在这个目录里**，也不在 `configs.json` 里：运行期配置由平台统一放在
+> `<configs.json 同目录>/extensions/<id>.json`（见 §6「扩展配置」）。仓库里的
+> `extensions/<id>/` 是**代码**，用户机器上的 `extensions/<id>.json` 是**配置**。
 
 **与 `examples/plugins/` 不是同一套机制**
 
@@ -100,7 +106,7 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 | `hosts` | ❌ | `["web"]` / `["vscode"]` / 两者，默认两者。当前宿主不在列表里 → `unsupported`。 |
 | `description` / `author` | ❌ | 纯展示。 |
 | `backend.entry` | ❌ | 相对路径、以 `.py` 结尾。**没有这个字段 = 纯前端扩展**，后端发现流程直接跳过它。 |
-| `backend.prefix` | ❌ | 以 `/` 开头、不含 `..`。扩展 router 的额外挂载前缀（如 `/session`）。 |
+| `backend.prefix` | ❌ | 以 `/` 开头、不含 `..`。**只作用于 `router`（REST）**：扩展 router 的额外挂载前缀（如 `/session`）。**`ws_router` 不吃它**（WS 永远挂 `/api`，见 §6）。 |
 
 清单由 `parseExtensionManifest()` 校验（纯函数，无 IO/DOM），报错形如
 `[broca/extensions] invalid manifest.entry: must end with ".js", got "./index.iife.js"`。
@@ -147,6 +153,33 @@ export function activate(ctx: ExtensionContext): void {
   （某个 disposer 抛错也不会留下半块 UI）。
 - `dispose()` 必须幂等：同一份代码可能被调用两次（先按 LIFO，再兜底）。
 - 组件贡献的最终清理是组件卸载 —— 不要自己 `app.unmount()`。
+
+**组件 token 挂载点（`AudioInput` 是唯一在用的例子）**：核心组件不通过 props 接收平台实现，
+而是问注册表「现在有没有人注册这个 token」——
+
+```ts
+// packages/features/src/components/input/ChatInput.vue
+const registry = inject(BrocaRegistryKey, defaultRegistry) // defaultRegistry 只服务单测
+const AudioInputImpl = useComponentToken(registry, 'AudioInput') // ComputedRef<Component | null>
+```
+
+```vue
+<component :is="AudioInputImpl" v-if="AudioInputImpl" @text="appendVoiceText" @recording="…" />
+<span v-else data-testid="voice-hidden" />
+```
+
+三条由 `useComponentToken` + `ComponentRegistry.revision` 保证的性质（都有回归用例）：
+
+1. **运行期撤销立即生效**：`register`/`unregister` 会 bump 内部 revision，已挂载的组件在下一次
+   求值就看到 `null`，**不需要刷新或重新 mount**（`chatInput.voiceToken.test.ts`）；
+2. **`get()` 语义不变**：`resolve()` 仍回退 `DEFAULT_COMPONENTS`（总得渲染点什么），
+   `useComponentToken` 则返回 `null` —— 「没有实现」与「渲染占位」是两件事；
+3. **宿主必须注入自己的 registry**（`createBrocaPlugin({ extensions })` 或 `extensions.*.registry`），
+   否则注入到的是单测兜底的 `defaultRegistry`，表现为「扩展激活了但 UI 不出现」。
+
+被挂载的组件必须自己释放资源：`unregister` 会卸载它，组件在 `onUnmounted` 里 `stop()`（`AudioInput`
+即如此）；**父组件**若还要主动清理，用 `onBeforeUnmount` —— Vue 在卸载子树时就把模板 ref 置空，
+等到父组件的 `onUnmounted` 再调 ref 上的方法是静默无效的。
 
 ## 4. `ExtensionContext`
 
@@ -252,16 +285,111 @@ async def startup() -> None:   # 可选；随应用 lifespan 调用，异常被�
 
 async def shutdown() -> None:  # 可选
     ...
+
+
+# 可选：WebSocket 端点（见本节的「ws_router」小节）
+# ws_router = APIRouter()
 ```
 
 | 约定 | 说明 |
 |---|---|
 | 模块名/加载方式 | 按**文件路径**加载（`spec_from_file_location`，模块名 `broca_ext_<id 下划线化>`），因此目录名带连字符也没问题；每次 `load()` 都丢弃 `sys.modules` 里的旧模块重新执行。 |
 | `router` | 必须是 `APIRouter` 实例。**不要**自带 `/api` 前缀（宿主统一挂到 `/api`）；`backend.prefix` 用于 `/session` 这类公共前缀。 |
-| `startup()` / `shutdown()` | 可选、可同步可异步；异常只影响该扩展（记 warning，其余照常）。 |
+| `ws_router` | 可选，`APIRouter` 实例。**固定挂 `/api`、不吃 `backend.prefix`、不带 `verify_token`** —— 见下面「ws_router」。 |
+| `startup()` / `shutdown()` | 可选、可同步可异步；异常只影响该扩展（记 warning，其余照常）。`startup()` **不要阻塞、不要抛**。 |
 | 发现根目录 | 显式 `BROCA_EXTENSIONS_DIR` 优先；否则 dev 仓库 `<repo>/extensions`（以 `pnpm-workspace.yaml` 为标记）、生产 `<broca_home>/web/extensions`。启动日志会打印实际用的目录与状态文件路径。 |
 | 停用生效 | **路由只在启动时装配** → 停用/启用都要重启后端。`PUT /api/extensions/{id}` 的响应因此固定带 `restartRequired: true`。 |
 | 纯前端扩展 | 清单里不写 `backend.entry` 即可，后端发现流程会跳过它。 |
+
+### 6.1 多文件后端扩展：`load_sibling_module`
+
+实现不要全塞进 `extension.py`。用平台提供的加载器按**入口同目录**取兄弟模块：
+
+```python
+# extensions/my-thing/backend/extension.py
+from fastapi import APIRouter
+
+from app.extensions.host import load_sibling_module
+
+config = load_sibling_module(__file__, "config")      # → backend/config.py
+worker = load_sibling_module(__file__, "worker")      # → backend/worker.py
+
+router = APIRouter()
+
+@router.get("/ping")
+async def ping() -> dict[str, object]:
+    return config.load()
+```
+
+```python
+# extensions/my-thing/backend/config.py
+DEFAULTS = {"greeting": "hello"}
+
+def load() -> dict[str, object]:
+    ...
+```
+
+| 约束 | 为什么 |
+|---|---|
+| 兄弟模块名进 `sys.modules` 时带固定前缀 `broca_ext_sibling_<name>` | 不污染顶层命名空间，也不会和 `app.*` / 第三方模块撞名。 |
+| `name` 要在一个进程内**唯一**（两个扩展各有一个 `config.py` 会用同一个模块名） | 需要真正隔离时把扩展特征写进 `name`（`feishu_bridge_config`），或者把逻辑留在脚本级变量里。 |
+| **每次调用都重新执行模块代码**（绕开 `__pycache__`） | 「改文件 → 重新加载 → 真的换实现」必须成立（测试与 dev 重载依赖它）。所以把结果缓存成模块级变量，**不要**放进热路径反复调用。 |
+| 加载失败抛 `ImportError` | 由扩展自己隔离（或干脆不捕获，`ExtensionHost` 会记 error 并跳过这个扩展，其余扩展照常）。 |
+
+> ⚠️ **入口模块顶层不要 import 可选依赖。** 例如 `import lark_oapi` 写在
+> `extension.py` / `feishu_ws.py` 的顶层时，没装这个包的机器上整个模块 import 失败 →
+> `router` 根本不装配 → 你的 `/status` 端点变成 404（而不是"报告缺依赖"）。
+> 把可选依赖的 import **放进运行时的函数里**（`def start(): import xxx`），
+> 并在 `startup()` 里把它当作「配置/依赖不满足」的一种优雅降级。
+
+### 6.2 扩展配置：`load_extension_config`
+
+扩展的**运行期配置**（凭据、模型参数…）不进 `configs.json`，用平台统一入口读写：
+
+```python
+from app.extensions.config import load_extension_config, save_extension_config
+
+DEFAULTS: dict[str, object] = {          # 唯一真相：键集合 + 类型 + 默认值
+    "app_id": "",
+    "app_secret": "",
+    "dedup_max": 512,
+    "socketio_url": "",                  # 空 = 取系统配置
+}
+
+cfg = load_extension_config("my-thing", DEFAULTS)   # 默认值 + 用户文件覆盖
+```
+
+| 项 | 规则 |
+|---|---|
+| 路径 | `<configs.json 同目录>/extensions/<id>.json`；`configs.json` 未配置时回退 `~/.broca/configs/extensions/<id>.json`。**没有新增环境变量** —— 换位置就换 `configs.json` 的位置。 |
+| 优先级 | **用户文件 > `DEFAULTS`**。`DEFAULTS` 同时是键白名单与类型声明，文件里多出来的键一律丢弃并 warning（拼错的键不会静默"没生效"）。 |
+| 首次运行 | 文件不存在 → **自动按 `DEFAULTS` 原子落盘**并记一条 info，用户马上能看到一份可编辑的模板。 |
+| 坏文件 | JSON 损坏 / 顶层不是对象 → warning + 纯默认值；类型不符 → warning + 该键用默认值。**永不抛异常**。 |
+| 写入 | `save_extension_config(id, values)`，走 `.tmp` + `os.replace`（原子），不会读到半个 JSON。 |
+| 与启停的关系 | **配置 ≠ 启停状态**（见 §7）：启停是 `extensions.json`，配置是 `extensions/<id>.json`。两件事分开，切换开关不会冲掉用户填的凭据。 |
+
+### 6.3 `ws_router`：扩展提供 WebSocket 端点
+
+```python
+# extensions/my-thing/backend/extension.py
+from fastapi import APIRouter, WebSocket
+
+ws_router = APIRouter()
+
+@ws_router.websocket("/asr/stream")     # 最终路径 = /api/asr/stream（没有 /my-thing！）
+async def stream(websocket: WebSocket) -> None:
+    await websocket.accept()
+    # 鉴权自己做：query-param token + loopback 校验（HTTPBearer 不适用于 WS 握手）
+    ...
+```
+
+| 规则 | 为什么 |
+|---|---|
+| **谁装配** | `app/main.py`（`mount_extension_ws_routers`），在 `api_router` 之后。`app/api/__init__.py` 只装配 `router`。 |
+| **固定挂 `/api`，不吃 `manifest.prefix`** | WS URL 是被客户端**硬编码**的（VS Code 扩展宿主写死 `/api/asr/stream`，`@broca/protocol` 的 `ASR_STREAM_PATH` 也带 `/asr/stream`）。让 `prefix` 参与拼装，就没法让同一个扩展同时拥有 `/api/my-thing/status`（REST）与 `/api/asr/stream`（WS）。 |
+| **不带 `verify_token`** | `HTTPBearer` 与 WebSocket 握手不兼容（握手没有 `Authorization` 头）。所以 **WS 路由必须自己鉴权**，否则就是一条对公网开放的通道。 |
+| 导出成非 `APIRouter` | 只记一条 warning 并忽略该字段，扩展的 REST 路由照常装配。 |
+| 缺省 | 没有 `ws_router` 的扩展不会产生任何 warning / 路由。 |
 
 ## 7. 启停：真源、生效时机与状态文件
 
@@ -269,6 +397,7 @@ async def shutdown() -> None:  # 可选
 |---|---|
 | 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend}]}`；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: true}`。**这两个路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
 | 状态文件 | 与 `configs.json` 同目录的 `extensions.json`：`{"extensions":{"<id>":{"enabled":false}}}`。文件缺失/损坏 → 一律按「启用」处理并记 warning。写入走 tmp + `os.replace`。 |
+| **扩展配置 ≠ 启停状态** | 启停是 `extensions.json`（用户点开关产生的），配置是 `extensions/<id>.json`（用户手填的凭据/参数，见 §6.2）。**分开存**：切换开关不会冲掉用户填的内容，反过来也不会。 |
 | 前端生效 | **立即**：`setEnabled(id,false)` 走 `registry.removeExtension()`，UI 在下一个 tick 消失（乐观更新，失败回滚并 toast）。 |
 | 后端生效 | **需重启**：路由表在启动时装配。 |
 | 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标/状态；`failed` 行显示失败原因；开关即 `PUT`。 |
@@ -368,4 +497,18 @@ pnpm --filter @broca/ext-my-thing build && pnpm build:extensions
 | 只验某个扩展 | `pnpm --filter @broca/ext-<id> test` | 与根 `vitest.config.ts` 的 `ext-<id>` project 同一批测试（覆盖率只统计根那次）。 |
 
 新增扩展**不需要改 CI**：`build:extensions` 枚举 `extensions/*`，根 `vitest.config.ts`
-为每个扩展自动生成 `ext-<id>` project。
+为每个**带 `src/` 的**扩展自动生成 `ext-<id>` project。
+
+### 纯后端扩展（没有前端产物）
+
+只要后端、不要前端入口的扩展（例如飞书桥接）按下面几条改骨架：
+
+| 项 | 做法 |
+|---|---|
+| `package.json` | `"build": "node -e \"\""`（no-op）。`build:extensions` 会为**每个**扩展目录跑 `pnpm --filter @broca/ext-<id> build`，没有 no-op 就会构建失败。 |
+| `src/` | **不建**。根 `vitest.config.ts` 只给「有 `extension.json` **且**有 `src/` 子目录」的扩展生成 `ext-<id>` project —— 否则会凭空多出一个零用例 project，让 `pnpm test:all` 因 "no test files found" 变红。 |
+| `hosts` | 写 `["web"]` 之类，按实际支持的宿主来；纯后端扩展通常只关心 `web`。 |
+| 可选依赖 | 用 `[project.optional-dependencies]` 声明（如 `feishu = ["lark-oapi>=1.4,<2"]`），安装方式 `poetry install --extras feishu`；**不要写进主依赖** —— 装不上时后端必须照常启动（见 §6.1 的顶层 import 告警）。 |
+| 测试 | `pytest.importorskip("<可选依赖>")` 放在测试文件顶部：没装时 skip 而不是 error。 |
+| 配置 | 用 `load_extension_config`（§6.2），不要往 `configs.json` 里加字段。 |
+

@@ -8,6 +8,7 @@ from broca.configs import LLM_DEFAULT_KEY, get_configs
 from fastapi import APIRouter, HTTPException
 from loguru import logger
 
+from app.api.deprecated_general_keys import strip_deprecated_general_keys
 from app.schemas.schemas import (
     ApiResponse,
     GeneralConfigUpdateRequest,
@@ -42,7 +43,6 @@ KNOWN_GENERAL_CONFIG_FIELDS = (
     "socket_server_url",
     "api_server_url",
     "execution",
-    "asr",
     "storage",
     "search",
 )
@@ -80,12 +80,6 @@ _EXECUTION_ENUM_FIELDS = {
     "tool_execution_mode": VALID_TOOL_EXECUTION_MODES,
     "execution_mode": VALID_EXECUTION_MODES,
 }
-# asr 分组下的已知字段（ASR 语音识别相关）
-KNOWN_ASR_CONFIG_FIELDS = (
-    "model_name",
-    "decoding_method",
-    "noise_gate_rms",
-)
 # storage 分组下的已知字段（文件上传存储相关）
 KNOWN_STORAGE_CONFIG_FIELDS = (
     "backend",
@@ -99,7 +93,6 @@ KNOWN_STORAGE_CONFIG_FIELDS = (
     "supabase_s3_secret_access_key",
     "supabase_bucket",
 )
-VALID_DECODING_METHODS = {"greedy_search", "modified_beam_search"}
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 VALID_PERMISSIONS = {"allow", "ask", "forbidden"}
 # search 分组下的已知字段（搜索 API 密钥、地址与默认 provider）
@@ -338,39 +331,6 @@ def _validate_execution_config(config: Any) -> None:
             )
 
 
-def _validate_asr_config(config: Any) -> None:
-    """校验 asr 分组：必须 object；字段类型/值范围检查；未知字段直接报错（避免静默丢弃）。"""
-    if not isinstance(config, dict):
-        raise HTTPException(status_code=400, detail="ASR config field 'asr' must be an object")
-    unknown = [key for key in config if key not in KNOWN_ASR_CONFIG_FIELDS]
-    if unknown:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Unknown ASR config field(s): {sorted(unknown)}. "
-                f"Allowed fields: {list(KNOWN_ASR_CONFIG_FIELDS)}"
-            ),
-        )
-    model_name = config.get("model_name")
-    if model_name is not None and (not isinstance(model_name, str) or not model_name.strip()):
-        raise HTTPException(
-            status_code=400, detail="ASR config field 'model_name' must be a non-empty string"
-        )
-    decoding_method = config.get("decoding_method")
-    if decoding_method is not None and decoding_method not in VALID_DECODING_METHODS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"ASR config field 'decoding_method' must be one of {sorted(VALID_DECODING_METHODS)}",
-        )
-    noise_gate = config.get("noise_gate_rms")
-    if noise_gate is not None:
-        if isinstance(noise_gate, bool) or not isinstance(noise_gate, (int, float)) or noise_gate < 0:
-            raise HTTPException(
-                status_code=400,
-                detail="ASR config field 'noise_gate_rms' must be a non-negative number",
-            )
-
-
 def _validate_storage_config(config: Any) -> None:
     """校验 storage 分组：必须 object；所有字段值必须为字符串（允许空）；未知字段直接报错。"""
     if not isinstance(config, dict):
@@ -432,7 +392,7 @@ def _validate_search_config(config: Any) -> None:
 
 def _validate_general_config(config: Any) -> None:
     """校验 general 配置：必须 object；已知字段若存在必须为 string；log_level 必须合法；
-    execution/asr 分组有独立的 object 校验。
+    execution 分组有独立的 object 校验。
 
     未知字段直接报错（而非静默丢弃）：避免前端字段定义与后端白名单漂移时，
     接口仍返回“保存成功”却把数据悄悄丢掉。
@@ -451,8 +411,6 @@ def _validate_general_config(config: Any) -> None:
     for key, value in config.items():
         if key == "execution":
             _validate_execution_config(value)
-        elif key == "asr":
-            _validate_asr_config(value)
         elif key == "storage":
             _validate_storage_config(value)
         elif key == "search":
@@ -472,7 +430,7 @@ def _validate_general_config(config: Any) -> None:
 
 def _filter_general_config(config: dict[str, Any]) -> dict[str, Any]:
     """仅保留已知字段，并按 KNOWN_GENERAL_CONFIG_FIELDS 顺序写回；
-    execution 分组进一步过滤为已知 execution 字段；asr 分组过滤为已知 asr 字段。"""
+    execution 分组进一步过滤为已知 execution 字段。"""
     result: dict[str, Any] = {}
     for key in KNOWN_GENERAL_CONFIG_FIELDS:
         if key not in config:
@@ -484,14 +442,6 @@ def _filter_general_config(config: dict[str, Any]) -> dict[str, Any]:
                     fk: exec_src[fk]
                     for fk in KNOWN_EXECUTION_CONFIG_FIELDS
                     if fk in exec_src
-                }
-        elif key == "asr":
-            asr_src = config[key]
-            if isinstance(asr_src, dict):
-                result[key] = {
-                    fk: asr_src[fk]
-                    for fk in KNOWN_ASR_CONFIG_FIELDS
-                    if fk in asr_src
                 }
         elif key == "storage":
             storage_src = config[key]
@@ -745,7 +695,10 @@ async def get_general_config() -> ApiResponse:
     """获取基础配置文件（configs.json）内容"""
     try:
         config = _read_json_config(GENERAL_CONFIG_PATH)
-        return ApiResponse.success(config, msg="General config retrieved successfully")
+        # 遗留的已废弃字段不出现在响应里（见 app/api/deprecated_general_keys.py）。
+        return ApiResponse.success(
+            strip_deprecated_general_keys(config), msg="General config retrieved successfully"
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -757,8 +710,11 @@ async def get_general_config() -> ApiResponse:
 async def update_general_config(request: GeneralConfigUpdateRequest) -> ApiResponse:
     """保存基础配置：校验 + 仅写回已知字段（未知字段丢弃）+ 备份 + 原子写"""
     try:
-        _validate_general_config(request.config)
-        filtered = _filter_general_config(request.config)
+        # 旧前端仍会带已废弃的键：先丢掉再校验，否则会以「未知字段」400
+        # （见 app/api/deprecated_general_keys.py）。
+        config = strip_deprecated_general_keys(request.config)
+        _validate_general_config(config)
+        filtered = _filter_general_config(config)
         _atomic_write_json(GENERAL_CONFIG_PATH, filtered)
         logger.info("General config saved to %s", GENERAL_CONFIG_PATH)
         return ApiResponse.success(msg="General config saved successfully")

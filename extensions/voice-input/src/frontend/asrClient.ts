@@ -1,15 +1,22 @@
 /**
- * ASR WebSocket 客户端
+ * ASR WebSocket 客户端（**扩展自己的**实现）。
  *
- * The stream path comes from the protocol table (ASR_STREAM_PATH); no endpoint
- * literal lives here. Protocol: binary 16kHz Int16 PCM frames in, JSON events out.
+ * 迁移自 `broca-web/frontend/src/platform/asrClient.ts`。三处差异，都是为了不再
+ * 依赖 Web 平台的 `@/` 别名：
  *
- * 消息格式（服务端 → 客户端）:
+ * 1. `API_BASE_PATH` 从 `@/platform/constants` 改成这里的常量（值相同，都是 `/api`）；
+ * 2. `readAuthToken()` 从 `@/platform/authSession` 改成直接读 `localStorage`，键名一律取自
+ *    `@broca/protocol` 的 `authStorageKeys` / `legacyAuthStorageKeys`（本包不复制凭据键名）；
+ * 3. 流路径仍取自 `@broca/protocol` 的 `ASR_STREAM_PATH`（`/asr/stream`）—— 它与后端
+ *    `ws_router` 的端点、VS Code 扩展宿主的硬编码路径**必须是同一个**。
+ *
+ * 协议（服务端 → 客户端）:
  *   { type: 'status',  state: 'loading' | 'ready' }
  *   { type: 'partial', text: '...' }
  *   { type: 'final',   text: '...' }
  *   { type: 'error',   message: '...' }
  */
+import { ASR_STREAM_PATH, authStorageKeys, legacyAuthStorageKeys } from '@broca/protocol'
 
 // ==================== 类型定义 ====================
 
@@ -19,27 +26,51 @@ export type AsrEvent =
   | { type: 'final'; text: string }
   | { type: 'error'; message: string }
 
-import { ASR_STREAM_PATH } from '@broca/protocol'
-import { API_BASE_PATH } from '@/platform/constants'
-import { readAuthToken } from '@/platform/authSession'
-
 // ==================== URL 构建 ====================
+
+/** 与宿主的 `@/platform/constants` 同值：API 统一挂在 `/api` 下。 */
+export const API_BASE_PATH = '/api'
+
+/** 从 `localStorage` 取凭据（键名来自协议表，永不写死字面量）。 */
+function readAuthToken(): string {
+  try {
+    const store = typeof window === 'undefined' ? null : window.localStorage
+    if (!store) return ''
+    return store.getItem(authStorageKeys.token) ?? store.getItem(legacyAuthStorageKeys.token) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/**
+ * Vite 的 `import.meta.env`，**不引入 `vite/client` 类型**。
+ *
+ * 本扩展的源码同时被 Web 与 VS Code webview 两个 tsconfig 编译，而 webview 那个
+ * 没有 `vite/client` 类型（它只 include `src/webview/src/**`，扩展是被 `import` 进来的），
+ * 直接写 `import.meta.env.X` 会在 `vue-tsc -p tsconfig.webview.json` 报 TS2339。
+ * 用结构化取值：运行时行为与 Vite 完全一致（Vite 会静态替换 `import.meta.env`），
+ * 非 Vite 环境下退化成空对象 → 走「当前页面 origin」分支。
+ */
+function viteEnv(): Record<string, string | undefined> {
+  return (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {}
+}
 
 /**
  * 构建 ASR WebSocket URL。
  *
  * 优先级：
- *   1. VITE_ASR_WS_URL（完整 WebSocket 基础地址，如 ws://localhost:9001）
- *   2. 从 VITE_API_BASE_URL 推导
+ *   1. `VITE_ASR_WS_URL`（完整 WebSocket 基础地址，如 ws://localhost:9001）
+ *   2. 从 `VITE_API_BASE_URL` 推导
  *   3. 默认使用当前页面 origin
  */
-function getAsrWsUrl(): string {
-  const explicit = import.meta.env.VITE_ASR_WS_URL as string | undefined
+export function getAsrWsUrl(): string {
+  const env = viteEnv()
+  const explicit = env.VITE_ASR_WS_URL
   if (explicit) {
     return `${explicit.replace(/\/+$/, '')}${API_BASE_PATH}${ASR_STREAM_PATH}`
   }
 
-  const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) || API_BASE_PATH
+  const apiBase = env.VITE_API_BASE_URL || API_BASE_PATH
 
   if (apiBase.startsWith('http://') || apiBase.startsWith('https://')) {
     // 绝对 URL：http→ws, https→wss
@@ -59,7 +90,7 @@ function getAsrWsUrl(): string {
 const RECONNECT_DELAY_MS = 3000
 const MAX_RECONNECT_ATTEMPTS = 3
 // 只有连接稳定存续超过该时长，重试预算才清零。否则「连上就断」的抖动链路
-// 每次 onopen 都清零，MAX_RECONNECT_ATTEMPTS 的封顶永远不会生效（R3 整改 O-1）。
+// 每次 onopen 都清零，MAX_RECONNECT_ATTEMPTS 的封顶永远不会生效。
 const STABLE_CONNECTION_MS = 10_000
 
 export class AsrClient {

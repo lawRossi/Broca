@@ -5,7 +5,7 @@
  * 而 Web 端有 `screens.test.ts` 盯住「🔍/📂 不是核心模板的一部分」，VS Code 端却
  * 一条断言都没有 —— 恰好是「两项功能在 VS Code 静默消失」最不容易被发现的地方。
  *
- * 这里用**真实的三个内置扩展**在 `host: 'vscode'` 的 ExtensionHost 上激活，然后断言
+ * 这里用**真实的四个内置扩展**在 `host: 'vscode'` 的 ExtensionHost 上激活，然后断言
  * 贡献点归属（不做 SFC 挂载：本 project 的 SFC 挂载不予支持，见 `app.wiring.test.ts` 头注）：
  *
  * | 断言 | 守的是哪条 |
@@ -32,6 +32,7 @@ import {
 import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
+import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
 
 /** 宿主自己消费的 `@broca/ui` 成员（与 `webview/src/main.ts` 一致，不是整包名字空间）。 */
 const uiPort = {
@@ -68,9 +69,10 @@ async function activateBuiltins(): Promise<void> {
   await host.activate(screenshotExtension, screenshotManifest)
   await host.activate(messageSearchExtension, messageSearchManifest)
   await host.activate(filePreviewExtension, filePreviewManifest)
+  await host.activate(voiceInputExtension, voiceInputManifest)
 }
 
-describe('VS Code webview: 三项功能的贡献点归属', () => {
+describe('VS Code webview: 四项功能的贡献点归属', () => {
   it('the 🔍 entry and the search dialog are message-search contributions', async () => {
     await activateBuiltins()
     const registry = host.registry
@@ -129,6 +131,24 @@ describe('VS Code webview: 三项功能的贡献点归属', () => {
     )
     expect(registry.contributionsFor('dialogs').some((entry) => entry.extensionId === 'file-preview')).toBe(false)
     expect(registry.roots().some((entry) => entry.extensionId === 'file-preview')).toBe(false)
+  })
+
+  it('voice-input owns the microphone as a component token, not a DOM contribution', async () => {
+    await activateBuiltins()
+
+    // 麦克风不是布局贡献：它只是 `AudioInput` 组件 token，由共享 `ChatInput` 挂载。
+    // 这条断言同时是「webview 没有第二份麦克风实现」的可执行版本：
+    // 源码级守卫要求 webview 里不出现麦克风按钮的 testid（`no-feature-residue` 之外
+    // 那条 grep 由计划 AC 直接执行，见 Phase 3 Task 3.4）。
+    expect(host.componentRegistry.get('AudioInput')).toBeDefined()
+    expect(host.states.value.find((entry) => entry.id === 'voice-input')?.status).toBe('active')
+    const registry = host.registry
+    expect(registry.contributionsFor('header-actions').some((entry) => entry.extensionId === 'voice-input')).toBe(false)
+    expect(registry.contributionsFor('dialogs').some((entry) => entry.extensionId === 'voice-input')).toBe(false)
+
+    // 停用扩展 = 撤销 token：输入框回到「干净地没有麦克风」，无需刷新。
+    await host.setEnabled('voice-input', false)
+    expect(host.componentRegistry.get('AudioInput')).toBeUndefined()
   })
 
   it('screenshot registers nothing when the host cannot capture the screen', async () => {

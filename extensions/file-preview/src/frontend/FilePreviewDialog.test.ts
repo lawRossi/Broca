@@ -36,8 +36,8 @@ beforeEach(() => {
   providePlatform(platform)
 })
 
-function open(path: string): ReturnType<typeof mount> {
-  return mount(FilePreviewDialog, { props: { modelValue: true, path } })
+function open(path: string, sessionId?: string): ReturnType<typeof mount> {
+  return mount(FilePreviewDialog, { props: { modelValue: true, path, sessionId } })
 }
 
 describe('FilePreviewDialog', () => {
@@ -274,6 +274,38 @@ describe('FilePreviewDialog layout contract', () => {
     expect(rule('.broca-file-preview__editor')).toContain('height: var(--broca-file-preview-body-height)')
     // 编辑框不允许手动 resize：拖动后高度又和预览不一致了
     expect(rule('.broca-file-preview__editor')).toContain('resize: none')
+  })
+
+  /**
+   * 回归：带会话时 `session_id` 必须跟着 `previewFile` / `editFile` 走。
+   *
+   * 后端用它把读写收敛在会话 workspace 内（文件浏览页不许爬出项目目录）。少了这个参数，
+   * 文件页能打开工作区外的任意文件 —— 边界只在服务端，前端唯一能做的是把它带上。
+   * 不带 `sessionId` 的调用（聊天页附件预览）必须保持**不带**该参数。
+   */
+  it('forwards session_id to previewFile and editFile when a session is present', async () => {
+    respond({ path: '/ws/a.md', size: 3, mime_type: 'text/markdown', preview: 'old' })
+    const wrapper = open('/ws/a.md', 's-1')
+    await flushPromises()
+
+    expect(call).toHaveBeenCalledWith('previewFile', { path: '/ws/a.md', encoding: 'text', session_id: 's-1' })
+
+    await wrapper.get('[data-testid="file-preview-edit"]').trigger('click')
+    await wrapper.get('[data-testid="file-preview-editor"]').setValue('new')
+    respond({ path: '/ws/a.md', size: 3, modified_time: 1700000000 })
+    await wrapper.get('[data-testid="file-preview-save"]').trigger('click')
+    await flushPromises()
+
+    expect(call).toHaveBeenLastCalledWith('editFile', { path: '/ws/a.md', content: 'new', session_id: 's-1' })
+  })
+
+  it('omits session_id when there is no session (attachment preview stays unbounded)', async () => {
+    respond({ path: '/ws/a.md', size: 3, mime_type: 'text/markdown', preview: 'old' })
+    open('/ws/a.md')
+    await flushPromises()
+
+    // 逐字相等：请求体里不能多出一个 `session_id: undefined`
+    expect(call).toHaveBeenCalledWith('previewFile', { path: '/ws/a.md', encoding: 'text' })
   })
 
   it('keeps a single scroll container (double-scrollbar regression)', () => {

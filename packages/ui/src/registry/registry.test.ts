@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { defineComponent, h } from 'vue'
 import { mount } from '@vue/test-utils'
-import { ComponentRegistry } from './registry.ts'
+import { ComponentRegistry, useComponentToken } from './registry.ts'
 import { useComponent, BrocaRegistryKey, BrocaThemeKey, BrocaCapabilitiesKey } from './keys.ts'
 import { createUIPlugin } from './plugin.ts'
 import { CapabilityGate } from './CapabilityGate.ts'
@@ -96,6 +96,42 @@ describe('component registry', () => {
       global: { plugins: [createUIPlugin({ components: { DiffViewer: Override } })] },
     })
     expect(wrapper.text()).toBe('override')
+  })
+
+  /**
+   * Phase 3 (voice input): the `AudioInput` mount point asks "is anything registered
+   * **now**?" — an extension disabled at runtime must drop its UI without a reload.
+   * `useComponentToken` tracks the registry revision, so a plain `computed` read is
+   * already fresh on the next evaluation (no `nextTick` / double read needed).
+   */
+  it('useComponentToken turns null on register and back on unregister, synchronously', () => {
+    const registry = new ComponentRegistry()
+    const token = useComponentToken(registry, 'AudioInput')
+
+    expect(token.value).toBeNull()
+
+    registry.register('AudioInput', Override)
+    // Same microtask — no `await nextTick()`, no double read: the `computed` is already
+    // up to date because `register` bumped the revision it tracks.
+    expect(token.value).toBe(Override)
+
+    registry.unregister('AudioInput')
+    expect(token.value).toBeNull()
+    // `useComponentToken` must never be fooled by the built-in placeholder: `resolve`
+    // still falls back (someone has to render *something*), the token stays empty.
+    expect(registry.resolve('AudioInput')).toBe(DEFAULT_COMPONENTS.AudioInput)
+  })
+
+  it('useComponentToken ignores a revoke of some other token', () => {
+    const registry = new ComponentRegistry()
+    registry.register('AudioInput', Override)
+    const token = useComponentToken(registry, 'AudioInput')
+    const before = registry.version.value
+
+    registry.unregister('FilePicker')
+    // No effective change → no revision bump → no needless re-render anywhere.
+    expect(registry.version.value).toBe(before)
+    expect(token.value).toBe(Override)
   })
 })
 

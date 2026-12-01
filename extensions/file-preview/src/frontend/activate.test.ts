@@ -8,10 +8,12 @@
  * 2. 屏名必须叫 `files`：宿主路由渲染 `<ExtensionScreen name="files" :scope="{ path }" />`。
  * 3. 📂 必须以 `header-actions` 槽贡献，且 `data-testid="open-files"` 不变（e2e / 视觉基线用）。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { createPinia } from 'pinia'
 import { BrocaNavigationKey, createNavigation } from '@broca/features'
 import type { ExtensionContext, ExtensionManifest } from '@broca/features'
+import { providePlatform, resetPlatformForTests } from '@broca/protocol'
 import { createMockPlatform } from '@broca/protocol/testing'
 import { activate } from './activate'
 import FilesPage from './FilesPage.vue'
@@ -55,6 +57,10 @@ function contextFor(host: 'web' | 'vscode') {
   return { ctx: ctx as unknown as ExtensionContext, screens, slots, navigation: ctx.navigation }
 }
 
+afterEach(() => {
+  resetPlatformForTests()
+})
+
 describe('file-preview activate', () => {
   it('web_host_registers_files_screen_and_entry_button', () => {
     const { ctx, screens, slots } = contextFor('web')
@@ -79,11 +85,14 @@ describe('file-preview activate', () => {
 
   it('renders the entry button with the frozen testid/title and navigates to the files screen', async () => {
     const { ctx, slots, navigation } = contextFor('web')
+    providePlatform(ctx.platform)
     const navigate = vi.spyOn(navigation, 'navigate')
     activate(ctx)
 
+    // 📂 会读共享 chat store 拿当前会话（`session_id` 决定文件页默认目录），
+    // 所以挂载时要有一个 pinia 实例（生产里是宿主那一个）。
     const button = mount(slots[0]!.component as typeof FilesEntryButton, {
-      global: { provide: { [BrocaNavigationKey as symbol]: navigation } },
+      global: { plugins: [createPinia()], provide: { [BrocaNavigationKey as symbol]: navigation } },
     })
     // e2e / 视觉基线都靠这三个属性定位 📂，改名等于静默的视觉回归。
     expect(button.attributes('data-testid')).toBe('open-files')

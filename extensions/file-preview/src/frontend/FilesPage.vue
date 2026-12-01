@@ -13,7 +13,8 @@
  *
  * `/files?path=<绝对路径>` 仍是「预览弹窗打开」的唯一真源（沿用 `/jobs?job_id=`、
  * `/tasks?task_id=` 的既有约定）：深链、浏览器前进/后退、点击文件三种入口都收敛到
- * 这一个 query 上。
+ * 这一个 query 上。另一个 query `session_id` 只决定**默认目录**（后端把 `path: '.'`
+ * 换算成该会话的 workspace），不影响「打开了哪个文件」。
  *
  * 修复要点（预览不了文件内容的三处断点）：
  * 1. 旧实现点文件只调 `platform.hostBridge.openFile(path)`，而 Web 端实现是
@@ -44,10 +45,18 @@ const props = withDefaults(
   defineProps<{
     /** 深链进来的预览目标（宿主从 `?path=` 读出后传入）。 */
     path?: string
+    /**
+     * 当前会话 id（宿主从 `?session_id=` 读出后传入）。
+     *
+     * 列表默认目录（`path: '.'`）由**后端**换算：带 `session_id` 时用该会话的
+     * workspace，否则退回后端进程 cwd。前端不自己拼 workspace —— 那是服务端真源，
+     * 前端复制一份迟早和会话实际工作目录不一致。
+     */
+    sessionId?: string
     /** 导航端口；缺省用注入的 `BrocaNavigationKey`（就是 `ctx.navigation` 同一实例）。 */
     navigation?: NavigationPort
   }>(),
-  { path: '', navigation: undefined },
+  { path: '', sessionId: '', navigation: undefined },
 )
 
 const injectedNavigation = inject(BrocaNavigationKey, null)
@@ -58,6 +67,8 @@ const platform = usePlatform()
 const files = ref<FileRow[]>([])
 const currentPath = ref('.')
 const parentPath = ref<string | undefined>(undefined)
+/** 浏览边界（后端 `root_path`）：带会话时就是会话 workspace，面包屑据此裁剪。 */
+const rootPath = ref<string | undefined>(undefined)
 const loading = ref(false)
 
 /** `?path=` 存在即代表预览弹窗打开；`FilesScreen` 与弹窗读同一份状态。 */
@@ -65,13 +76,26 @@ const previewPath = computed(() => (typeof props.path === 'string' ? props.path 
 
 /**
  * 列表初始目录：深链带 `?path=<文件>` 时直接落在该文件所在目录，
- * 否则浏览后端 cwd（`.`）。
+ * 否则 `'.'`（**没指定具体目录**）—— 带 `sessionId` 时后端把它换算成会话 workspace，
+ * 不带时才是后端 cwd。
  */
 function initialDir(): string {
   const path = previewPath.value
   if (!path) return '.'
   const dir = path.replace(/[\\/][^\\/]*$/, '')
   return dir && dir !== path ? dir : '.'
+}
+
+/** 列表请求参数：`session_id` 只在真的有值时才带（保持无会话时的请求逐字不变）。 */
+function listParams(path: string): { path: string; session_id?: string } {
+  const params: { path: string; session_id?: string } = { path }
+  if (props.sessionId) params.session_id = props.sessionId
+  return params
+}
+
+/** 导航 ref 的会话参数（`screenRoute` 会把它落成 `/files?session_id=…`）。 */
+function sessionParams(): Record<string, string> | undefined {
+  return props.sessionId ? { session_id: props.sessionId } : undefined
 }
 
 onMounted(() => {
@@ -81,13 +105,15 @@ onMounted(() => {
 async function loadFiles(path = '.'): Promise<void> {
   loading.value = true
   try {
-    const response = (await platform.apiClient.call('listFiles', { path })) as {
+    const response = (await platform.apiClient.call('listFiles', listParams(path))) as {
       current_path?: string
       parent_path?: string
+      root_path?: string | null
       files?: FileRow[]
     }
     currentPath.value = response.current_path ?? path
     parentPath.value = response.parent_path
+    rootPath.value = response.root_path ?? undefined
     files.value = (response.files ?? []).map((entry) => ({
       name: entry.name,
       path: entry.path,
@@ -105,11 +131,12 @@ async function loadFiles(path = '.'): Promise<void> {
 }
 
 function openPreview(path: string): void {
-  navigation.value?.navigate({ screen: 'filePreview', params: { path } })
+  navigation.value?.navigate({ screen: 'filePreview', params: { path, ...sessionParams() } })
 }
 
 function closePreview(): void {
-  navigation.value?.navigate({ screen: 'files' })
+  // 关掉弹窗回 `/files` 时保留 session_id，否则同一个页面里的默认目录会跳回后端 cwd。
+  navigation.value?.navigate({ screen: 'files', params: sessionParams() })
 }
 
 function openEntry(path: string, isDir: boolean): void {
@@ -131,7 +158,19 @@ function navigateUp(): void {
 
 /** 共享 screen ref 原样上抛给导航端口（`filePreview` 的 path 由 `screenRoute` 负责映射）。 */
 function onNavigate(ref: NavigationRef): void {
-  navigation.value?.navigate(ref)
+  navigation.value?.navigate(mergeSession(ref))
+}
+
+/**
+ * 给 `filePreview` ref 补上 `session_id`。
+ *
+ * 共享 `FilesScreen` 点文件时会**自己**再发一次 `nav.go('filePreview', { path })`
+ * （它不知道会话），同一个 tick 里第二次导航要是照原样下发，就会把第一次带的
+ * `?session_id=` 冲掉。没有会话时行为与改动前逐字一致（ref 原样透传）。
+ */
+function mergeSession(ref: NavigationRef): NavigationRef {
+  if (ref.screen !== 'filePreview' || !props.sessionId) return ref
+  return { ...ref, params: { ...ref.params, session_id: props.sessionId } }
 }
 </script>
 
@@ -141,6 +180,7 @@ function onNavigate(ref: NavigationRef): void {
       :files="files"
       :current-path="currentPath"
       :parent-path="parentPath"
+      :base-path="rootPath"
       :loading="loading"
       @open="openEntry"
       @navigate-path="loadFiles"
@@ -151,6 +191,7 @@ function onNavigate(ref: NavigationRef): void {
     <FilePreviewDialog
       :model-value="Boolean(previewPath)"
       :path="previewPath"
+      :session-id="sessionId"
       @update:model-value="
         (open: boolean) => {
           if (!open) closePreview()

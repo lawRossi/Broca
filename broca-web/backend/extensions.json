@@ -1,0 +1,7 @@
+{
+  "extensions": {
+    "voice-input": {
+      "enabled": true
+    }
+  }
+}

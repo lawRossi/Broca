@@ -3,7 +3,7 @@ import type { Agent, Message, MessageFileRef, Session, SessionStats, StoragePort
 import { computed } from 'vue'
 import { UiButton } from '@broca/ui'
 import ChatInput from '../components/input/ChatInput.vue'
-import type { AsrAdapter, AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
+import type { AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
 import type { CompletionSource } from '../components/input/completion.ts'
 import MessageList from '../components/message/MessageList.vue'
 import AgentSidebar from '../components/session/AgentSidebar.vue'
@@ -43,8 +43,6 @@ const props = withDefaults(
     autoScroll?: boolean
     navigation?: NavigationPort | null
     attachmentAdapter?: AttachmentAdapter
-    /** Platform ASR bridge for voice input (nativeAudio capability). */
-    asr?: AsrAdapter
     /** Completion sources for @ agent, # file-path, / command autocomplete. */
     completionSources?: readonly CompletionSource[]
     /** Draft persistence bridge (keeps unsent input across SPA navigation). */
@@ -85,7 +83,6 @@ const props = withDefaults(
     autoScroll: true,
     navigation: undefined,
     attachmentAdapter: undefined,
-    asr: undefined,
     completionSources: undefined,
     draftStorage: undefined,
     draftKey: undefined,
@@ -129,7 +126,7 @@ const BUILTIN_TOOL_SLOTS = new Set(['tool-ask_user', 'tool-todo_management', 'to
 type ToolScope = { message: Message }
 /** Rich Q&A payload for an `ask_user` tool (shared by Web + VS Code). */
 function askPayload(scope: ToolScope) {
-  return askUser(scope.message) ?? { question: '', options: [] }
+  return askUser(scope.message) ?? { question: '', options: [], answer: '' }
 }
 function todosOf(scope: ToolScope) {
   return todoItems(scope.message)
@@ -301,6 +298,10 @@ const agentNames = computed<Record<string, string>>(() =>
                   <span v-if="opt.description" class="broca-tool-ask__desc">- {{ opt.description }}</span>
                 </li>
               </ul>
+              <div v-if="askPayload(scope).answer" class="broca-tool-ask__answer" data-testid="ask-user-answer">
+                <span class="broca-tool-ask__answer-label">用户回答：</span>
+                <pre class="broca-tool-ask__answer-text">{{ askPayload(scope).answer }}</pre>
+              </div>
             </div>
           </template>
           <template #tool-todo_management="scope">
@@ -347,7 +348,6 @@ const agentNames = computed<Record<string, string>>(() =>
           :model-value="input"
           :busy="busy"
           :attachment-adapter="attachmentAdapter"
-          :asr="asr"
           :sources="completionSources"
           :draft-storage="draftStorage"
           :draft-key="draftKey"
@@ -639,6 +639,28 @@ const agentNames = computed<Record<string, string>>(() =>
 }
 .broca-tool-ask__desc {
   color: var(--broca-color-fg-muted);
+}
+/* 用户的回答直接跟在问题下面：answer 来自 tool_call 的 result，可能有多行。 */
+.broca-tool-ask__answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--broca-color-border);
+  font-size: var(--broca-text-sm, 0.875rem);
+}
+.broca-tool-ask__answer-label {
+  color: var(--broca-color-fg-muted);
+}
+.broca-tool-ask__answer-text {
+  margin: 0;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: inherit;
 }
 .broca-tool-todo {
   margin-top: 6px;

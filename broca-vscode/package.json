@@ -121,6 +121,7 @@
     "@broca/ext-file-preview": "workspace:*",
     "@broca/ext-message-search": "workspace:*",
     "@broca/ext-screenshot": "workspace:*",
+    "@broca/ext-voice-input": "workspace:*",
     "@broca/features": "workspace:*",
     "@broca/protocol": "workspace:*",
     "@broca/ui": "workspace:*"

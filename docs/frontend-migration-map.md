@@ -97,9 +97,9 @@
 | 80 | `broca-web/frontend/src/components/WorkspacePicker.vue` | `hostBridge.browseWorkspace` + `@broca/features` SettingsPanels | 旧 view/component 删除，改挂共享实现 |
 | 81 | `broca-web/frontend/src/components/__tests__/AgentSidebar.iosFont.test.ts` | `packages/features/src/components/input/chatInput.test.ts` | 断言描述保留，见 5.1 C-ID 索引 |
 | 82 | `broca-web/frontend/src/components/__tests__/ChatTurnCard.nonBlocking.test.ts` | `packages/protocol/src/logic/c02-turn-interaction.test.ts` | 断言描述保留，见 5.1 C-ID 索引 |
-| 83 | `broca-web/frontend/src/services/asrClient.ts` | `broca-web/frontend/src/platform/asrClient.ts` / `hostBridge.asr` | I15 |
-| 84 | `broca-web/frontend/src/services/audioRecorder.ts` | `broca-web/frontend/src/platform/audioRecorder.ts` | I15 |
-| 85 | `broca-web/frontend/src/services/audioWorkletProcessor.js` | `broca-web/frontend/src/platform/audioWorkletProcessor.js` | 路径迁入 platform |
+| 83 | `broca-web/frontend/src/services/asrClient.ts` | `extensions/voice-input/src/frontend/asrClient.ts`（Phase 3 二次迁移：原落点 `platform/asrClient.ts` 已删） | I15 |
+| 84 | `broca-web/frontend/src/services/audioRecorder.ts` | `extensions/voice-input/src/frontend/audioRecorder.ts`（同上；worklet 源码内联为 Blob URL） | I15 |
+| 85 | `broca-web/frontend/src/services/audioWorkletProcessor.js` | 已内联进 `extensions/voice-input/src/frontend/audioRecorder.ts` 的 `WORKLET_SOURCE`（无独立文件） | 语音输入改由扩展拥有 |
 | 86 | `broca-web/frontend/src/stores/__tests__/agent.statusMerge.test.ts` | `packages/protocol/src/logic/agentStatus.test.ts` | C03 |
 | 87 | `broca-web/frontend/src/stores/__tests__/chat.requestResolved.test.ts` | `packages/features/src/stores/c04-request-resolved.test.ts` | C04 |
 | 88 | `broca-web/frontend/src/stores/agent.ts` | `@broca/features/src/stores/agent.ts` | 9 文件旧 store 删除，共享领域切片唯一实现 |

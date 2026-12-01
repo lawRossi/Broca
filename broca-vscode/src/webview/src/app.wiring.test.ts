@@ -56,8 +56,10 @@ describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
     expect(webChat).not.toMatch(/@send-with-files=/)
   })
 
-  it('derives the ASR / attachment / draft ports from the platform host bridge', () => {
-    expect(shell).toMatch(/const asrAdapter = platform\.hostBridge\?\.asr/)
+  it('derives the attachment / draft ports from the platform host bridge', () => {
+    // Phase 3：语音输入不再经绑定层透传 —— 麦克风由 `extensions/voice-input` 注册
+    // `AudioInput` token 提供，宿主桥的 `asr` 只给该扩展自己用（`HostBridge.asr` 已可选）。
+    expect(shell).not.toMatch(/asrAdapter/)
     expect(shell).toMatch(/const draftStorage = platform\.storage/)
     expect(shell).toMatch(/const attachmentAdapter: AttachmentAdapter \| undefined = platform\.hostBridge/)
     expect(shell).toMatch(/await platform\.hostBridge!\.uploadFile\(\{ content: file, name: file\.name \}\)/)
@@ -472,7 +474,8 @@ describe('root 贡献通过宿主 outlet 渲染（VS Code webview）', () => {
 /**
  * Task 3.5 — 三项功能迁出宿主后，webview 的「功能不回退」按两条互补证据锁定（同上一节
  * 的理由：本 project 没有 Vue 插件，不能整棵挂载 `App.vue`）：
- *   ① 入口契约：`main.ts` 静态装配三个内置扩展，且在 `mount()` 之前 `await` 激活 ——
+ *   ① 入口契约：`main.ts` 静态装配四个内置扩展（含 Phase 3 的 voice-input），且在
+ *      `mount()` 之前 `await` 激活 ——
  *      webview 没有运行时加载器，漏装配就等于该功能在 VS Code 里彻底消失；
  *   ② 外壳契约：`App.vue` 里不再有搜索弹窗、📂 入口与文件页 —— 它们由扩展贡献，
  *      宿主只保留 `#dialogs` 槽给共享弹窗（权限 / 追问 / diff）。
@@ -480,16 +483,23 @@ describe('root 贡献通过宿主 outlet 渲染（VS Code webview）', () => {
  * （`extension_chat_action_is_the_only_owner_of_a_message_action`）覆盖：webview 与 Web
  * 用的是同一份绑定层，这一点由本文件上一节「两端外壳共用 useChatShell」守住。
  */
-describe('三项功能由扩展提供（VS Code webview，Task 3.5）', () => {
+describe('内置功能由扩展提供（VS Code webview，Task 3.5 / Phase 3）', () => {
   const appSource = read('src/webview/src/App.vue')
   const mainSource = read('src/webview/src/main.ts')
 
-  it('main.ts 装配三个内置扩展，并在挂载前 await 激活', () => {
-    for (const pkg of ['@broca/ext-screenshot', '@broca/ext-message-search', '@broca/ext-file-preview']) {
+  it('main.ts 装配四个内置扩展，并在挂载前 await 激活', () => {
+    for (const pkg of [
+      '@broca/ext-screenshot',
+      '@broca/ext-message-search',
+      '@broca/ext-file-preview',
+      '@broca/ext-voice-input',
+    ]) {
       expect(mainSource).toContain(pkg)
     }
-    // 顺序：截图 overlay → 搜索弹窗 → 文件页（与 Web 入口一致）。
-    const order = ['ext-screenshot', 'ext-message-search', 'ext-file-preview'].map((pkg) => mainSource.indexOf(pkg))
+    // 顺序：截图 overlay → 搜索弹窗 → 文件页 → 语音输入（与 Web 入口一致）。
+    const order = ['ext-screenshot', 'ext-message-search', 'ext-file-preview', 'ext-voice-input'].map((pkg) =>
+      mainSource.indexOf(pkg),
+    )
     expect(order).toEqual([...order].sort((a, b) => a - b))
 
     expect(mainSource).toMatch(/await extensions\.activate\(\s*\w+,\s*\w+Manifest,?\s*\)/)

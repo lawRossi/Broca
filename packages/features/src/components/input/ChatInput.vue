@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, watch } from 'vue'
-import { BrocaCapabilitiesKey, UiButton, UiInput } from '@broca/ui'
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { BrocaRegistryKey, UiButton, UiInput, defaultRegistry, useComponentToken } from '@broca/ui'
 import type { StoragePort } from '@broca/protocol'
 import {
   applyCompletion,
@@ -10,7 +10,7 @@ import {
   type CompletionSource,
   type CompletionToken,
 } from './completion.ts'
-import type { AsrAdapter, AsrAdapterEvent, AttachmentAdapter, UploadedFileData } from './attachment.ts'
+import type { AttachmentAdapter, UploadedFileData } from './attachment.ts'
 
 interface PendingFile {
   id: number
@@ -31,7 +31,6 @@ const props = withDefaults(
     maxLength?: number
     /** Optional platform bridges — omitted in unit tests / capability-disabled hosts. */
     attachmentAdapter?: AttachmentAdapter
-    asr?: AsrAdapter
     draftStorage?: StoragePort
     draftKey?: string
     /** When false, the input is disabled and placeholder changes (Web runner awareness). */
@@ -46,7 +45,6 @@ const props = withDefaults(
     sources: () => [],
     maxLength: 4000,
     attachmentAdapter: undefined,
-    asr: undefined,
     draftStorage: undefined,
     draftKey: undefined,
     runnerAlive: true,
@@ -62,8 +60,6 @@ const emit = defineEmits<{
   sendWithFiles: [payload: { text: string; files: readonly UploadedFileData[] }]
   stop: []
   completion: [option: CompletionOption]
-  voice: []
-  'voice-text': [text: string]
 }>()
 
 const text = ref(props.modelValue)
@@ -83,13 +79,28 @@ function draftStoreKey(): string {
   return props.draftKey ? `${DRAFT_PREFIX}${props.draftKey}` : ''
 }
 
-// Voice state via injected ASR adapter.
-const isVoiceRecording = ref(false)
-const voicePartialText = ref('')
-const voiceError = ref('')
-/** 宿主侧音频采集能力（`voiceInputSupported`）：null = 未知（保持可点，对齐 main）。 */
-const hostVoiceSupported = ref<boolean | null>(null)
-let detachAsr: (() => void) | undefined
+/**
+ * 语音输入挂载点（Phase 3）。
+ *
+ * 核心不再知道「麦克风怎么工作」：只问注册表「有没有 `AudioInput` 组件」，有就挂上去，
+ * 它 `emit('text', chunk)` 时把文本追加进输入框。没有实现时渲染 `voice-hidden`，
+ * 输入框干净地没有麦克风。
+ *
+ * `defaultRegistry` 兜底**仅服务单测**（未注入 registry 时）。生产宿主必须经
+ * `createBrocaPlugin` 注入宿主自己的 registry（`createUIPlugin` 的 `registry` 选项），
+ * 否则扩展在其上 `register`/`unregister` 的 token 这里看不到。
+ */
+const registry = inject(BrocaRegistryKey, defaultRegistry)
+const AudioInputImpl = useComponentToken(registry, 'AudioInput')
+/** `AudioInput` 的 expose 契约（`commitAndStop` 先落残句，`stop` 只释放采集）。 */
+const audioInputRef = ref<AudioInputHandle | null>(null)
+/** 录音状态由 `AudioInput` 的 `recording` 事件回传，核心只用于「发送前先落残句」。 */
+const voiceRecording = ref(false)
+
+interface AudioInputHandle {
+  commitAndStop?: () => void | Promise<void>
+  stop?: () => void | Promise<void>
+}
 
 watch(
   () => props.modelValue,
@@ -107,51 +118,21 @@ onMounted(async () => {
       emit('update:modelValue', restored)
     }
   }
-  if (props.asr) {
-    detachAsr = props.asr.onEvent((event: AsrAdapterEvent) => {
-      switch (event.type) {
-        case 'partial':
-          // 只做预览，不写输入框（对齐 main：partial 会随后被 final 覆盖）。
-          voicePartialText.value = event.text ?? ''
-          emit('voice-text', event.text ?? '')
-          break
-        case 'final':
-          // main 的行为：final 直接追加到输入框，并清掉 partial 预览。
-          voicePartialText.value = ''
-          appendVoiceText(event.text ?? '')
-          emit('voice-text', event.text ?? '')
-          break
-        case 'error':
-          voiceError.value = event.error || event.text || '语音识别错误'
-          isVoiceRecording.value = false
-          voicePartialText.value = ''
-          break
-        case 'voiceInputStopped':
-          // 宿主主动停止（VS Code 扩展停止采集）：把残余 partial 落到输入框。
-          isVoiceRecording.value = false
-          commitVoicePartial()
-          break
-        case 'voiceInputSupported':
-          hostVoiceSupported.value = event.supported ?? null
-          if (event.error) voiceError.value = event.error
-          break
-        case 'status':
-        default:
-          // loading → ready 无需 UI 反馈。
-          break
-      }
-    })
-  }
 })
 
-onUnmounted(() => {
-  detachAsr?.()
-  detachAsr = undefined
-  // 卸载时不要在后台继续采集麦克风。
-  if (isVoiceRecording.value) {
-    isVoiceRecording.value = false
-    void props.asr?.stop()
-  }
+/**
+ * 卸载时释放采集。
+ *
+ * `commitAndStop()` 只把残句 emit 出去，**不保证**释放音频采集，所以这里还要再调
+ * `stop()`；两者都幂等（`AudioInput` 用 `captureActive` 判据），重复调用无副作用。
+ *
+ * 必须是 `onBeforeUnmount` 而不是 `onUnmounted`：Vue 在卸载子树的同一步就把模板 ref
+ * 置空，等 `onUnmounted` 跑到时 `audioInputRef.value` 已经是 `null`，两次调用都会
+ * 静默跳过（麦克风常亮、ASR WebSocket 悬挂）。
+ */
+onBeforeUnmount(() => {
+  void audioInputRef.value?.commitAndStop?.()
+  void audioInputRef.value?.stop?.()
 })
 
 watch(text, (value) => {
@@ -317,16 +298,15 @@ const isUploading = computed(() => pendingFiles.value.some((r) => r.status === '
 function submit(): void {
   if (isInputDisabled.value) return
   // 空输入框按 Enter 不能误中止正在运行的 Agent（停止按钮本身直接 emit('stop')）。
-  if (!text.value.trim() && !uploadedFiles().length && !isVoiceRecording.value) return
+  if (!text.value.trim() && !uploadedFiles().length && !voiceRecording.value) return
   if (props.busy) {
     emit('stop')
     return
   }
-  // 录音中直接发送：先落残句再停止采集（对齐 main）。
-  if (isVoiceRecording.value) {
-    commitVoicePartial()
-    isVoiceRecording.value = false
-    void props.asr?.stop()
+  // 录音中直接发送：先落残句、再释放采集（`commitAndStop` 一次做完，对齐 main）。
+  if (voiceRecording.value) {
+    voiceRecording.value = false
+    void audioInputRef.value?.commitAndStop?.()
   }
   // Keep failed attachments visible; block sending until they are removed/retried.
   if (pendingFiles.value.some((record) => record.status === 'error')) return
@@ -374,52 +354,21 @@ function onKeydown(event: KeyboardEvent): void {
   }
 }
 
-async function toggleVoice(): Promise<void> {
-  if (!props.asr) {
-    emit('voice')
-    return
-  }
-  if (isVoiceRecording.value) {
-    // 残余 partial 落盘后再停（对齐 main 的 stopVoiceRecording(true)）。
-    commitVoicePartial()
-    isVoiceRecording.value = false
-    await props.asr.stop()
-    return
-  }
-  voiceError.value = ''
-  if (!props.asr.supported || hostVoiceSupported.value === false) {
-    voiceError.value =
-      hostVoiceSupported.value === false
-        ? '当前环境不支持语音输入（未检测到可用音频采集）'
-        : 'Voice input is not supported.'
-    return
-  }
-  try {
-    await props.asr.start()
-    isVoiceRecording.value = true
-  } catch (error) {
-    voiceError.value = error instanceof Error ? error.message : String(error)
-    isVoiceRecording.value = false
-  }
-}
-
-/** 把 final/残余 partial 追加到输入框（main 的 `input += text` 语义）。 */
+/**
+ * 把 `AudioInput` 给的文本片段追加到输入框（迁移前 `input += text` 的语义）。
+ *
+ * 片段可能是 final 转录，也可能是「停止录音时落盘的残句」——核心不区分：追加即可。
+ */
 function appendVoiceText(chunk: string): void {
   if (!chunk) return
   setText(text.value ? `${text.value}${chunk}` : chunk)
 }
 
-function commitVoicePartial(): void {
-  if (voicePartialText.value) {
-    appendVoiceText(voicePartialText.value)
-    voicePartialText.value = ''
-  }
-}
-
 watch(
   () => props.busy,
   (busy) => {
-    if (!busy && voicePartialText.value) commitVoicePartial()
+    // busy → idle：把还在录音的残句落盘（`AudioInput` 内部先 flush 再释放采集）。
+    if (!busy && voiceRecording.value) void audioInputRef.value?.commitAndStop?.()
   },
 )
 
@@ -428,25 +377,6 @@ const canSend = computed(
     !isInputDisabled.value &&
     (props.busy || text.value.trim().length > 0 || pendingFiles.value.some((r) => r.status === 'success')),
 )
-// Voice is available when the host provides native audio OR an ASR adapter (Web
-// uses a WebSocket ASR bridge even though `nativeAudio` is false). This matches
-// main, which always renders the mic button (disabled when unsupported).
-const capabilities = inject(BrocaCapabilitiesKey, { has: () => false })
-const voiceVisible = computed(() => capabilities.has('nativeAudio') || Boolean(props.asr))
-const voiceAvailable = computed(() => Boolean(props.asr?.supported) && hostVoiceSupported.value !== false)
-const micDisabled = computed(() => !props.runnerAlive || isInputDisabled.value)
-/** 麦克风按钮提示：不可用时说明原因（对齐 main 的 micTooltip）。 */
-const voiceTitle = computed(() => {
-  if (!props.runnerAlive) return '进程未运行'
-  if (hostVoiceSupported.value === false) return '当前环境不支持语音输入（未检测到可用音频采集）'
-  if (props.asr && !props.asr.supported) return '当前环境不支持语音输入'
-  return isVoiceRecording.value ? '点击停止录音' : '点击开始语音输入'
-})
-
-function clearVoiceError(): void {
-  voiceError.value = ''
-}
-
 /** Lightweight per-type glyph for attachment previews (aligns with main). */
 function fileIcon(name: string): string {
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
@@ -483,27 +413,6 @@ function formatSize(bytes?: number): string {
       <span class="broca-chat-input__target" :data-target="targetAgent || 'Assistant'">{{
         targetAgent || 'Assistant'
       }}</span>
-    </div>
-
-    <!-- Voice status bar (partial transcript + errors) -->
-    <div
-      v-if="isVoiceRecording || voiceError"
-      class="broca-chat-input__voice-status"
-      :class="{ 'is-error': Boolean(voiceError) }"
-      data-testid="voice-status"
-    >
-      <template v-if="voiceError">
-        <span aria-hidden="true">⚠️</span>
-        <span role="alert">{{ voiceError }}</span>
-        <button type="button" class="broca-chat-input__voice-clear" aria-label="关闭" @click="clearVoiceError">
-          ✕
-        </button>
-      </template>
-      <template v-else>
-        <span class="broca-chat-input__voice-dot" />
-        <span v-if="voicePartialText">{{ voicePartialText }}</span>
-        <span v-else>正在聆听…</span>
-      </template>
     </div>
 
     <!-- Attachment preview (C05/C07) -->
@@ -593,47 +502,20 @@ function formatSize(bytes?: number): string {
           @click="pickFiles"
           >📎</UiButton
         >
-        <UiButton
-          v-if="voiceVisible"
-          size="small"
-          data-testid="voice-button"
-          :disabled="micDisabled || busy || (Boolean(asr) && !voiceAvailable)"
-          class="broca-chat-input__tool"
-          :class="{ 'is-recording': isVoiceRecording }"
-          :title="voiceTitle"
-          :aria-label="isVoiceRecording ? '停止录音' : '语音输入'"
-          @click="toggleVoice"
-        >
-          <svg
-            v-if="isVoiceRecording"
-            class="broca-chat-input__mic-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="6" y="6" width="12" height="12" rx="2" />
-          </svg>
-          <svg
-            v-else
-            class="broca-chat-input__mic-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-            <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-            <line x1="12" y1="19" x2="12" y2="23" />
-            <line x1="8" y1="23" x2="16" y2="23" />
-          </svg>
-        </UiButton>
+        <!--
+          语音输入挂载点：核心只要求「注册表里有 AudioInput」。没有实现时渲染一个
+          空 span（`voice-hidden`），输入框干净地没有麦克风；扩展在此注册即可出现。
+          `disabled` / `runnerAlive` 交给实现自己决定 title 文案。
+        -->
+        <component
+          :is="AudioInputImpl"
+          v-if="AudioInputImpl"
+          ref="audioInputRef"
+          :disabled="isInputDisabled || busy"
+          :runner-alive="runnerAlive"
+          @text="appendVoiceText"
+          @recording="voiceRecording = $event"
+        />
         <span v-else data-testid="voice-hidden" />
         <UiButton
           v-if="busy"
@@ -873,41 +755,6 @@ function formatSize(bytes?: number): string {
 }
 .broca-chat-input__attachment-meta .is-error {
   color: var(--broca-color-danger, #f56c6c);
-}
-
-/* Voice status bar. */
-.broca-chat-input__voice-status {
-  display: flex;
-  align-items: center;
-  gap: var(--broca-space-2);
-  padding: var(--broca-space-1) var(--broca-space-2);
-  border-radius: var(--broca-radius-md, 8px);
-  font-size: 0.9em;
-  background: rgba(64, 158, 255, 0.08);
-  color: var(--broca-color-primary, #409eff);
-}
-.broca-chat-input__voice-status.is-error {
-  background: rgba(245, 108, 108, 0.1);
-  color: var(--broca-color-danger, #f56c6c);
-}
-.broca-chat-input__voice-clear {
-  margin-left: auto;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-.broca-chat-input__voice-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--broca-color-primary, #409eff);
-  animation: broca-voice-blink 1s ease-in-out infinite;
-}
-@keyframes broca-voice-blink {
-  50% {
-    opacity: 0.3;
-  }
 }
 
 /* 窄屏把输入区压扁一点，给消息列表多留一屏高度。textarea 必须保持 16px

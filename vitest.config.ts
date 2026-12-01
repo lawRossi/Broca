@@ -195,16 +195,26 @@ const cwdEnv = (path: string) => ({ BROCA_TEST_PROJECT_ROOT: fromHere(path) })
 /**
  * Task 3.1 — **内置扩展的 project 按目录自动生成，不写任何 id 字面量。**
  *
- * 规则只有一条：`extensions/<id>/` 里有 `extension.json` 就是一个扩展 → 一个 jsdom
- * project（只收集该包 `src` 下的单元测试，共享 `setupFiles`，自己的
- * `BROCA_TEST_PROJECT_ROOT`）。于是「新建一个扩展」= 建目录，**不需要动这个文件**，
+ * 规则：`extensions/<id>/` 里同时有 `extension.json` **和** `src/` 才算一个带前端产物的
+ * 扩展 → 一个 jsdom project（只收集该包 `src` 下的单元测试，共享 `setupFiles`，自己的
+ * `BROCA_TEST_PROJECT_ROOT`）。于是「新建一个前端扩展」= 建目录，**不需要动这个文件**，
  * 也就不会有「测试写了但 CI 从没跑过」的漏网（包级 `vitest.config.ts` 只服务于单跑）。
  *
- * 目录不存在时返回空数组：`extensions/` 在本任务之前并不存在，配置不能因此崩。
+ * `src/` 这一条是为了**纯后端扩展**（`extensions/feishu-bridge/` 只有 `backend/`）：
+ * 只看 `extension.json` 会给它生成一个只收集 `src/` 下测试、实际匹配零用例的
+ * project —— `--passWithNoTests` 也不覆盖「test 文件匹配不到」这种空 project。
+ *
+ * 目录不存在时返回空数组：`extensions/` 早期并不存在，配置不能因此崩。
  */
 const EXTENSIONS_DIR = fromHere('./extensions')
+const hasFrontendSources = (id: string) => existsSync(join(EXTENSIONS_DIR, id, 'src'))
 const extensionIds = (existsSync(EXTENSIONS_DIR) ? readdirSync(EXTENSIONS_DIR, { withFileTypes: true }) : [])
-  .filter((entry) => entry.isDirectory() && existsSync(join(EXTENSIONS_DIR, entry.name, 'extension.json')))
+  .filter(
+    (entry) =>
+      entry.isDirectory() &&
+      existsSync(join(EXTENSIONS_DIR, entry.name, 'extension.json')) &&
+      hasFrontendSources(entry.name),
+  )
   .map((entry) => entry.name)
   .sort()
 const extensionProjects = extensionIds.map((id) => ({

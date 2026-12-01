@@ -4,14 +4,14 @@
  * 共享屏幕保持哑视图（props/emits）。本 composable 负责三件事：
  *   1. 把 `chat` / `agent` store 摊平成 `ChatWorkspace` 的 props；
  *   2. 把屏幕意图翻译成 store 调用（发送 / 停止 / 撤销 / 翻页 / 侧栏…）；
- *   3. 派生平台端口（附件上传、ASR、草稿存储、`@`/`#`/`/` 补全源）与对话框状态。
+ *   3. 派生平台端口（附件上传、草稿存储、`@`/`#`/`/` 补全源）与对话框状态。
  *
  * 平台差异只经两个回调注入：`onNavigate`（Web 路由 vs VS Code 面板屏幕）与
  * `onPreviewFile`（`window.open` vs `HostBridge.openFile`）。其余一律共享。
  *
  * 回归背景（为什么必须收口）：这份"接线"原先两端各写一遍，于是出现过多次
  * 只有一端正确的偏差——
- *   - VS Code 漏传 `asr` / `attachmentAdapter` / `draftStorage`（麦克风与 📎 死按钮）；
+ *   - VS Code 漏传 `attachmentAdapter` / `draftStorage`（📎 与草稿恢复死掉）；
  *   - VS Code 的 Realtime 适配器漏发连接状态 → `busy` 恒为 true（输入框永远「停止」、
  *     Enter 变成 abort）；
  *   - 两端各写一份 `saveAgentConfig`，Web 那份绕过 store（不更新缓存、不报错）；
@@ -36,7 +36,7 @@ import type { DisplayMode } from '../stores/preferences.ts'
 import type { TurnSummary } from '../stores/turnsSlice.ts'
 import type { NavigationRef } from '../navigation'
 import { useChatCompletionSources } from '../components/input/completionSources.ts'
-import type { AsrAdapter, AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
+import type { AttachmentAdapter, UploadedFileData } from '../components/input/attachment.ts'
 import type { CompletionSource } from '../components/input/completion.ts'
 import { BrocaChatActionsKey } from '../extensions/keys'
 
@@ -67,7 +67,6 @@ export interface ChatWorkspaceProps {
   showRightSidebar: boolean
   flush: boolean
   attachmentAdapter?: AttachmentAdapter
-  asr?: AsrAdapter
   completionSources: readonly CompletionSource[]
   draftStorage?: StoragePort
   draftKey: string
@@ -125,7 +124,6 @@ export interface ChatShellBinding {
   readonly targetAgentName: string
   readonly isMobile: boolean
   readonly attachmentAdapter: AttachmentAdapter | undefined
-  readonly asrAdapter: AsrAdapter | undefined
   readonly draftStorage: StoragePort | undefined
   readonly completionSources: readonly CompletionSource[]
   /** diff 对话框（两端都是共享 `DiffDialog`）。 */
@@ -193,8 +191,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
         },
       }
     : undefined
-  /** ASR 语音输入端口（Web 走 WS ASR 桥；VS Code 由扩展宿主采集麦克风）。 */
-  const asrAdapter = platform.hostBridge?.asr
   /** 草稿持久化（未发送的输入跨导航/重渲染保留）。 */
   const draftStorage = platform.storage
   /** `@` agent / `#` 路径 / `/` 命令补全 —— 两端同一份定义。 */
@@ -345,7 +341,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     },
     flush: options.flush ?? false,
     attachmentAdapter,
-    asr: asrAdapter,
     completionSources,
     draftStorage,
     get draftKey() {
@@ -412,7 +407,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
       return isMobile.value
     },
     attachmentAdapter,
-    asrAdapter,
     draftStorage,
     completionSources,
     diffVisible,

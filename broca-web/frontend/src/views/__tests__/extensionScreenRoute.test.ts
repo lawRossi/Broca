@@ -30,9 +30,12 @@ const received: Record<string, unknown>[] = []
 
 const FilesProbe = defineComponent({
   name: 'FilesProbe',
-  props: { path: { type: [String, Array], default: undefined } },
+  props: {
+    path: { type: [String, Array], default: undefined },
+    sessionId: { type: String, default: '' },
+  },
   setup(props) {
-    received.push({ path: props.path })
+    received.push({ path: props.path, sessionId: props.sessionId })
     return () => h('div', { 'data-testid': 'files-probe' }, String(props.path ?? ''))
   },
 })
@@ -53,14 +56,33 @@ describe('ExtensionScreenRoute — /files deep link', () => {
 
     expect(wrapper.find('[data-testid="files-probe"]').exists()).toBe(true)
     // The one assertion that matters: the contributed screen *received* the deep link.
-    expect(received[0]).toEqual({ path: '/tmp/a.md' })
+    expect(received[0]).toEqual({ path: '/tmp/a.md', sessionId: '' })
+  })
+
+  /**
+   * 回归：`?session_id=` 必须经同一个 `:scope` 通道到扩展，否则文件浏览页只会发
+   * `listFiles({ path: '.' })`，后端回落 cwd —— 从聊天页 📂 进来看到的不是会话 workspace。
+   * key 名对不上（比如写成 `session_id`）在这里会变成 `''`，扩展侧则安静地用 cwd。
+   */
+  it('query_session_id_reaches_extension_screen_scope', () => {
+    mountRoute({ session_id: 's-1' })
+
+    expect(received[0]).toEqual({ path: undefined, sessionId: 's-1' })
+  })
+
+  it('session_id_a_repeated_query_uses_the_first_value_and_missing_is_empty', () => {
+    mountRoute({ session_id: ['s-1', 's-2'] })
+    expect(received[0]).toEqual({ path: undefined, sessionId: 's-1' })
+
+    mountRoute({})
+    expect(received[0]).toEqual({ path: undefined, sessionId: '' })
   })
 
   it('a_missing_query_still_renders_the_screen_without_a_path', () => {
     const wrapper = mountRoute({})
 
     expect(wrapper.find('[data-testid="files-probe"]').exists()).toBe(true)
-    expect(received[0]).toEqual({ path: undefined })
+    expect(received[0]).toEqual({ path: undefined, sessionId: '' })
   })
 
   it('a_repeated_query_uses_the_first_value', () => {
@@ -68,7 +90,7 @@ describe('ExtensionScreenRoute — /files deep link', () => {
     // array) keeps the extension's `path` prop a plain string.
     mountRoute({ path: ['/a.md', '/b.md'] })
 
-    expect(received[0]).toEqual({ path: '/a.md' })
+    expect(received[0]).toEqual({ path: '/a.md', sessionId: '' })
   })
 
   it('renders the disabled placeholder when the extension contributes no screen', () => {

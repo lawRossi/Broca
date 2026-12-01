@@ -1,12 +1,12 @@
 /**
- * 浏览器音频采集回归（R3.4 覆盖率补测）。
+ * 浏览器音频采集回归（迁移自 `broca-web/frontend/src/platform/__tests__/audioRecorder.test.ts`）。
  *
  * `audioRecorder.ts` 是 88 行零覆盖的纯浏览器胶水：安全上下文校验、stream 复用、
  * 16kHz 降采样与 Float32→Int16 转换都没有任何用例。这里用手写 stub 顶替
  * `AudioContext`/`AudioWorkletNode`（jsdom 两个都没有），不触发真实麦克风。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AudioRecorder } from '@/platform/audioRecorder'
+import { AudioRecorder } from './audioRecorder.ts'
 
 class FakeTrack {
   readyState: MediaStreamTrackState = 'live'
@@ -100,6 +100,17 @@ class FakeAudioContext {
 const getUserMedia = vi.fn(async () => new FakeStream())
 
 function installBrowserEnv(): void {
+  // jsdom 没有 `URL.createObjectURL`，而扩展把 AudioWorklet 源码内联成 Blob URL 加载。
+  Object.defineProperty(URL, 'createObjectURL', {
+    value: vi.fn(() => 'blob:voice-input-worklet'),
+    writable: true,
+    configurable: true,
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    value: vi.fn(),
+    writable: true,
+    configurable: true,
+  })
   vi.stubGlobal('AudioContext', FakeAudioContext)
   vi.stubGlobal('AudioWorkletNode', FakeWorkletNode)
   Object.defineProperty(window, 'isSecureContext', { value: true, configurable: true })
@@ -227,15 +238,31 @@ describe('AudioRecorder', () => {
     expect(recorder.isRecording).toBe(false)
   })
 
-  it('stop tears the graph down but keeps the stream for the next start', async () => {
+  it('stop tears the graph down and releases the microphone (tab indicator off)', async () => {
     await recorder.start(() => {})
     const context = FakeAudioContext.last!
+    const stream = (await getUserMedia.mock.results[0]!.value) as FakeStream
+
     recorder.stop()
 
     expect(context.close).toHaveBeenCalled()
-    expect(FakeAudioContext.last).toBe(context)
-    await recorder.start(() => {})
-    expect(getUserMedia).toHaveBeenCalledTimes(1)
+    expect(recorder.isRecording).toBe(false)
+    // 回归：以前为了「下次复用」故意不停 track，结果关掉录音后浏览器 tab 一直显示录音中。
+    expect(stream.tracks.every((t) => t.stopped)).toBe(true)
+  })
+
+  it('a recording started after stop re-acquires the microphone', async () => {
+    const frames: ArrayBuffer[] = []
+    await recorder.start((data) => frames.push(data))
+    recorder.stop()
+
+    await recorder.start((data) => frames.push(data))
+
+    // 第二次录音必须重新 getUserMedia（权限已授予，不再弹窗），并且能重新出帧。
+    expect(getUserMedia).toHaveBeenCalledTimes(2)
+    expect(recorder.isRecording).toBe(true)
+    lastWorklet().emitFrame(new Float32Array([0, 1, -1]))
+    expect(frames).toHaveLength(1)
   })
 
   it('logs a diagnostic RMS line every 20 frames', async () => {

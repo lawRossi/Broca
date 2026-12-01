@@ -24,6 +24,12 @@ dependencies = [
     "onnxruntime (>=1.16.0,<2.0.0)"
 ]
 
+# 可选能力：飞书桥接扩展（extensions/feishu-bridge）。
+# **不写进主依赖** —— 装不上时后端必须照常启动（扩展的 startup() 会优雅降级）。
+# 安装：`poetry install --extras feishu`（或 `pip install 'backend[feishu]'`）。
+[project.optional-dependencies]
+feishu = ["lark-oapi>=1.4,<2"]
+
 [tool.poetry]
 packages = [{include = "app", from = "."}]
 

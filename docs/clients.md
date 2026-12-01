@@ -45,11 +45,31 @@ Web 与 VS Code 的截图能力由**内置扩展 `extensions/screenshot` 提供�
 
 约束：`getDisplayMedia` 需要安全上下文（HTTPS 或 `localhost`）。VS Code webview 等不支持捕获的宿主下 `isScreenshotSupported()` 为 `false`，组件既不渲染也不劫持 `Ctrl+Shift+X`（该组合在 VS Code 中是扩展视图）。宿主也可复用 `useScreenshot()` 自行挂触发按钮，产出物始终是剪贴板图片。
 
+### 语音输入（内置扩展 `voice-input`）
+
+Web 与 VS Code 的语音输入由**内置扩展 `extensions/voice-input` 提供，默认启用**。聊天输入框右侧的麦克风按钮
+就是该扩展注册的 `AudioInput` 组件：核心 `ChatInput` 只留一个挂载点，**扩展不在 = 按钮不在**（渲染
+`data-testid="voice-hidden"`）。
+
+| 项 | 内容 |
+|---|---|
+| 配置 | `~/.broca/configs/extensions/voice-input.json`（与 `configs.json` 同目录的 `extensions/`；键集合见 `extensions/voice-input/README.md`，文件缺失时首次读取会自动落盘一份模板） |
+| 环境变量 | **ASR 的 `BROCA_ASR_*` 通道已移除**，也没有 `configs.json` 的 `asr` 分组 —— 调参只认上面那份 JSON |
+| REST 状态 | `GET /api/voice-input/status` |
+| 音频通道 | `WS /api/asr/stream`（上行 16-bit LE PCM，下行 `status`/`partial`/`final`/`error`） |
+| 停用 | 设置 → 扩展关掉「语音输入」：**前端立刻生效，无需刷新页面**（撤销组件 token）；`WS /api/asr/stream` 与 `/api/voice-input/status` 需要重启后端才消失（路由在启动时装配） |
+| 依赖 | 识别引擎 `sherpa-onnx` 是后端**主依赖**（随 `broca-web/backend` 一起装）；模型文件路径由配置的 `model_dir` 决定 |
+
+排障与验收命令（含真实麦克风演示步骤）见 `extensions/voice-input/README.md`。
+
 ## Web 后端
 
 `broca-web/backend/` — FastAPI REST API 服务
 
-- **API 路由**：sessions、session_runner、files（上传/raw 读取）、tasks、jobs、crews、commands、config、skills、tools、asr、user
+- **API 路由**：sessions、session_runner、files（上传/raw 读取）、tasks、jobs、crews、commands、config、skills、tools、user
+- **扩展自带路由**（`/api` + `backend.prefix` + 扩展自己的路径，扩展停用即消失）：
+  `/api/feishu-bridge/status`、`/api/voice-input/status`、`/api/session/{id}/messages/search`、
+  `/api/files/info|preview|edit`，以及语音的 WebSocket `/api/asr/stream`。**语音识别不是核心路由**
 - **SocketIO Runtime**：集成 Broca SocketIO Server 运行时
 - **认证**：Supabase JWT token 验证
 - **Runner 集成**：管理 Session Runner 子进程

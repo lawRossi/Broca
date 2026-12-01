@@ -69,11 +69,24 @@ export function screenRoute(ref: NavigationRef): string {
       const jobId = param(ref, 'job_id')
       return jobId ? `${SCREEN_PATHS.jobs}?job_id=${enc(jobId)}` : SCREEN_PATHS.jobs
     }
-    case 'files':
-      return SCREEN_PATHS.files
+    case 'files': {
+      // 文件浏览页的「默认目录」是会话 workspace，但只有后端知道 workspace 是什么
+      // （`listFiles({ path: '.', session_id })` → `Session.workspace`）。所以会话必须
+      // 进 URL：丢掉 `session_id` 时 `/files` 只能落到后端进程 cwd（用户看到的
+      // 「从聊天页进来不是我的项目目录」就是这么来的）。
+      const filesSession = param(ref, 'session_id')
+      return filesSession ? `${SCREEN_PATHS.files}?session_id=${enc(filesSession)}` : SCREEN_PATHS.files
+    }
     case 'filePreview': {
+      // `path` 与 `session_id` 一起进 query：预览弹窗关掉后回到 `/files`，会话仍在，
+      // 否则关一次弹窗就把默认目录踢回服务器 cwd。
       const path = param(ref, 'path')
-      return path ? `${SCREEN_PATHS.files}?path=${enc(path)}` : SCREEN_PATHS.files
+      const session = param(ref, 'session_id')
+      const query = new URLSearchParams()
+      if (path) query.set('path', path)
+      if (session) query.set('session_id', session)
+      const search = query.toString()
+      return search ? `${SCREEN_PATHS.files}?${search}` : SCREEN_PATHS.files
     }
     case 'auth':
       return SCREEN_PATHS.auth
@@ -105,7 +118,9 @@ export function screenForPath(path: string): { screen: string; params?: Record<s
   }
   if (rawPath.startsWith(SCREEN_PATHS.files)) {
     const path = query.get('path')
-    return path ? { screen: 'filePreview', params: { path } } : { screen: 'files' }
+    const sessionId = query.get('session_id')
+    if (path) return { screen: 'filePreview', params: sessionId ? { path, session_id: sessionId } : { path } }
+    return sessionId ? { screen: 'files', params: { session_id: sessionId } } : { screen: 'files' }
   }
   const executionId = query.get('execution_id')
   const chatSession = query.get('session_id') ?? rawPath.slice(SCREEN_PATHS.chat.length).replace(/^\//, '')

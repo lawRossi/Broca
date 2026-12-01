@@ -265,9 +265,17 @@ async def health_check() -> dict[str, Any]:
 # HTTP API router — auth via verify_token (Bearer token)
 app.include_router(api_router, prefix="/api", dependencies=[Depends(verify_token)])
 
-# ASR WebSocket router — registered separately WITHOUT the verify_token
-# dependency because HTTPBearer is incompatible with WebSocket routes.
-# The ASR endpoint implements its own auth: query-param token + loopback check.
-from app.api.asr import router as asr_router  # noqa: E402
+# 扩展 WebSocket 路由 —— 固定挂 /api，**不带** verify_token、**不吃** manifest.prefix。
+# （HTTPBearer 与 WS 握手不兼容；WS URL 被客户端硬编码，例如 /api/asr/stream。）
+# 规则与 `ExtensionHost.load()` 里的 ws_router 校验同源，见
+# app/extensions/host.py::mount_extension_ws_routers 与 docs/extensions-development.md §6。
+try:
+    from app.extensions.host import mount_extension_ws_routers
 
-app.include_router(asr_router, prefix="/api")
+    mount_extension_ws_routers(app)
+except Exception:
+    logger.exception("扩展 WebSocket 路由装配失败，核心 API 不受影响")
+
+# 语音输入的 ASR WebSocket 路由（``/api/asr/stream``）不再由核心装配：它随
+# ``extensions/voice-input`` 迁移，走上一条的 ``ws_router`` 通用通道 —— 扩展停用即端点消失，
+# 核心不再持有任何 ASR 代码（Phase 3 Task 3.1）。

@@ -2,7 +2,8 @@
  * Task 3.5 guard: the three migrated features must not creep back into the host.
  *
  * Phase 3 moved the screenshot overlay, the message-search dialog and the file-preview
- * page into `extensions/*` — and the whole point of G2 ("ownership") is that the host
+ * page into `extensions/*`, and later the whole voice input (mic UI + audio capture + ASR
+ * client) into `@broca/ext-voice-input` — and the whole point of G2 ("ownership") is that the host
  * has *one* copy: the extension's. Behaviour tests cannot prove absence (a re-added
  * dialog would just render again), so this guard asserts on the source text, using the
  * repo convention for these guards: read the real tree, and prove sensitivity against a
@@ -39,6 +40,14 @@ export const RESIDUE_SYMBOLS = [
   'FilesScreen',
   'components/screenshot',
   'views/Files.vue',
+  // Phase 3：语音输入（麦克风 UI + 音频采集 + ASR 客户端）整体归 `@broca/ext-voice-input`。
+  // 三个标记刻意写成**路径形状**而不是裸符号名：`asrClient` 这个名字在
+  // `broca-vscode/src/extension/asrClient.ts`（VS Code 宿主的原生 ASR 通道）里是合法且必须
+  // 保留的（G5），裸符号会把那条正确的代码判红。而 `platform/*` 是 Web 平台层的位置，
+  // 语音实现从那里消失就是「彻底剥离」的真正判据。
+  'platform/asrClient',
+  'platform/audioRecorder',
+  'platform/audioWorkletProcessor',
 ]
 
 /** Directories whose contents must be free of {@link RESIDUE_SYMBOLS}. */
@@ -152,6 +161,19 @@ describe('no feature residue in the host (Task 3.5)', () => {
     expect(scanNoFeatureResidue(root)).toEqual([
       'broca-vscode/src/webview/src/App.vue: `ChatSearchDialog` belongs to extensions/ now (Task 3.5)',
       'packages/features/src/index.ts: `ChatSearchDialog` belongs to extensions/ now (Task 3.5)',
+    ])
+  })
+
+  it('flags a re-added web asr implementation (voice input belongs to the extension)', () => {
+    // 语音输入的回归守卫：Web 平台层不允许再出现 ASR 客户端 / 采集器。用路径形状的标记，
+    // 所以 VS Code 宿主自己的 `src/extension/asrClient.ts`（合法保留）不会被误判。
+    const root = makeFixture({
+      'broca-web/frontend/src/platform/asrClient.ts': 'export const asrClient = 1\n',
+      'broca-vscode/src/extension/asrClient.ts': 'export const hostAsr = 1\n',
+    })
+
+    expect(scanNoFeatureResidue(root)).toEqual([
+      'broca-web/frontend/src/platform/asrClient.ts: `platform/asrClient` belongs to extensions/ now (Task 3.5)',
     ])
   })
 

@@ -1,0 +1,10 @@
+{
+  "app_id": "cli_fake_a1b2c3d4e5f6",
+  "app_secret": "fake_secret_0123456789abcdef0123456789ab",
+  "agent_id": "agent_fake_1234567890ab",
+  "text_prefix": "[飞书消息] ",
+  "dedup_max": 512,
+  "queue_maxsize": 0,
+  "client_id": "feishu_bridge",
+  "socketio_url": "http://localhost:7777"
+}

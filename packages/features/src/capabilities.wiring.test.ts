@@ -11,8 +11,9 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { createApp, h, inject } from 'vue'
-import { BrocaCapabilitiesKey, type CapabilityProvider } from '@broca/ui'
+import { createApp, defineComponent, h, inject } from 'vue'
+import type { Component } from 'vue'
+import { BrocaCapabilitiesKey, type CapabilityProvider, type ComponentToken } from '@broca/ui'
 import { resetPlatformForTests, type CapabilityFlags, type PlatformContext } from '@broca/protocol'
 import { capabilityProviderFrom, createBrocaPlugin, type BrocaPlugin } from './plugin'
 import { installGuideExample } from './plugin.example'
@@ -39,11 +40,16 @@ function platformWith(capabilities: CapabilityFlags): PlatformContext {
   return { ...createTestPlatform(), capabilities }
 }
 
-function pluginFor(capabilities: CapabilityFlags, override?: CapabilityFlags): BrocaPlugin {
+function pluginFor(
+  capabilities: CapabilityFlags,
+  override?: CapabilityFlags,
+  components?: Partial<Record<ComponentToken, Component>>,
+): BrocaPlugin {
   return createBrocaPlugin({
     platform: platformWith(capabilities),
     navigation: createNavigation(),
     ...(override ? { capabilities: override } : {}),
+    ...(components ? { components } : {}),
   })
 }
 
@@ -102,26 +108,50 @@ describe('createBrocaPlugin capability wiring (entry level)', () => {
     expect(seen[0]?.has('nativeFilePicker')).toBe(true)
   })
 
-  // 头部那个重复的「附件」按钮已移除：附件入口只有输入框里的 📎，
-  // 能力位现在只门控语音入口（nativeAudio）。
-  it('shows the voice entry when the platform declares nativeAudio', () => {
-    const wrapper = mount(ChatWorkspace, {
-      props: { messages: [], attachmentAdapter: { upload: async () => ({ name: 'a.txt', path: '/a.txt' }) } },
-      global: { plugins: [pluginFor(VSCODE_FLAGS)] },
-    })
-    expect(wrapper.find('[data-testid="voice-button"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="voice-hidden"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="attach-button"]').exists()).toBe(false)
+  // 头部那个重复的「附件」按钮已移除：附件入口只有输入框里的 📎。
+  // Phase 3：语音入口也**不再**由能力位门控 —— 它只由「注册表里有没有 `AudioInput`」
+  // 决定（`nativeAudio` 是宿主采集能力描述，不是 UI 开关）。这两条用例把两件事分开钉住：
+  // 1. 能力位怎么声明都不影响麦克风是否出现；2. 注册了 token 就出现。
+  const FakeAudioInput = defineComponent({
+    name: 'FakeAudioInput',
+    emits: ['text', 'recording'],
+    setup: () => () => h('button', { 'data-testid': 'voice-button' }, 'mic'),
   })
 
-  it('hides the voice entry when the platform declares it false (Web)', () => {
-    const wrapper = mount(ChatWorkspace, {
+  it('shows the voice entry only when the AudioInput token is registered', () => {
+    const withoutToken = mount(ChatWorkspace, {
       props: { messages: [] },
-      global: { plugins: [pluginFor(WEB_FLAGS)] },
+      global: { plugins: [pluginFor(VSCODE_FLAGS)] },
     })
-    expect(wrapper.find('[data-testid="voice-button"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="voice-hidden"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="attach-button"]').exists()).toBe(false)
+    expect(withoutToken.find('[data-testid="voice-button"]').exists()).toBe(false)
+    expect(withoutToken.find('[data-testid="voice-hidden"]').exists()).toBe(true)
+
+    const withToken = mount(ChatWorkspace, {
+      props: { messages: [] },
+      global: { plugins: [pluginFor(VSCODE_FLAGS, undefined, { AudioInput: FakeAudioInput })] },
+    })
+    expect(withToken.find('[data-testid="voice-button"]').exists()).toBe(true)
+    expect(withToken.find('[data-testid="voice-hidden"]').exists()).toBe(false)
+    expect(withToken.find('[data-testid="attach-button"]').exists()).toBe(false)
+  })
+
+  it('does not gate the voice entry on the nativeAudio capability', () => {
+    // Web declares `nativeAudio: false` yet the extension registers a mic → it shows.
+    const webWithToken = mount(ChatWorkspace, {
+      props: { messages: [] },
+      global: { plugins: [pluginFor(WEB_FLAGS, undefined, { AudioInput: FakeAudioInput })] },
+    })
+    expect(webWithToken.find('[data-testid="voice-button"]').exists()).toBe(true)
+    expect(webWithToken.find('[data-testid="voice-hidden"]').exists()).toBe(false)
+
+    // And the capability alone never conjures a mic out of thin air.
+    const vscodeWithoutToken = mount(ChatWorkspace, {
+      props: { messages: [] },
+      global: { plugins: [pluginFor(VSCODE_FLAGS)] },
+    })
+    expect(vscodeWithoutToken.find('[data-testid="voice-button"]').exists()).toBe(false)
+    expect(vscodeWithoutToken.find('[data-testid="voice-hidden"]').exists()).toBe(true)
+    expect(vscodeWithoutToken.find('[data-testid="attach-button"]').exists()).toBe(false)
   })
 
   // 「原生文件选择器能力位门禁」那条用例随文件预览页一起迁到

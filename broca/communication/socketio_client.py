@@ -110,7 +110,10 @@ class SocketIOClient(Communicator):
     - Send and receive messages
     - Subscribe to channels
     - Handle events
-    - Automatic reconnection
+    - Automatic reconnection — armed from construction when
+      ``auto_reconnect=True``, so a *first* connect failure is retried with
+      exponential backoff; exhausted retries emit ``reconnect_exhausted``.
+      Only ``disconnect()`` / ``enable_auto_reconnect(False)`` disarm it.
     """
 
     def __init__(
@@ -177,7 +180,16 @@ class SocketIOClient(Communicator):
 
         # Reconnection state
         self._reconnect_task: Optional[asyncio.Task] = None
-        self._should_reconnect = False
+        # Armed from construction when ``auto_reconnect=True``: a *first*
+        # ``connect()`` failure (cold-start race — the Socket.IO server has not
+        # bound its port yet) must be retried too, so the loop cannot wait for a
+        # successful connect to set this flag.  Only ``disconnect()`` and
+        # ``enable_auto_reconnect(False)`` disarm it.
+        self._should_reconnect = auto_reconnect
+        # Re-entrancy guard: ``_reconnect()`` calls ``connect()``, and *both*
+        # failure paths of ``connect()`` arm a reconnect — without this flag a
+        # single failure would spawn a second loop from inside the first one.
+        self._reconnecting = False
 
     def _setup_event_handlers(self):
         """Setup Socket.io event handlers"""
@@ -299,13 +311,50 @@ class SocketIOClient(Communicator):
                     await self.sio.disconnect()
                 except Exception:
                     pass
+                # A server that has not bound its port yet surfaces as a
+                # timeout just as often as a connection refusal — retry both.
+                self._arm_reconnect()
                 return False
 
         except Exception as e:
             logger.error(f"Failed to connect to server: {e}")
-            if self.auto_reconnect:
-                self._reconnect_task = asyncio.create_task(self._reconnect())
+            self._arm_reconnect()
             return False
+
+    def _arm_reconnect(self) -> None:
+        """Spawn the reconnect loop if reconnection is armed and idle.
+
+        Idempotent by construction: refuses when reconnection is disarmed, when
+        a loop is already running, or when called from *inside* a loop (which is
+        what ``connect()`` failing inside ``_reconnect()`` would do).
+        """
+        if not (self.auto_reconnect and self._should_reconnect):
+            return
+        if self._reconnecting:
+            return
+        if self._reconnect_task is not None and not self._reconnect_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:  # pragma: no cover - sync caller, no loop to run on
+            logger.debug("No running event loop; reconnect loop not armed")
+            return
+        self._reconnect_task = loop.create_task(self._reconnect())
+
+    def enable_auto_reconnect(self, enabled: bool = True) -> None:
+        """Arm or disarm automatic reconnection at runtime.
+
+        ``enabled=False`` additionally cancels any in-flight reconnect loop, so
+        a client that was explicitly closed is never resurrected.
+        """
+        self.auto_reconnect = enabled
+        self._should_reconnect = enabled
+        if enabled:
+            self._arm_reconnect()
+            return
+        if self._reconnect_task is not None:
+            self._reconnect_task.cancel()
+            self._reconnect_task = None
 
     async def disconnect(self):
         """Disconnect from server"""
@@ -335,24 +384,44 @@ class SocketIOClient(Communicator):
             logger.debug(f"Disconnected from server at {self.server_url}")
 
     async def _reconnect(self):
-        """Attempt to reconnect to server"""
+        """Attempt to reconnect to server.
+
+        Re-entrancy guarded by ``_reconnecting``: this coroutine calls
+        ``connect()``, whose failure paths arm a reconnect themselves.
+        """
+        if self._reconnecting:
+            return
+        self._reconnecting = True
         attempt = 0
+        exhausted = False
+        try:
+            while attempt < self.max_reconnect_attempts and self._should_reconnect:
+                attempt += 1
+                logger.debug(
+                    f"Reconnection attempt {attempt}/{self.max_reconnect_attempts}"
+                )
 
-        while attempt < self.max_reconnect_attempts and self._should_reconnect:
-            attempt += 1
-            logger.debug(
-                f"Reconnection attempt {attempt}/{self.max_reconnect_attempts}"
-            )
+                try:
+                    await asyncio.sleep(self.reconnect_delay * attempt)
+                    if await self.connect():
+                        logger.info("Reconnected successfully")
+                        return
+                    logger.error(f"Reconnection attempt {attempt} failed")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error(f"Reconnection attempt {attempt} failed: {e}")
 
-            try:
-                await asyncio.sleep(self.reconnect_delay * attempt)
-                await self.connect()
-                logger.debug("Reconnected successfully")
-                return
-            except Exception as e:
-                logger.error(f"Reconnection attempt {attempt} failed: {e}")
+            exhausted = self._should_reconnect
+        finally:
+            self._reconnecting = False
+            self._reconnect_task = None
 
-        logger.error("Max reconnection attempts reached")
+        # Emitted *outside* the guard so a handler may call
+        # ``enable_auto_reconnect()`` to start a fresh loop.
+        if exhausted:
+            logger.error("Max reconnection attempts reached")
+            await self._trigger_event("reconnect_exhausted", self.max_reconnect_attempts)
 
     def _start_callback_cleanup(self):
         """Start background task that periodically removes expired callbacks."""
@@ -529,6 +598,30 @@ class SocketIOClient(Communicator):
             subscription=subscription,
         )
         return await self.send_message(message, callback)
+
+    async def send_user_message_acked(
+        self,
+        content: str,
+        subscription: Optional[str] = None,
+        receiver_id: Optional[str] = None,
+        room: Optional[str] = None,
+    ) -> dict:
+        """Send a user message and return the server's routing ACK.
+
+        Unlike :meth:`send_user_message` (fire-and-forget, returns the message
+        id), this exposes *whether the server could route the message* — e.g.
+        ``{"status": "routing_failed", "reason": "unknown_receiver"}`` when
+        ``receiver_id`` names no connected client.  Never raises for routing
+        failures; only genuinely unexpected errors propagate.
+        """
+        message = MessageProtocol.create_user_message(
+            content=content,
+            sender_id=self.client_id,
+            receiver_id=receiver_id,
+            room=room,
+            subscription=subscription,
+        )
+        return await self._send_message_with_ack(message)
 
     async def send_agent_response(
         self,

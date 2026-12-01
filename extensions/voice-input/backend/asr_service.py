@@ -1,5 +1,15 @@
 """ASR service core — lazy-loading singleton wrapping Sherpa-ONNX OnlineRecognizer.
 
+迁移自 ``broca-web/backend/app/asr/service.py``（逻辑**未改**），只有一处 import 变化：
+
+    # 迁移前
+    from app.asr.config import ASRConfig, get_asr_config
+    # 迁移后（``app/asr/`` 已删除，配置搬进本扩展的兄弟模块）
+    _asr_config = load_sibling_module(__file__, "asr_config")
+
+Logger 名沿用 ``broca.asr`` / ``broca.asr.ws``：后端的日志配置是按名字挂 handler 的，
+改名会让「ASR: model loaded in 1.9s」这类既有排障线索从日志里消失。
+
 Provides streaming speech recognition with:
   - Lazy model loading (on first ensure_loaded() call)
   - Per-connection session isolation (each WebSocket gets its own OnlineStream)
@@ -10,11 +20,16 @@ import asyncio
 import logging
 import math
 import time
-from typing import Dict, List, Optional, Tuple
+from typing import List, Optional, Tuple
 
 import sherpa_onnx
 
-from app.asr.config import ASRConfig, get_asr_config
+from app.extensions.host import load_sibling_module
+
+#: 兄弟模块（配置的唯一来源）。名字在 `extensions/` 内唯一（没有其它扩展有 `asr_config.py`）。
+_asr_config = load_sibling_module(__file__, "asr_config")
+ASRConfig = _asr_config.ASRConfig
+get_asr_config = _asr_config.get_asr_config
 
 logger = logging.getLogger("broca.asr")
 
@@ -75,16 +90,10 @@ class ASRService:
                 # Build the recognizer via the factory method.
                 # This is a *blocking* call (model load takes ~1-3 s), so we
                 # offload it to a thread to keep the event loop responsive.
-                self._recognizer = await asyncio.to_thread(
-                    _build_recognizer, cfg
-                )
+                self._recognizer = await asyncio.to_thread(_build_recognizer, cfg)
 
                 elapsed = time.monotonic() - t0
-                logger.info(
-                    "ASR: model '%s' loaded in %.2fs",
-                    cfg.model_name,
-                    elapsed,
-                )
+                logger.info("ASR: model '%s' loaded in %.2fs", cfg.model_name, elapsed)
             except Exception:
                 logger.exception("ASR: failed to load model")
                 self._recognizer = None
@@ -101,9 +110,7 @@ class ASRService:
     def create_session(self) -> sherpa_onnx.OnlineStream:
         """Create an independent OnlineStream for a WebSocket connection."""
         if self._recognizer is None:
-            raise RuntimeError(
-                "ASR model not loaded. Call ensure_loaded() first."
-            )
+            raise RuntimeError("ASR model not loaded. Call ensure_loaded() first.")
         return self._recognizer.create_stream()
 
     # ------------------------------------------------------------------
@@ -156,9 +163,7 @@ class ASRService:
     # ------------------------------------------------------------------
     # Session teardown
     # ------------------------------------------------------------------
-    def finish_session(
-        self, stream: sherpa_onnx.OnlineStream
-    ) -> str:
+    def finish_session(self, stream: sherpa_onnx.OnlineStream) -> str:
         """End a session: flush remaining audio, return final text, release stream."""
         if self._recognizer is None:
             return ""
@@ -208,8 +213,12 @@ def _dedup_consecutive(text: str) -> str:
 
 def _build_recognizer(cfg: ASRConfig) -> sherpa_onnx.OnlineRecognizer:
     """Blocking helper that creates the OnlineRecognizer (runs in a thread)."""
-    logger.info("ASR: decoding_method=%s, noise_gate_rms=%s",
-                cfg.decoding_method, cfg.noise_gate_rms)
+    logger.info(
+        "ASR: decoding_method=%s, noise_gate_rms=%s, num_threads=%s",
+        cfg.decoding_method,
+        cfg.noise_gate_rms,
+        cfg.num_threads,
+    )
     return sherpa_onnx.OnlineRecognizer.from_transducer(
         tokens=str(cfg.tokens_path),
         encoder=str(cfg.encoder_path),

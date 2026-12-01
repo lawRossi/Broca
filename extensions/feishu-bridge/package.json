@@ -1,0 +1,9 @@
+{
+  "name": "@broca/ext-feishu-bridge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "纯后端扩展：没有前端产物，build 为 no-op",
+  "scripts": {
+    "build": "node -e \"\""
+  }
+}

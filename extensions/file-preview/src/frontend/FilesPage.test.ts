@@ -200,6 +200,87 @@ describe('FilesPage (extension wiring)', () => {
     expect(wrapper.getComponent(FilesScreen).props().files).toEqual([])
   })
 
+  /**
+   * 回归：`sessionId`（宿主从 `?session_id=` 读出）必须一路传到 `listFiles`。
+   *
+   * 断言的是「默认目录由后端换算」这件事本身：前端仍然发 `path: '.'`，只是多带一个
+   * `session_id` —— 后端据此把默认目录定成该会话的 workspace。少了这个参数，
+   * 从聊天页 📂 进来看到的就是 uvicorn 进程 cwd，而不是用户正在改的项目。
+   */
+  it('forwards sessionId to listFiles so the default dir is the session workspace', async () => {
+    const { port } = fakeNavigation()
+    mount(FilesPage, { props: { sessionId: 's-1', navigation: port } })
+    await flushPromises()
+
+    expect(apiCall).toHaveBeenCalledWith('listFiles', { path: '.', session_id: 's-1' })
+  })
+
+  it('keeps the request byte-identical when there is no session', async () => {
+    const { port } = fakeNavigation()
+    mount(FilesPage, { props: { navigation: port } })
+    await flushPromises()
+
+    // 无会话时**不能**多出 `session_id: undefined`：请求体要可断言、可对比（老行为）
+    expect(apiCall).toHaveBeenCalledWith('listFiles', { path: '.' })
+  })
+
+  it('carries sessionId in the preview ref and keeps it when the dialog closes', async () => {
+    const { port, calls } = fakeNavigation()
+    const wrapper = mount(FilesPage, { props: { sessionId: 's-1', navigation: port } })
+    await flushPromises()
+
+    wrapper.getComponent(FilesScreen).vm.$emit('open', '/ws/README.md', false)
+    await flushPromises()
+    expect(last(calls)).toEqual({ screen: 'filePreview', params: { path: '/ws/README.md', session_id: 's-1' } })
+
+    wrapper.getComponent(FilePreviewDialog).vm.$emit('update:modelValue', false)
+    await flushPromises()
+    // 关掉弹窗回 `/files` 仍带着会话，否则同一次浏览里默认目录会跳回服务器 cwd
+    expect(last(calls)).toEqual({ screen: 'files', params: { session_id: 's-1' } })
+  })
+
+  it('passes the backend root_path to the screen so breadcrumbs stop at the workspace', async () => {
+    // 后端带 session_id 时会回 `root_path`（= 会话 workspace）：面包屑据此裁掉边界以上的
+    // 祖先目录，否则点一下 `ws` / `proj` 就是一次越界 403。
+    apiCall.mockImplementation(async (name: string) =>
+      name === 'listFiles'
+        ? { current_path: '/ws/proj/src', parent_path: '/ws/proj', root_path: '/ws/proj', files: [] }
+        : {},
+    )
+    const { port } = fakeNavigation()
+    const wrapper = mount(FilesPage, { props: { sessionId: 's-1', navigation: port } })
+    await flushPromises()
+
+    expect(wrapper.getComponent(FilesScreen).props().basePath).toBe('/ws/proj')
+  })
+
+  it('hands sessionId to the preview dialog so reads/writes stay inside the workspace', async () => {
+    const { port } = fakeNavigation()
+    const wrapper = mount(FilesPage, { props: { sessionId: 's-1', path: '/ws/a.md', navigation: port } })
+    await flushPromises()
+
+    // 边界只在服务端（扩展的 `/files/{preview,edit}` 按 `session_id` 判定），
+    // 弹窗不拿到它会读/写工作区外的任意文件。
+    expect(wrapper.getComponent(FilePreviewDialog).props().sessionId).toBe('s-1')
+
+    const anonymous = mount(FilesPage, { props: { navigation: port } })
+    await flushPromises()
+    expect(anonymous.getComponent(FilePreviewDialog).props().sessionId).toBe('')
+  })
+
+  it('adds sessionId to a filePreview ref echoed back by the shared screen', async () => {
+    const { port, calls } = fakeNavigation()
+    const wrapper = mount(FilesPage, { props: { sessionId: 's-1', navigation: port } })
+    await flushPromises()
+
+    // 共享 `FilesScreen` 点文件时会自己再发一次 ref（不含会话）：同 tick 的第二次导航
+    // 若原样下发会把 `?session_id=` 冲掉。
+    wrapper.getComponent(FilesScreen).vm.$emit('navigate', { screen: 'filePreview', params: { path: '/ws/a.md' } })
+    await flushPromises()
+
+    expect(last(calls)).toEqual({ screen: 'filePreview', params: { path: '/ws/a.md', session_id: 's-1' } })
+  })
+
   it('reduces the page gutter on narrow screens', () => {
     const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(filesPageSource)?.[1] ?? ''
     expect(mobile).toMatch(/\.broca-view\s*\{[^}]*padding:\s*8px 4px/)

@@ -1,0 +1,13 @@
+{
+  "id": "ext-capabilities",
+  "name": "平台能力示例",
+  "version": "0.1.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web"],
+  "description": "Phase 1 fixture：一个扩展同时使用「扩展级配置 + 兄弟模块 + ws_router」三项能力",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/capabilities"
+  }
+}

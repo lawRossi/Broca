@@ -9,7 +9,7 @@
  * 半成品目录；正常路径（本仓库三个 builtin 扩展）另有一条「真跑一次」的用例。
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -131,8 +131,14 @@ describe('build-web-extensions: index.json 与产物', () => {
       readFileSync(join(ROOT, 'broca-web/frontend/public/extensions/index.json'), 'utf8'),
     )
     expect(index).toEqual({ extensions: [] })
-    // 三个内置扩展都被枚举到（extensions 目录一新增就自动进入构建门禁）。
-    expect(result.stdout).toContain('3 extension(s) scanned')
+    // 每个带 `extension.json` 的目录都被枚举到（extensions 目录一新增就自动进入构建门禁）。
+    // 期望值从磁盘推导，**不写死数量**：写死会让「新增一个扩展」变成一条与业务无关的红灯
+    // （纯后端扩展 feishu-bridge 落地时就撞过一次）。
+    const manifestCount = readdirSync(join(ROOT, 'extensions'), { withFileTypes: true }).filter(
+      (entry) => entry.isDirectory() && existsSync(join(ROOT, 'extensions', entry.name, 'extension.json')),
+    ).length
+    expect(manifestCount).toBeGreaterThanOrEqual(3)
+    expect(result.stdout).toContain(`${manifestCount} extension(s) scanned`)
   })
 })
 

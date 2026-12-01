@@ -1,0 +1,14 @@
+{
+  "id": "voice-input",
+  "name": "语音输入",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web", "vscode"],
+  "description": "麦克风录音 → 流式 ASR 识别：麦克风 UI、音频采集、ASR 客户端与后端流式识别全部由本扩展提供",
+  "author": "broca",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/voice-input"
+  }
+}

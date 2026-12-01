@@ -27,6 +27,17 @@
 
 #Requires -Version 5.1
 
+# ---- LiteLLM 模型计价表：安装期只用包内本地表 ----
+# alembic 迁移会 import broca.session.models → broca.session.__init__ →
+# session_manager → litellm；litellm 在 import 时默认联网拉取
+# raw.githubusercontent.com 的 model_prices_and_context_window.json。
+# 网络受限（SSL 握手失败/代理）时会打 WARNING 并重试，无谓地拖慢安装。
+# 安装阶段不需要联网计价数据，与 dev.sh / conftest.py 的做法一致。
+# 仅在用户未显式设置时赋值，保留显式覆盖的可能。
+if (-not $env:LITELLM_LOCAL_MODEL_COST_MAP) {
+    $env:LITELLM_LOCAL_MODEL_COST_MAP = "true"
+}
+
 # ---- 颜色 / 日志 ----
 $Host.UI.RawUI.ForegroundColor = "White"
 function Write-Info   { Write-Host "[INFO] " -ForegroundColor Green -NoNewline; Write-Host "$args" }

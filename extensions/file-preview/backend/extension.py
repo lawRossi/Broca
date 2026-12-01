@@ -27,15 +27,36 @@ from loguru import logger
 from pydantic import BaseModel
 
 from app.schemas.schemas import ApiResponse
+from app.utils.workspace_scope import is_inside_workspace, session_workspace_dir
 
 router = APIRouter()
 
 
+async def _guard_session_workspace(session_id: str | None, target: Path) -> None:
+    """会话工作区边界（与核心 `/files` 同一口径，实现在 `app/utils/workspace_scope.py`）。
+
+    **只在调用方给了 `session_id` 时生效**：文件浏览页从聊天页进来会一直带着会话，于是
+    「爬出项目目录」被收敛在 workspace 内；而消息附件缩略图 / VS Code 宿主侧的预览不带
+    `session_id`，行为与改造前逐字一致（附件本来就可能落在 `~/.broca/uploads`）。
+
+    给了会话却解析不出 workspace（会话被删、目录被删、DB 抖动）一律 403：宁可报错，也不要
+    退回「什么都允许」——那正是文件浏览页跑到服务器目录里的老 bug。
+    """
+    if not session_id:
+        return
+    workspace = await session_workspace_dir(session_id)
+    if workspace is None:
+        raise HTTPException(status_code=403, detail="会话工作区不可用（会话不存在或目录已删除）")
+    if not is_inside_workspace(target, workspace):
+        raise HTTPException(status_code=403, detail=f"路径超出会话工作区：{target}")
+
+
 @router.get("/files/info", response_model=ApiResponse)
-async def get_file_info(path: str) -> ApiResponse:
+async def get_file_info(path: str, session_id: str | None = None) -> ApiResponse:
     """获取文件/目录的详细信息"""
     try:
         target_path = Path(path).expanduser().resolve()
+        await _guard_session_workspace(session_id, target_path)
 
         if not target_path.exists():
             raise HTTPException(status_code=404, detail=f"Path not found: {path}")
@@ -76,7 +97,7 @@ _PREVIEW_MAX_SIZE = 10 * 1024 * 1024  # 10MB
 
 
 @router.get("/files/preview", response_model=ApiResponse)
-async def preview_file(path: str, encoding: str = "text") -> ApiResponse:
+async def preview_file(path: str, encoding: str = "text", session_id: str | None = None) -> ApiResponse:
     """预览文件内容（文本文件；二进制媒体按 base64 返回）
 
     Args:
@@ -87,6 +108,7 @@ async def preview_file(path: str, encoding: str = "text") -> ApiResponse:
     """
     try:
         target_path = Path(path).expanduser().resolve()
+        await _guard_session_workspace(session_id, target_path)
 
         if not target_path.exists():
             raise HTTPException(status_code=404, detail=f"File not found: {path}")
@@ -174,7 +196,7 @@ class FileEditRequest(BaseModel):
 
 
 @router.put("/files/edit", response_model=ApiResponse)
-async def edit_file(path: str, request: FileEditRequest) -> ApiResponse:
+async def edit_file(path: str, request: FileEditRequest, session_id: str | None = None) -> ApiResponse:
     """编辑文件内容
 
     Args:
@@ -184,6 +206,7 @@ async def edit_file(path: str, request: FileEditRequest) -> ApiResponse:
     """
     try:
         target_path = Path(path).expanduser().resolve()
+        await _guard_session_workspace(session_id, target_path)
 
         if not target_path.exists():
             raise HTTPException(status_code=404, detail=f"File not found: {path}")

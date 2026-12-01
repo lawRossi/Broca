@@ -5,7 +5,9 @@
  * 结构对齐 `main` 分支 web 版 `views/settings/GeneralConfigPanel.vue`：
  * 顶部工具栏（保存状态 + 配置文件路径 + 重置 / 保存）、
  * 基础字段（数据库目录 / 日志文件 / 日志级别 / LLM 配置文件 / SocketIO / API 地址）、
- * 执行引擎配置、Session Runner、语音识别（ASR）、文件上传存储、搜索 API 六个区块。
+ * 执行引擎配置、Session Runner、文件上传存储、搜索 API 五个区块。
+ * 语音参数（ASR）不再由核心设置页管理：它属于 `extensions/voice-input` 的扩展配置文件
+ * （`<configs.json 同目录>/extensions/voice-input.json`，Phase 3 Task 3.5）。
  */
 import { computed, ref, watch } from 'vue'
 import type { GeneralConfig } from '@broca/protocol'
@@ -284,10 +286,6 @@ const EXECUTION_MODE_OPTIONS = [
   { label: 'Non-blocking（非阻塞，默认）', value: 'non_blocking', disabled: false },
   { label: 'Blocking（阻塞）', value: 'blocking', disabled: false },
 ]
-const DECODING_METHOD_OPTIONS = [
-  { label: 'Modified Beam Search（推荐，准确率更高）', value: 'modified_beam_search', disabled: false },
-  { label: 'Greedy Search（更快，适合低端设备）', value: 'greedy_search', disabled: false },
-]
 const STORAGE_BACKEND_OPTIONS = [
   { label: 'Cloudflare R2（推荐，免费额度高，全球加速）', value: 'cloudflare', disabled: false },
   { label: 'Supabase S3', value: 'supabase', disabled: false },
@@ -504,60 +502,6 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
               <span class="broca-general__unit">{{ field.unit }}</span>
             </div>
             <p class="broca-general__hint">{{ field.hint }}</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="broca-general__section broca-general__section--divided">
-        <h3>语音识别（ASR）</h3>
-        <p class="broca-general__section-hint">
-          语音输入使用的 ASR 模型与解码参数（configs.json 的 asr 分组，修改后需重启后端生效）
-        </p>
-        <div class="broca-general__row">
-          <label class="broca-general__label">模型名称</label>
-          <div class="broca-general__control">
-            <UiInput
-              size="small"
-              :model-value="textOf('asr.model_name')"
-              placeholder="如 sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30"
-              @update:model-value="setText('asr.model_name', $event)"
-            />
-            <p class="broca-general__hint">模型目录：~/.broca/models/asr/&lt;模型名称&gt;/。留空使用默认模型。</p>
-          </div>
-        </div>
-        <div class="broca-general__row">
-          <label class="broca-general__label">解码方式</label>
-          <div class="broca-general__control">
-            <UiSelect
-              size="small"
-              clearable
-              :model-value="textOf('asr.decoding_method')"
-              :options="DECODING_METHOD_OPTIONS"
-              placeholder="默认: modified_beam_search"
-              @update:model-value="setText('asr.decoding_method', String($event ?? ''))"
-            />
-            <p class="broca-general__hint">modified_beam_search 准确率更高但稍慢；greedy_search 速度更快。</p>
-          </div>
-        </div>
-        <div class="broca-general__row">
-          <label class="broca-general__label">噪声门控阈值</label>
-          <div class="broca-general__control">
-            <div class="broca-general__number">
-              <UiInputNumber
-                size="small"
-                :min="0"
-                :max="1"
-                :step="0.001"
-                :precision="4"
-                placeholder="默认: 0.005"
-                :model-value="numberOf('asr.noise_gate_rms')"
-                @update:model-value="setNumber('asr.noise_gate_rms', $event)"
-              />
-              <span class="broca-general__unit">RMS</span>
-            </div>
-            <p class="broca-general__hint">
-              RMS 低于此值的帧被替换为静音（0 禁用）。默认 0.005 ≈ -46 dB，用于抑制背景噪声导致的多字。
-            </p>
           </div>
         </div>
       </div>

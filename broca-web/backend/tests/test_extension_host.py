@@ -161,8 +161,10 @@ def test_pure_frontend_extension_is_discovered_but_not_loaded(tmp_path):
 
 def test_router_registered_and_absent_when_disabled():
     enabled_host = ExtensionHost(root=FIXTURES_DIR, enabled_resolver=lambda _id: True)
-    loaded = enabled_host.load()
-    assert [ext.manifest.id for ext in loaded] == ["ext-demo"]
+    # fixtures 根目录里还有 ext-capabilities（Phase 1 平台能力集成 fixture）：本用例只
+    # 关心 ext-demo，所以按 id 取而不是按下标。
+    loaded = [ext for ext in enabled_host.load() if ext.manifest.id == "ext-demo"]
+    assert len(loaded) == 1
     assert loaded[0].router is not None
 
     with_extension = _build_client(loaded, mount=True)
@@ -274,3 +276,133 @@ def test_extensions_dir_env_overrides_default(tmp_path):
 
     # Settings.extensions_dir 只是把值传给同一个纯函数
     assert Settings(extensions_dir=str(custom)).extensions_root == custom.resolve()
+
+
+# --- Task 1.2: 多文件后端扩展（load_sibling_module）-----------------------------
+
+
+def _write_sibling_extension(root: Path, extension_id: str, *, helper_source: str, entry_source: str) -> None:
+    """在 ``root`` 下造一个「入口 + 兄弟模块」的两文件后端扩展。"""
+    backend = root / extension_id / "backend"
+    backend.mkdir(parents=True)
+    (root / extension_id / "extension.json").write_text(
+        json.dumps(_manifest_dict(extension_id, prefix=f"/{extension_id}")), encoding="utf-8"
+    )
+    (backend / "helper.py").write_text(helper_source, encoding="utf-8")
+    (backend / "extension.py").write_text(entry_source, encoding="utf-8")
+
+
+def test_sibling_module_loads_relative_to_entry(tmp_path):
+    root = tmp_path / "extensions"
+    _write_sibling_extension(
+        root,
+        "ext-sibling",
+        helper_source='PING_VALUE = {"from": "sibling"}\n',
+        entry_source=(
+            "from fastapi import APIRouter\n"
+            "\n"
+            "from app.extensions.host import load_sibling_module\n"
+            "\n"
+            "helper = load_sibling_module(__file__, 'helper')\n"
+            "\n"
+            "router = APIRouter()\n"
+            "\n"
+            "\n"
+            "@router.get('/ping')\n"
+            "async def ping() -> dict:\n"
+            "    return helper.PING_VALUE\n"
+        ),
+    )
+
+    host = ExtensionHost(root=root, enabled_resolver=lambda _id: True)
+    loaded = host.load()
+    assert [ext.manifest.id for ext in loaded] == ["ext-sibling"]
+    assert loaded[0].error is None
+
+    client = _build_client(loaded, mount=True)
+    response = client.get("/api/ext-sibling/ping")
+    assert response.status_code == 200
+    assert response.json() == {"from": "sibling"}
+
+
+def test_sibling_modules_can_load_each_other(tmp_path):
+    """同一目录两个兄弟模块互相 ``load_sibling_module`` 能跑通（不靠 sys.path）。"""
+    root = tmp_path / "extensions"
+    _write_sibling_extension(
+        root,
+        "ext-chain",
+        helper_source=(
+            "from app.extensions.host import load_sibling_module\n"
+            "\n"
+            "inner = load_sibling_module(__file__, 'helper_inner')\n"
+            "COMBINED = inner.VALUE * 2\n"
+        ),
+        entry_source=(
+            "from fastapi import APIRouter\n"
+            "\n"
+            "from app.extensions.host import load_sibling_module\n"
+            "\n"
+            "helper = load_sibling_module(__file__, 'helper')\n"
+            "\n"
+            "router = APIRouter()\n"
+            "\n"
+            "\n"
+            "@router.get('/ping')\n"
+            "async def ping() -> dict:\n"
+            "    return {'combined': helper.COMBINED}\n"
+        ),
+    )
+    (root / "ext-chain" / "backend" / "helper_inner.py").write_text("VALUE = 21\n", encoding="utf-8")
+
+    loaded = ExtensionHost(root=root, enabled_resolver=lambda _id: True).load()
+    assert loaded[0].error is None, loaded[0].error
+    assert _build_client(loaded, mount=True).get("/api/ext-chain/ping").json() == {"combined": 42}
+
+
+def test_sibling_module_reloads_on_each_call(tmp_path):
+    backend = tmp_path / "backend"
+    backend.mkdir()
+    helper = backend / "helper.py"
+    entry = backend / "extension.py"
+    entry.write_text("", encoding="utf-8")
+
+    from app.extensions.host import load_sibling_module
+
+    helper.write_text("VALUE = 1\n", encoding="utf-8")
+    first = load_sibling_module(entry, "helper")
+    assert first.VALUE == 1
+
+    helper.write_text("VALUE = 2\n", encoding="utf-8")
+    second = load_sibling_module(entry, "helper")
+    assert second.VALUE == 2
+    assert second is not first  # 不复用 sys.modules 里的旧对象
+
+
+def test_missing_sibling_module_is_isolated(tmp_path, warning_logs):
+    root = tmp_path / "extensions"
+    _write_sibling_extension(
+        root,
+        "ext-bad-sibling",
+        helper_source="VALUE = 1\n",
+        entry_source=(
+            "from fastapi import APIRouter\n"
+            "\n"
+            "from app.extensions.host import load_sibling_module\n"
+            "\n"
+            "missing = load_sibling_module(__file__, 'nope')\n"
+            "\n"
+            "router = APIRouter()\n"
+        ),
+    )
+    shutil.copytree(DEMO_DIR, root / "ext-demo")
+
+    host = ExtensionHost(root=root, enabled_resolver=lambda _id: True)
+    loaded = host.load()  # 不得抛
+    by_id = {ext.manifest.id: ext for ext in loaded}
+
+    assert "ext-bad-sibling" in by_id
+    assert by_id["ext-bad-sibling"].error is not None
+    assert "nope" in by_id["ext-bad-sibling"].error
+    assert by_id["ext-demo"].error is None
+    assert any("ext-bad-sibling" in message for message in warning_logs)
+    assert not any("nope" in message and "ext-demo" in message for message in warning_logs)

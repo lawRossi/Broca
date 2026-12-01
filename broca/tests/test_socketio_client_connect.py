@@ -10,20 +10,27 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 
 from broca.communication.socketio_client import SocketIOClient
 
 
-@pytest.fixture
-def client():
-    """Create a SocketIOClient with mocked sio."""
+@pytest_asyncio.fixture
+async def client():
+    """Create a SocketIOClient with mocked sio.
+
+    Reconnection is armed from construction, so *any* failed ``connect()`` in
+    this module spawns a background reconnect loop.  The teardown disarms it —
+    otherwise every failure-path test would leak a pending task.
+    """
     c = SocketIOClient(
         server_url="http://localhost:9999",
         client_type="test",
         client_id="test_client",
     )
     c.sio = AsyncMock()
-    return c
+    yield c
+    await c.disconnect()
 
 
 @pytest.mark.asyncio
@@ -142,7 +149,7 @@ class TestConnectCleanup:
 
     async def test_reconnect_task_created_on_error_if_enabled(self, client):
         """If auto_reconnect=True, a reconnect task is created on network error."""
-        client.auto_reconnect = True
+        assert client.auto_reconnect is True
         client.sio.connect = AsyncMock(
             side_effect=ConnectionRefusedError("refused")
         )
@@ -150,3 +157,6 @@ class TestConnectCleanup:
         await client.connect()
 
         assert client._reconnect_task is not None
+        # The loop is running (armed up-front, not only after a success).
+        await asyncio.sleep(0.01)
+        assert client._reconnecting is True

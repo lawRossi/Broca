@@ -47,7 +47,9 @@ const BASELINE_TESTIDS = [
   'user-message-text',
   'chat-input',
   'chat-input-textarea',
-  'voice-button',
+  // Phase 3：麦克风迁进 `extensions/voice-input`，本用例集没有注册 `AudioInput`
+  // token，所以基线里是空占位 `voice-hidden` 而不是按钮。
+  'voice-hidden',
   'send-button',
   'chat-info-sidebar',
   'info-tasks',

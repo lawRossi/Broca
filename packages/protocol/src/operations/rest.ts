@@ -545,10 +545,18 @@ export interface RestParamsMap {
   getCommand: { name: string }
   /** multipart 上传：api 侧传 FormData（协议 types/ 无 DOM 类型，故以自由记录表达） */
   uploadFile: Record<string, unknown>
+  /**
+   * `path` 缺省 / `'.'` 表示「没指定具体目录」：带 `session_id` 时后端回落到该会话的
+   * workspace（文件浏览页从聊天页 📂 进来要落在项目目录上），否则回落到后端进程 cwd。
+   */
   listFiles: { path?: string; session_id?: string }
   completeFiles: { base?: string; prefix?: string }
-  getFileInfo: { path: string }
-  previewFile: { path: string; encoding?: 'text' | 'base64' }
+  getFileInfo: { path: string; session_id?: string }
+  /**
+   * `session_id` 只做**会话工作区边界**：带了就要求 `path` 落在该会话 workspace 内（403 越界），
+   * 不带则与改造前一致（消息附件预览走的就是这条不带会话的路径）。
+   */
+  previewFile: { path: string; encoding?: 'text' | 'base64'; session_id?: string }
   getHomeDirectory: undefined
   getJobs: JobQueryParams
   getJobDetail: { job_id: string }
@@ -571,7 +579,7 @@ export interface RestParamsMap {
   getUserInfo: undefined
   addUserInfo: UserInfo
   localLogin: undefined
-  editFile: { content: string; path: string }
+  editFile: { content: string; path: string; session_id?: string }
   getAvailableTools: undefined
   getAvailableSkills: undefined
   listExtensions: undefined
@@ -596,6 +604,8 @@ interface FileEntry {
 interface FileListResponse {
   current_path: string
   parent_path?: string
+  /** 浏览边界（带 `session_id` 时为会话 workspace）：面包屑据此裁掉边界以上的祖先目录。 */
+  root_path?: string | null
   files: FileEntry[]
   total: number
 }

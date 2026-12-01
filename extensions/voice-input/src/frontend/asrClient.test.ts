@@ -1,12 +1,13 @@
 /**
  * ASR WebSocket 客户端回归（R3.4 覆盖率补测）。
  *
- * `asrClient.ts` 是 88 行、11% 覆盖的连接层：URL 推导、ready 门控、重连计数与
- * 关闭语义全靠真实后端才能跑到。这里用假 WebSocket 顶替（不监听端口、不连真实 ASR）。
+ * 迁移自 `broca-web/frontend/src/platform/__tests__/asrClient.test.ts`（Phase 3 Task 3.2）：
+ * 断言逐条保留（URL 推导、ready 门控、重连预算、关闭语义），只把 `@/platform/*` 换成
+ * 扩展包内的相对路径。假 WebSocket 顶替，不监听端口、不连真实 ASR。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ASR_STREAM_PATH } from '@broca/protocol'
-import { API_BASE_PATH } from '@/platform/constants'
+import { API_BASE_PATH } from './asrClient.ts'
 
 const OPEN = 1
 const CONNECTING = 0
@@ -55,7 +56,7 @@ const debug = vi.spyOn(console, 'debug').mockImplementation(() => {})
 const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
 async function importClient() {
-  const mod = await import('@/platform/asrClient')
+  const mod = await import('./asrClient.ts')
   return mod.AsrClient
 }
 

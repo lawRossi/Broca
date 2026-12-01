@@ -77,10 +77,12 @@ describe('useChatShell — props 绑定', () => {
   it('wires the platform ports the input box depends on', () => {
     const shell = useChatShell({ platform: ctx })
     expect(shell.attachmentAdapter).toBeDefined()
-    expect(shell.asrAdapter).toBe(ctx.hostBridge?.asr)
     expect(shell.draftStorage).toBe(ctx.storage)
     expect(shell.props.attachmentAdapter).toBeDefined()
-    expect(shell.props.asr).toBe(ctx.hostBridge?.asr)
+    // 语音输入不再经 shell 传递（Phase 3）：`AudioInput` 由扩展注册进组件注册表，
+    // shell 只需要不再带着 ASR 端口，见 `chatInput.voiceToken.test.ts`。
+    expect('asrAdapter' in shell).toBe(false)
+    expect('asr' in shell.props).toBe(false)
     expect(shell.props.draftStorage).toBe(ctx.storage)
     expect(shell.props.completionSources.length).toBeGreaterThan(0)
   })

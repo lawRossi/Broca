@@ -110,12 +110,17 @@ describe('shared ChatInput (C01)', () => {
     expect(wrapper.find('[data-testid="completion-list"]').exists()).toBe(false)
   })
 
-  it('hides voice button when nativeAudio capability is absent', () => {
+  it('hides the voice entry when no AudioInput implementation is registered', () => {
+    // Phase 3: the mic is a component token, not a capability. `mountInput` provides
+    // no registry, so the fallback `defaultRegistry` is empty → no mic.
+    // (The positive direction — register → mic appears → unregister → disappears —
+    // lives in `chatInput.voiceToken.test.ts`.)
     const hidden = mountInput({}, false)
     expect(hidden.find('[data-testid="voice-button"]').exists()).toBe(false)
     expect(hidden.find('[data-testid="voice-hidden"]').exists()).toBe(true)
-    const shown = mountInput()
-    expect(shown.find('[data-testid="voice-button"]').exists()).toBe(true)
+    const alsoHidden = mountInput()
+    expect(alsoHidden.find('[data-testid="voice-button"]').exists()).toBe(false)
+    expect(alsoHidden.find('[data-testid="voice-hidden"]').exists()).toBe(true)
   })
 
   it('replaces only the trailing completion token', () => {

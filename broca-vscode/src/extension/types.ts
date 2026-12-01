@@ -45,7 +45,6 @@ export type {
   LLMDefaultConfig,
   LLMConfig,
   LLMWireConfig,
-  ASRConfig,
   StorageConfig,
   SearchConfig,
   GeneralConfig,

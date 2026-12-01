@@ -523,9 +523,17 @@ export function todoItems(message: Message): TodoEntry[] {
 export interface AskUserPayload {
   question: string
   options: Array<{ name: string; description?: string }>
+  /** The user's answer, carried by the tool result — empty while pending or on error. */
+  answer: string
 }
 
-/** Question + options for an `ask_user` tool call (or its resolved answer). */
+/**
+ * Question + options + answer for an `ask_user` tool call.
+ *
+ * The backend stores the answer as the tool result (`data.result`); a separate
+ * `user_answer` message is persisted for the LLM but filtered out of the chat
+ * list, so the tool call is the only place where the user can see their reply.
+ */
 export function askUser(message: Message): AskUserPayload | null {
   if (messageKind(message) !== 'tool') return null
   const data = message.data ?? {}
@@ -546,8 +554,11 @@ export function askUser(message: Message): AskUserPayload | null {
         }))
     : []
   const question = pickQuestion()
-  if (!question && !options.length) return null
-  return { question, options }
+  // Error results are timeout / delivery failures ("No answer received from user."),
+  // not answers — never present them as if the user had replied.
+  const answer = toolStatus(message) === 'success' ? toolResultText(message) : ''
+  if (!question && !options.length && !answer) return null
+  return { question, options, answer }
 }
 
 /** File body for a `write_file` tool call (args.content / args.file_content). */

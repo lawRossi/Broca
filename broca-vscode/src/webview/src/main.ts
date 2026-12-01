@@ -10,6 +10,7 @@ import { createBrocaPlugin, createExtensionHost } from '@broca/features'
 import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
+import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
 import App from './App.vue'
 import { createWebviewApp } from './platform'
 import { createWebviewNavigation } from './platform/navigation'
@@ -48,14 +49,18 @@ const extensions = createExtensionHost({
  */
 const serverUrl = (getInitialData()?.serverUrl ?? '').replace(/\/+$/, '')
 /**
- * Activate the three built-in extensions (see the Web entry for the rationale). The
- * webview keeps the message-search dialog — it is the one contribution VS Code needs;
- * awaiting activation before `mount()` avoids a first frame without it.
+ * Activate the four built-in extensions (see the Web entry for the rationale). The
+ * webview keeps the message-search dialog and now also the microphone (`voice-input`
+ * registers the `AudioInput` token); awaiting activation before `mount()` avoids a
+ * first frame without either of them.
  */
 async function activateBuiltins(): Promise<void> {
   await extensions.activate(screenshotExtension, screenshotManifest)
   await extensions.activate(messageSearchExtension, messageSearchManifest)
   await extensions.activate(filePreviewExtension, filePreviewManifest)
+  // 语音输入：注册 `AudioInput` 组件 token（共享 `ChatInput` 只挂载注册表里已有的实现）。
+  // 本宿主的 `HostBridge.asr` 仍由扩展宿主采集麦克风 → 扩展走 bridge 适配器。
+  await extensions.activate(voiceInputExtension, voiceInputManifest)
 }
 
 app.use(

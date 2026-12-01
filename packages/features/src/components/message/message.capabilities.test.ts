@@ -6,7 +6,7 @@ import MessageList from './MessageList.vue'
 import MessageItem from './MessageItem.vue'
 import TurnCard from './TurnCard.vue'
 import type { TurnSummary } from '../../stores/turnsSlice.ts'
-import { DEFAULT_TOOL_DISPLAY, buildLineDiff, messageText } from './messageModel.ts'
+import { DEFAULT_TOOL_DISPLAY, askUser, buildLineDiff, messageText } from './messageModel.ts'
 
 function message(type: MessageType, role: MessageRole, content: string, id: string = type): Message {
   return { message_id: id, message_type: type, role, timestamp: '2025-01-01T00:00:00Z', data: { content } }
@@ -264,6 +264,19 @@ describe('Task 4.3a: message chain capabilities', () => {
         props: { message: ask, toolSections: { ...DEFAULT_TOOL_DISPLAY, expandResult: [] } },
       })
       expect(overridden.find('[data-testid="tool-result"] pre').exists()).toBe(false)
+    })
+
+    it('extracts the ask_user answer from the tool result, but not from failures', () => {
+      const question = JSON.stringify({ question: 'Which one?', options: [{ name: 'A' }] })
+      expect(askUser(tool('ask_user', { arguments: question }))?.answer).toBe('')
+      expect(askUser(tool('ask_user', { arguments: question, result: 'A\nmore detail', status: true }))?.answer).toBe(
+        'A\nmore detail',
+      )
+      expect(
+        askUser(
+          tool('ask_user', { arguments: question, result: 'Question timed out. No answer received', status: 'error' }),
+        )?.answer,
+      ).toBe('')
     })
 
     it('forwards a rich scope to tool-* slots', () => {

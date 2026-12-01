@@ -2,90 +2,18 @@
  * Task 3.4 — Web HostBridge implementation. Native/browser capabilities stay
  * behind this port; REST access goes through the protocol-driven apiClient.
  */
-import { asrClient, type AsrEvent } from './asrClient'
-import { audioRecorder } from './audioRecorder'
 import { uploadFile as uploadToStorage } from './upload'
 import { THEME_ATTRIBUTE } from './theme-firstframe'
 import type { HostBridge, UploadResult } from '@broca/protocol'
 
-type AsrPortEvent = { readonly type: string; readonly text?: string; readonly error?: string }
-type AsrPortHandler = (event: AsrPortEvent) => void
-
 /**
- * 单一订阅者（`ChatInput` 挂载时注册）。
+ * 语音输入（Phase 3）：**本宿主不再提供 ASR 桥**。
  *
- * 关键：注册订阅 **不能** 建连。`ChatInput` 挂载即调用 `onEvent`，若在这里 `connect()`
- * 就等于每个页面加载都去握手一条 ASR WebSocket —— 服务端没开 ASR 时浏览器控制台报
- * `WebSocket connection failed`，正常的 REST 路由也会被这次握手污染（真实页 smoke
- * 门禁就是这么挂的）。改成「订阅只登记回调，`start()` 才建连」后行为才符合端口语义。
+ * 麦克风采集 + ASR 客户端整体迁进 `extensions/voice-input`（`AudioInput` 组件 token +
+ * 扩展自带的 `AsrClient`/`AudioRecorder`）。`HostBridge.asr` 因此是可选字段：
+ * Web 不实现它，扩展的 `resolveAdapter()` 看到没有桥就用自己的 Web 实现；VS Code 仍由
+ * 扩展宿主提供原生采集，走桥接分支。
  */
-let asrHandler: AsrPortHandler | null = null
-/** 是否已经为本次录音建连（避免多次 `start()` 反复重建 socket）。 */
-let asrStarted = false
-
-function forwardAsrEvent(event: AsrEvent): void {
-  const handler = asrHandler
-  if (!handler) return
-  handler(
-    event.type === 'error'
-      ? { type: event.type, error: event.message }
-      : 'text' in event
-        ? { type: event.type, text: event.text }
-        : { type: event.type },
-  )
-}
-
-/** getUserMedia 的 DOMException → 用户可读文案（对齐 main 的提示语）。 */
-function toMicError(error: unknown): Error {
-  const name = (error as { name?: string } | null)?.name
-  if (name === 'NotAllowedError' || name === 'SecurityError') return new Error('麦克风权限被拒绝')
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return new Error('未找到麦克风设备')
-  return error instanceof Error ? error : new Error(String(error))
-}
-
-const asr = {
-  get supported(): boolean {
-    // 语音输入需要「ASR WebSocket」+「浏览器麦克风采集」两条链路，任一缺失都算不支持。
-    return (
-      typeof window !== 'undefined' &&
-      typeof WebSocket !== 'undefined' &&
-      typeof navigator !== 'undefined' &&
-      typeof navigator.mediaDevices?.getUserMedia === 'function'
-    )
-  },
-  async start(options?: { readonly locale?: string }): Promise<void> {
-    void options
-    if (asrStarted) return
-    asrStarted = true
-    try {
-      // 1. 连接 ASR WebSocket（模型加载完成前 sendAudioFrame 会被静默丢弃）。
-      await asrClient.connect(forwardAsrEvent)
-      // 2. 启动麦克风采集，把 16k Int16 PCM 帧灌进 ASR 通道。
-      //    缺了这一步就只是「连上了 ASR 但一帧音频都没发」，表现为点了麦克风没反应。
-      await audioRecorder.start((frame) => asrClient.sendAudioFrame(frame))
-    } catch (error) {
-      asrStarted = false
-      audioRecorder.stop()
-      asrClient.disconnect()
-      throw toMicError(error)
-    }
-  },
-  async stop(): Promise<void> {
-    asrStarted = false
-    audioRecorder.stop()
-    asrClient.disconnect()
-  },
-  onEvent(handler: AsrPortHandler): () => void {
-    asrHandler = handler
-    return () => {
-      if (asrHandler === handler) asrHandler = null
-      asrStarted = false
-      audioRecorder.stop()
-      asrClient.disconnect()
-    }
-  },
-}
-
 const theme = {
   async get(): Promise<string | null> {
     if (typeof document === 'undefined') return null
@@ -129,7 +57,6 @@ export const webHostBridge: HostBridge = {
       localPath: result.local_path,
     }
   },
-  asr,
   theme,
 }
 

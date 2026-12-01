@@ -65,6 +65,8 @@ export function createTestPlatform(): TestPlatform {
       async uploadFile() {
         return { path: '' }
       },
+      // VS Code 形态：宿主自带音频采集。`HostBridge.asr` 自 Phase 3 起可选，
+      // 这里保留它，好让共享测试覆盖「有桥」这条分支（Web 形态见 hostBridge 测试）。
       asr: {
         supported: false,
         async start() {},

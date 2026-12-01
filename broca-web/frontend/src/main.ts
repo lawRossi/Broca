@@ -8,10 +8,12 @@ import { createPinia } from 'pinia'
 import { createBrocaPlugin, createExtensionHost } from '@broca/features'
 // Built-in extensions (Phase 3): statically imported, so they ship in the same bundle
 // and need no runtime loader. Order is deliberate — screenshot (overlay) → message
-// search (dialogs slot) → file preview (screen + header entry).
+// search (dialogs slot) → file preview (screen + header entry) → voice input (the
+// `AudioInput` component token the shared `ChatInput` mounts).
 import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
+import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
 import router from './router'
 import App from './App.vue'
 import { createWebPlatform, ensureWebPlatform, webPlatformNavigation } from '@/platform'
@@ -49,8 +51,8 @@ const extensions = createExtensionHost({
 })
 
 /**
- * Activate the three built-in extensions (Phase 3 ownership: the host no longer contains
- * the screenshot overlay, the message-search dialog or the `/files` page).
+ * Activate the four built-in extensions (Phase 3 ownership: the host no longer contains
+ * the screenshot overlay, the message-search dialog, the `/files` page or the microphone).
  *
  * Awaited before `mount()` on purpose: `activate()` only yields microtasks (manifest
  * parse + synchronous contribution registration), so this does not delay first paint,
@@ -62,6 +64,9 @@ async function activateBuiltins(): Promise<void> {
   await extensions.activate(screenshotExtension, screenshotManifest)
   await extensions.activate(messageSearchExtension, messageSearchManifest)
   await extensions.activate(filePreviewExtension, filePreviewManifest)
+  // Last on purpose: this one registers the `AudioInput` component token, and the
+  // shared `ChatInput` only mounts what the registry already holds on first render.
+  await extensions.activate(voiceInputExtension, voiceInputManifest)
 }
 
 app.use(createPinia())

@@ -65,6 +65,13 @@ export interface HostBridge {
   viewDiff(request: DiffRequest): Promise<void>
   selectWorkspace(): Promise<string | null>
   uploadFile(request: UploadRequest): Promise<UploadResult>
-  readonly asr: AsrBridge
+  /**
+   * Speech input bridge — **optional** since Phase 3.
+   *
+   * Voice input belongs to the `voice-input` extension (`AudioInput` component token),
+   * so a host may have no ASR bridge at all. VS Code still provides one (native audio
+   * capture in the extension host); Web's ASR lives in the extension's own client.
+   */
+  readonly asr?: AsrBridge
   readonly theme: ThemeBridge
 }

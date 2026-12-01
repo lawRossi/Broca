@@ -143,22 +143,28 @@ describe('Web entry wiring for the extension runtime', () => {
   })
 
   /**
-   * Task 3.5 — the three built-in extensions own the screenshot overlay, the search
-   * dialog and the `/files` page. Web has a runtime loader slot for *external* extensions
+   * Task 3.5 / Phase 3 — the four built-in extensions own the screenshot overlay, the
+   * search dialog, the `/files` page and the microphone (`AudioInput` token). Web has a runtime loader slot for *external* extensions
    * (Phase 5), but the built-ins are assembled statically here; forgetting one leaves a
    * green test suite and a page that silently renders the "extension not enabled"
    * placeholder, so the entry itself is asserted.
    */
-  it('main.ts activates the three built-in extensions before mounting', async () => {
+  it('main.ts activates the four built-in extensions before mounting', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const mainSource = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
 
-    for (const pkg of ['@broca/ext-screenshot', '@broca/ext-message-search', '@broca/ext-file-preview']) {
+    for (const pkg of [
+      '@broca/ext-screenshot',
+      '@broca/ext-message-search',
+      '@broca/ext-file-preview',
+      // Phase 3: 语音输入（`AudioInput` token）也由扩展提供，核心只剩挂载点。
+      '@broca/ext-voice-input',
+    ]) {
       expect(mainSource).toContain(pkg)
     }
-    // Static assembly: three `await extensions.activate(module, manifest)` calls.
-    expect(mainSource.match(/await extensions\.activate\(/g)).toHaveLength(3)
+    // Static assembly: four `await extensions.activate(module, manifest)` calls.
+    expect(mainSource.match(/await extensions\.activate\(/g)).toHaveLength(4)
     // First paint already carries the contributions (activation only yields microtasks).
     expect(mainSource.indexOf('activateBuiltins()')).toBeLessThan(mainSource.indexOf("app.mount('#app')"))
   })
