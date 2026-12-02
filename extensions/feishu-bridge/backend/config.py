@@ -71,7 +71,7 @@ def fingerprint(cfg: Mapping[str, Any]) -> str:
 def file_signature() -> tuple[int, int] | None:
     """配置文件的 ``(mtime_ns, size)``；文件不存在/读不到返回 ``None``。
 
-    热加载每 2s 调用一次，所以**只 stat 不解析** —— 每轮都解析一遍的话，一个坏文件
+    热加载每 5s 调用一次，所以**只 stat 不解析** —— 每轮都解析一遍的话，一个坏文件
     就能把 warning 刷满后端日志。
     """
     try:

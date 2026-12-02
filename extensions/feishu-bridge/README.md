@@ -17,7 +17,7 @@ Socket.IO 地址全部硬编码在源码里，只能在终端手工 `python feis
 - **缺配置 / 缺依赖只影响本扩展**，后端其余接口照常；
 - 状态可从 `GET /api/feishu-bridge/status` 查（含 `connected` / `pending` / `dropped` /
   `last_error`），不靠猜；
-- **改配置不用重启后端**：守护每 2s 看一眼配置文件，合法就自动启动、变了就热重启、
+- **改配置不用重启后端**：守护每 5s 看一眼配置文件，合法就自动启动、变了就热重启、
   变成不合法就停机（详见 §3.1）。
 
 ## 1. 安装可选依赖
@@ -90,7 +90,7 @@ BROCA_INSTALL_FEISHU=true broca service install
 
 ### 3.1 改配置 = 热加载（不用重启后端）
 
-后端启动后会有一个热加载守护（`hot_reload`），**每 2s 只看一次文件的 `(mtime, size)`**
+后端启动后会有一个热加载守护（`hot_reload`），**每 5s 只看一次文件的 `(mtime, size)`**
 （不解析，所以坏文件不会刷日志）。判定规则：
 
 | 磁盘上的配置 | 当前状态 | 动作 |
@@ -99,11 +99,11 @@ BROCA_INSTALL_FEISHU=true broca service install
 | 解析不了 | 在跑 | **继续按旧配置跑**（一次手误不该把可用服务停掉），`config_error` 上报 |
 | 合法但缺必填字段 | 在跑 | 停机（不能拿旧凭据假装正常） |
 | 合法但缺必填字段 | 没在跑 | 保持不跑，`reason` 点名缺哪个字段 |
-| 合法且与在跑的一致 | 在跑 | 什么都不做（否则等于每 2s 断一次线） |
+| 合法且与在跑的一致 | 在跑 | 什么都不做（否则等于每 5s 断一次线） |
 | 合法但与在跑的不同 | 在跑 | **热重启**：停旧组件 → 用新凭据重启，在途/排队消息带到新队列 |
 | 合法、没在跑（缺依赖 / 锁被占） | 没在跑 | 每 30s 重试一次，装完 `lark-oapi` 或另一个后端退出后自愈 |
 
-想**立刻**生效不看 2s 窗口，用 `POST /api/feishu-bridge/reload`（脚本化改配置就用它）：
+想**立刻**生效不看 5s 窗口，用 `POST /api/feishu-bridge/reload`（脚本化改配置就用它）：
 
 ```bash
 curl -s -X POST localhost:9001/api/feishu-bridge/reload | jq '{action,running,connected,config_error}'
@@ -125,7 +125,7 @@ curl -s localhost:9001/api/feishu-bridge/status | jq
 | `connected` | Socket.IO 客户端**此刻真的连着**（`connection_info.connected`）。冷启动竞态下 `running:true, connected:false` 是正常形态 |
 | `reason` | 没跑起来的原因（**配置文件损坏** / 缺哪个字段 / 缺依赖 / 锁被占 / 另一个实例在跑） |
 | `config_error` | 文件级错误（`JSON 解析失败：Expecting ',' delimiter: line 2 column 35` 等）。**缺字段通常只是它的后果**，排障先看这里 |
-| `config_stale` | `true` = 正在跑的还是旧配置（热加载 ≤2s 内会自己重启，或 `POST /reload`） |
+| `config_stale` | `true` = 正在跑的还是旧配置（热加载 ≤5s 内会自己重启，或 `POST /reload`） |
 | `hot_reload` | 热加载守护是否活着（`false` = 本次进程只能靠重启后端生效） |
 | `app_id` | 掩码后的 App ID |
 | `socketio_url` | **实际使用**的 Socket.IO 地址 |
@@ -140,7 +140,7 @@ curl -s localhost:9001/api/feishu-bridge/status | jq
 
 | 症状 | 原因 / 处理 |
 |------|------------|
-| `configured:false`，`config_error` 非 null | **JSON 语法错**（多/少一个引号是高频）。按 `config_error` 给的 line/column 改，存盘后 ≤2s 自动热启动 |
+| `configured:false`，`config_error` 非 null | **JSON 语法错**（多/少一个引号是高频）。按 `config_error` 给的 line/column 改，存盘后 ≤5s 自动热启动 |
 | `configured:false`，`config_error` 为 null，`reason` 含字段名 | 配置缺字段。按 `config_path` 打开文件补上（存盘后自动热启动） |
 | `reason` 含 `lark-oapi` / `lark_oapi` | 没装可选依赖：`poetry install --extras feishu` |
 | `reason` 含 `another instance holds the lock` | 已有另一个后端进程（dev `--reload` / 多 worker）持锁。这是**特性**：飞书侧去重是进程内的，多实例会双投递 |

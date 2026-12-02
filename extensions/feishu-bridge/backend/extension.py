@@ -43,8 +43,9 @@ router = APIRouter()
 #: 锁文件名（放在用户配置目录下，不写 `/tmp`）
 LOCK_FILENAME = "feishu-bridge.lock"
 
-#: 配置文件变更的轮询间隔（秒）。只看 ``(mtime, size)``，不解析
-WATCH_INTERVAL = 2.0
+#: 配置文件变更的轮询间隔（秒）。只看 ``(mtime, size)``，不解析。
+#: 5s 是「手工改配置的感知延迟」与「每轮 stat 开销」的折中；要立刻生效走 POST /reload
+WATCH_INTERVAL = 5.0
 
 #: 配置本身合法、但组件没起来（缺依赖 / 锁被占）时的重试间隔（秒）。
 #: 让「装完 lark-oapi」「另一个后端退出」这类外部条件变化能自愈，无需重启后端
@@ -159,7 +160,7 @@ async def status(request: Request) -> dict[str, Any]:
 
     - ``config_error``：文件级错误（JSON 损坏 / 读不出来）。**它才是根因**，缺字段只是它的
       后果 —— 文件坏了以后一切都会退回默认值。
-    - ``config_stale``：正在跑的还是**旧**配置（热加载会在 ≤2s 内自己重启，或 POST /reload）
+    - ``config_stale``：正在跑的还是**旧**配置（热加载会在 ≤5s 内自己重启，或 POST /reload）
     - ``hot_reload``：热加载守护是否活着（false 说明只有重启后端才能生效）
     """
     cfg, error = config.load_config_detailed()
@@ -185,7 +186,10 @@ async def status(request: Request) -> dict[str, Any]:
         reason = _state.get("reason")
         # 旧 reason 是**旧配置**的结论，不能当成当前诊断（典型场景：改好配置后还没热加载）
         if reason and _state.get("reason_fp") not in (None, current_fingerprint):
-            reason = "配置已更新，尚未应用（热加载 ≤2s 自动生效，或 POST /reload 立即生效）"
+            reason = (
+                "配置已更新，尚未应用"
+                f"（热加载 ≤{WATCH_INTERVAL:g}s 自动生效，或 POST /reload 立即生效）"
+            )
 
     return {
         "configured": configured,
@@ -210,7 +214,7 @@ async def status(request: Request) -> dict[str, Any]:
 async def reload_config(request: Request) -> dict[str, Any]:
     """**立即**应用磁盘上的配置（热启动 / 热重启 / 按不合法配置停机）。
 
-    热加载守护本来就会在 ≤2s 内做同样的事；这个入口是给「我要马上确认结果」用的
+    热加载守护本来就会在 ≤5s 内做同样的事；这个入口是给「我要马上确认结果」用的
     （验收、排障、脚本化改配置）。返回体就是 status 加上 ``action``：
 
     ``started`` / ``restarted`` / ``stopped`` / ``unchanged`` / ``config_error`` /

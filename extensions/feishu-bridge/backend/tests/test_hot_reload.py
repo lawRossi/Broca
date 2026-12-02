@@ -106,6 +106,9 @@ async def test_stale_reason_is_not_reported_after_config_fixed(
     assert data["running"] is False
     assert "缺少必填字段" not in (data["reason"] or ""), data["reason"]
     assert "尚未应用" in (data["reason"] or "") or data["reason"] is None
+    # 提示里必须报**真实**的轮询间隔（从常量插值）。写死成旧值就是在骗用户等错时间
+    if data["reason"]:
+        assert f"≤{wired.WATCH_INTERVAL:g}s" in data["reason"], data["reason"]
 
 
 # --- AC3: 改配置 → 自动启动 / 热重启 / 停机（不重启后端） ----------------------
@@ -150,7 +153,7 @@ async def test_hot_restart_applies_new_credential(wired, config_dir: Path):
 
 @pytest.mark.asyncio
 async def test_unchanged_config_is_a_noop(wired, config_dir: Path):
-    """热加载守护每 2s 都会问一次 —— 没变就不能重建组件（否则等于每 2s 断一次线）。"""
+    """热加载守护每 5s 都会问一次 —— 没变就不能重建组件（否则等于每 5s 断一次线）。"""
     write_bridge_config(config_dir)
     await wired.startup()
     await asyncio.sleep(0)
