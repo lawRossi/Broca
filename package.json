@@ -24,7 +24,7 @@
     "gen:extension": "node scripts/frontend/gen-extension.mjs",
     "inventory:gen": "node scripts/frontend/gen-protocol-inventory.mjs",
     "lint:all": "eslint packages extensions && node scripts/frontend/verify-lint-apps.mjs",
-    "package:vsix": "pnpm --filter broca-chat exec vsce package --no-dependencies",
+    "package:vsix": "pnpm --filter broca-chat exec vsce package --no-dependencies && node scripts/frontend/verify-vsix.mjs",
     "test:all": "vitest run --config vitest.config.ts",
     "test:extensions:e2e": "node scripts/frontend/verify-extensions-e2e.mjs",
     "test:packages": "vitest run --config vitest.config.ts --project protocol --project ui --project features --project guards",
