@@ -191,9 +191,51 @@ describe('turn card ordering — in-progress turns stay last', () => {
     expect(turns.turnSummaries.value.map((t) => t.turnId)).toEqual(['turn-newer', 'turn-1'])
     expect(turns.turnSummaries.value.at(-1)?.isActive).toBe(true)
 
-    // turn 结束后回到时间线位置，末尾留给下一条进行中的 turn。
+    // 结束后归位：终态卡片按**结束时间**排（不再按轮次号）—— turn-1 刚刚结束，
+    // 结束时间最晚，所以落在 turn-newer 之后。
     turns.handleTurnEnd(msg('turn_end', { status: 'completed' }, 'turn-1'))
-    expect(turns.turnSummaries.value.map((t) => t.turnId)).toEqual(['turn-1', 'turn-newer'])
+    expect(turns.turnSummaries.value.map((t) => t.turnId)).toEqual(['turn-newer', 'turn-1'])
     turns.stopDurationTimer()
+  })
+
+  // 回归：排序改成「按结束时间」后，刚结束的卡片不能「粘」在末尾，而是要按自己的
+  // 结束时间插回时间线（否则它下面的历史卡片看起来是后发生的）。
+  it('places a just-ended turn by its end time instead of keeping it at the tail', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      const { ctx, turns } = makeTurnsSlice()
+      turns.handleTurnStart(msg('turn_start'), 'agent-1')
+      vi.setSystemTime(new Date('2026-01-01T00:05:00Z'))
+      turns.handleTurnEnd(msg('turn_end', { status: 'completed' }, 'turn-1'))
+
+      // 后端历史：00:02 与 00:10 各结束一条（轮次号都比本地那条大，旧规则会排错）。
+      vi.spyOn(ctx.apiClient, 'call').mockResolvedValue({
+        total: 2,
+        turns: [
+          backendTurn({
+            turn_id: 'turn-early',
+            sequence_number: 8,
+            is_active: false,
+            ended_at: '2026-01-01T00:02:00Z',
+            status: 'completed',
+          }),
+          backendTurn({
+            turn_id: 'turn-late',
+            sequence_number: 9,
+            is_active: false,
+            ended_at: '2026-01-01T00:10:00Z',
+            status: 'completed',
+          }),
+        ],
+      } as never)
+
+      await turns.loadTurnHistory('s1')
+
+      expect(turns.turnSummaries.value.map((t) => t.turnId)).toEqual(['turn-early', 'turn-1', 'turn-late'])
+      turns.stopDurationTimer()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useSlots, watch } from 'vue'
 import type { Message, MessageFileRef } from '@broca/protocol'
+import { compareTurnOrder, turnEndTime } from '../../stores/turnsSlice.ts'
 import type { TurnSummary } from '../../stores/turnsSlice.ts'
 import type { DisplayMode } from '../../stores/preferences.ts'
 import { DEFAULT_TOOL_DISPLAY, DIFF_PREVIEW_LINES, LONG_RESPONSE_LINES, LONG_USER_CHARS } from './messageModel.ts'
@@ -87,7 +88,6 @@ interface TimelineItem {
   key: string
   turn?: TurnSummary
   message?: Message
-  timestamp: number
 }
 
 const standaloneErrorMessages = computed(() =>
@@ -101,41 +101,82 @@ function timelineTimestamp(value: string | number | undefined | null): number {
   return Number.isNaN(ms) ? 0 : ms
 }
 
+/**
+ * 独立错误 / 系统消息归属哪一张卡片：**消息产生时正在跑的那一轮**。
+ *
+ * 后端 `send_error` / `send_agent_system_message` 不带 `turn_id`（上下文压缩、记忆更新、
+ * 中断提示等都是 Agent 级事件），只能按时间推断：
+ * 1. 优先取时间区间 `[开始, 结束]` 包含该消息的卡片（进行中的卡片区间视为 `[开始, ∞)`），
+ *    重叠时取开始最晚的那条（最内层的那一轮）；
+ * 2. 没有卡片覆盖（某一轮结束后、下一轮开始前产生）时，归属到「**结束时间最晚且已结束**」
+ *    的那一轮，也就是刚刚结束的那一轮；
+ * 3. 都匹配不上（早于所有卡片）返回 undefined，由调用方排到列表最前面。
+ */
+function findOwningTurn(turns: readonly TurnSummary[], timestamp: number): TurnSummary | undefined {
+  let running: TurnSummary | undefined
+  let finished: TurnSummary | undefined
+  for (const turn of turns) {
+    const end = turnEndTime(turn)
+    if (turn.startedAt <= timestamp && end >= timestamp) {
+      if (!running || turn.startedAt > running.startedAt) running = turn
+      continue
+    }
+    if (end <= timestamp && (!finished || end > turnEndTime(finished))) finished = turn
+  }
+  return running ?? finished
+}
+
+/**
+ * 简洁模式时间线：卡片顺序 + 消息跟随。
+ *
+ * 1. 卡片顺序由 store 的 `compareTurnOrder` 决定（进行中压到最后，其余按结束时间），
+ *    视图层不再自己发明一套规则；
+ * 2. 独立错误 / 系统消息**永远排在自己那张卡片的下方**，而不是按全局时间戳插队 ——
+ *    卡片的位置现在由结束时间决定，纯时间戳排序会让「这一轮还没结束时产生的错误」
+ *    跑到卡片上方，读起来像错误发生在这一轮开始之前；
+ * 3. 找不到归属的消息（早于所有卡片，或列表里还没有卡片）按时间戳排在最前面。
+ */
 const timelineItems = computed<TimelineItem[]>(() => {
   if (!isConcise.value) return []
-  const items: TimelineItem[] = []
-  for (const turn of props.turns) {
-    items.push({
-      type: 'turn',
-      key: `turn-${turn.turnId}`,
-      turn,
-      timestamp: timelineTimestamp(turn.createdAt || turn.startedAt),
-    })
+  const turns = [...props.turns].sort(compareTurnOrder)
+  const events = [
+    ...standaloneErrorMessages.value.map((message) => ({ message, type: 'error' as const })),
+    ...standaloneSystemMessages.value.map((message) => ({ message, type: 'system' as const })),
+  ].sort((a, b) => timelineTimestamp(a.message.timestamp) - timelineTimestamp(b.message.timestamp))
+
+  const ownedMessages = new Map<string, TimelineItem[]>()
+  const orphanMessages: TimelineItem[] = []
+  for (const { message, type } of events) {
+    const item: TimelineItem = { type, key: `${type}-${message.message_id}`, message }
+    const owner = findOwningTurn(turns, timelineTimestamp(message.timestamp))
+    if (!owner) {
+      orphanMessages.push(item)
+      continue
+    }
+    const list = ownedMessages.get(owner.turnId)
+    if (list) list.push(item)
+    else ownedMessages.set(owner.turnId, [item])
   }
-  for (const message of standaloneErrorMessages.value) {
-    items.push({
-      type: 'error',
-      key: `error-${message.message_id}`,
-      message,
-      timestamp: timelineTimestamp(message.timestamp),
-    })
+
+  const items: TimelineItem[] = [...orphanMessages]
+  for (const turn of turns) {
+    items.push({ type: 'turn', key: `turn-${turn.turnId}`, turn })
+    items.push(...(ownedMessages.get(turn.turnId) ?? []))
   }
-  for (const message of standaloneSystemMessages.value) {
-    items.push({
-      type: 'system',
-      key: `system-${message.message_id}`,
-      message,
-      timestamp: timelineTimestamp(message.timestamp),
-    })
-  }
-  return items.sort((a, b) => a.timestamp - b.timestamp)
+  return items
 })
 
 function isConsecutiveAgentTurn(items: TimelineItem[], idx: number): boolean {
-  if (idx <= 0) return false
-  const prev = items[idx - 1]
   const curr = items[idx]
-  return prev?.type === 'turn' && curr?.type === 'turn' && curr.turn?.agentId === prev.turn?.agentId
+  if (!curr?.turn) return false
+  // 卡片之间可能夹着它自己的错误 / 系统消息：往上找最近的一张卡片来比，
+  // 否则「同 Agent 的连续两轮」会因为中间那条提示而失去紧凑间距。
+  for (let i = idx - 1; i >= 0; i -= 1) {
+    const prev = items[i]
+    if (!prev?.turn) continue
+    return curr.turn.agentId === prev.turn.agentId
+  }
+  return false
 }
 
 /** Number of rows actually rendered by the active mode. */

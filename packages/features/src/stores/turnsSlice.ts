@@ -48,6 +48,12 @@ export interface TurnSummary {
   isActive: boolean
   isReverted?: boolean
   startedAt: number
+  /**
+   * 结束时间（epoch ms）：只有终态卡片才有。
+   * 历史页签来自后端 `ended_at`（`started_at` 可能为空，此时不能拿「开始 + 时长」推算），
+   * 实时卡片由 `finalizeTurn` 在落终态时写入。
+   */
+  endedAt?: number | null
   createdAt: string
   lastMessageId: string | null
   changedFiles: ChangedFiles | null
@@ -96,18 +102,63 @@ export interface TurnsSlice {
 }
 
 /**
- * Timeline order: chronological by sequence, but in-progress cards always sit at
- * the very end (the user's "current work" anchor) even if history merge gives an
- * active turn a smaller sequence number than a recently loaded terminal turn.
+ * 「进行中」的唯一判据：卡片上那个状态徽标（`TurnCard.simplifiedStatus`）用的是同一套
+ * 规则 —— 只有 `completed` / `error` 是终态，其余（active / thinking / calling_tool）
+ * 都算进行中。`isActive` 是实时归并的权威标记，但历史页签没有它的时候只靠 `status`。
  */
-function compareTurnOrder(a: TurnSummary, b: TurnSummary): number {
-  if (a.isActive !== b.isActive) return a.isActive ? 1 : -1
-  return a.sequenceNumber - b.sequenceNumber
+export function isTurnInProgress(turn: TurnSummary): boolean {
+  return turn.isActive || (turn.status !== 'completed' && turn.status !== 'error')
+}
+
+/**
+ * 终态卡片的结束时间（ms）。
+ *
+ * 取值优先级：
+ * 1. 后端 `ended_at`（历史页签）——最权威，且 `started_at` 缺失时也能用；
+ * 2. 开始 + 时长：实时卡片由 `finalizeTurn` 写成 `(now - startedAt)/1000`，
+ *    历史页签来自后端 `duration_seconds`（= `ended_at - started_at`），同一语义；
+ * 3. 都没有时退回创建时间，至少保证排序确定（旧数据 / 统计缺失）。
+ *
+ * 进行中的卡片没有结束时间（时长还在累加），这里是 `+∞`，交给 `compareTurnOrder` 压到最末。
+ */
+export function turnEndTime(turn: TurnSummary): number {
+  if (isTurnInProgress(turn)) return Number.POSITIVE_INFINITY
+  if (typeof turn.endedAt === 'number' && Number.isFinite(turn.endedAt)) return turn.endedAt
+  if (turn.totalDuration > 0 && Number.isFinite(turn.startedAt)) {
+    return turn.startedAt + turn.totalDuration * 1000
+  }
+  return parseISODate(turn.createdAt) ?? turn.startedAt
+}
+
+/**
+ * Timeline order: in-progress cards always sit at the very end (the user's "current
+ * work" anchor), terminal cards are ordered by **end** time.
+ *
+ * 为什么不是 `sequenceNumber`：序号反映的是「创建顺序」，在多 Agent 并发 / 非阻塞注入
+ * 的情况下，先创建的那一轮可能后结束；用户扫列表时看的是「什么时候做完的」，所以
+ * 终态卡片按结束时间排。序号只作为同时结束时的稳定 tie-break。
+ */
+export function compareTurnOrder(a: TurnSummary, b: TurnSummary): number {
+  const aInProgress = isTurnInProgress(a)
+  const bInProgress = isTurnInProgress(b)
+  if (aInProgress !== bInProgress) return aInProgress ? 1 : -1
+  if (aInProgress) {
+    // 多个进行中（编排 / 多 Agent 并发）：先开始的在上面，序号兜底保证确定性。
+    return a.startedAt - b.startedAt || a.sequenceNumber - b.sequenceNumber
+  }
+  return turnEndTime(a) - turnEndTime(b) || a.sequenceNumber - b.sequenceNumber
 }
 
 function parseISODate(iso: string | null | undefined): number | null {
   if (!iso) return null
-  const normalized = /[Z+-]\d{2}:\d{2}$/.test(iso) ? iso : `${iso}Z`
+  /**
+   * 只有**真正没有时区**的时间才补 `Z`。旧判据 `/[Z+-]\d{2}:\d{2}$/` 只看「偏移量」，
+   * 认不出以 `Z` 结尾的时间（浏览器 / `toISOString()` / 测试夹具最常见的形式），于是把
+   * `2025-01-01T00:00:00Z` 拼成 `...ZZ` → `Invalid Date` → 调用方退回 `Date.now()`。
+   * 后果不只是显示：`startedAt` 变成「解析时刻」，按**结束时间**排序时更早的一页反而
+   * 排在更晚的一页后面（分页翻页会出现顺序错乱，且随时序漂移偶发）。
+   */
+  const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(iso) ? iso : `${iso}Z`
   const ms = new Date(normalized).getTime()
   return Number.isNaN(ms) ? null : ms
 }
@@ -348,6 +399,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       reasoningContent: '',
       isActive: true,
       startedAt: Date.now(),
+      endedAt: null,
       createdAt: new Date().toISOString(),
       lastMessageId: null,
       changedFiles: null,
@@ -378,10 +430,11 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     if (!turn.isActive) return
     turn.isActive = false
     turn.status = status
-    turn.totalDuration = (Date.now() - turn.startedAt) / 1000
+    turn.endedAt = Date.now()
+    turn.totalDuration = (turn.endedAt - turn.startedAt) / 1000
     if (messageId != null) turn.lastMessageId = messageId
     if (changedFiles !== undefined) turn.changedFiles = toChangedFiles(changedFiles)
-    // 终态卡片回到时间线位置；进行中的卡片仍保持在末尾。
+    // 终态卡片按结束时间回到时间线位置；进行中的卡片仍保持在末尾。
     turnSummaries.value.sort(compareTurnOrder)
     activeTurnIndex.value = turnSummaries.value.findIndex((t) => t.isActive)
     if (activeTurnIndex.value === -1) stopDurationTimer()
@@ -534,6 +587,9 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
         reasoningContent: '',
         isActive: (t as { is_active?: boolean }).is_active ?? !t.ended_at,
         startedAt: parseISODate(t.started_at) ?? Date.now(),
+        // 结束时间是排序的权威依据：`started_at` 为空（早期 turn）时只能靠 `ended_at`，
+        // 而 `duration_seconds` 又可能为 null。
+        endedAt: parseISODate(t.ended_at),
         createdAt: t.created_at || '',
         lastMessageId: t.last_message_id || null,
         errorMessage: null,

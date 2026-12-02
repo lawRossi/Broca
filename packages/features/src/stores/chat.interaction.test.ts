@@ -492,6 +492,36 @@ describe('concise mode turn paging', () => {
     expect(chat.hasMoreTurns).toBe(false)
   })
 
+  // Regression: 卡片排序改成「按结束时间」之后，`startedAt` 是否解析正确会直接影响顺序。
+  // 后端时间是 `...Z` / `+00:00` 结尾的 ISO，旧的 `parseISODate` 认不出 `Z` 结尾，
+  // 把 `...ZZ` 交给 `Date` 得到 Invalid Date → `startedAt` 退化成「现在」→ 后拉回来的
+  // **更早**一页反而排到列表末尾（翻页顺序错乱，且随时序漂移偶发）。
+  it('parses backend ISO timestamps into real start/end times', async () => {
+    const { chat, call } = boot()
+    chat.displayMode = 'concise'
+    mockPagedTurns(call, 10)
+    await chat.loadTurnHistory('s-1')
+
+    const newest = chat.turnSummaries.find((t) => t.turnId === 't-10')!
+    expect(newest.startedAt).toBe(Date.parse('2025-01-01T00:00:00Z'))
+    expect(newest.endedAt).toBe(Date.parse('2025-01-01T00:00:10Z'))
+
+    await chat.loadMore()
+    // 结束时间相同 → 轮次号 tie-break，顺序必须是 1..10（与请求时序无关）
+    expect(chat.turnSummaries.map((t) => t.turnId)).toEqual([
+      't-1',
+      't-2',
+      't-3',
+      't-4',
+      't-5',
+      't-6',
+      't-7',
+      't-8',
+      't-9',
+      't-10',
+    ])
+  })
+
   it('keeps live socket progress of the newest turn across a load-more', async () => {
     const { chat, call } = boot()
     chat.displayMode = 'concise'
