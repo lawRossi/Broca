@@ -24,6 +24,8 @@ from app.extensions import config as ext_config  # noqa: E402
 from app.extensions.host import ExtensionHost  # noqa: E402
 
 BRIDGE_ID = "feishu-bridge"
+#: 统一布局：所有扩展的配置都叫 ``<extensions>/<id>/configs.json``
+CONFIG_SUBPATH = f"{BRIDGE_ID}/configs.json"
 STATUS_PATH = f"/api/{BRIDGE_ID}/status"
 # tests(0) → backend(1) → feishu-bridge(2) → extensions(3)
 EXTENSIONS_ROOT = Path(__file__).resolve().parents[3]
@@ -75,14 +77,26 @@ FULL_CONFIG: dict[str, Any] = {
 }
 
 
+def bridge_config_path(config_dir: Path) -> Path:
+    """返回测试配置目录下该扩展的配置文件路径（统一布局）。"""
+    return config_dir / CONFIG_SUBPATH
+
+
+def write_bridge_config_text(config_dir: Path, text: str) -> Path:
+    """把**原文**写入该扩展的配置文件（可用来造坏 JSON）。"""
+    path = bridge_config_path(config_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def write_bridge_config(config_dir: Path, **overrides: Any) -> Path:
     """在测试配置目录写一份合法的扩展配置（可被 overrides 覆盖）。"""
-    config_dir.mkdir(parents=True, exist_ok=True)
-    path = config_dir / f"{BRIDGE_ID}.json"
     values = dict(FULL_CONFIG)
     values.update(overrides)
-    path.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
-    return path
+    return write_bridge_config_text(
+        config_dir, json.dumps(values, ensure_ascii=False)
+    )
 
 
 def build_bridge_app(bridge_ext) -> FastAPI:

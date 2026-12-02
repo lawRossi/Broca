@@ -4,10 +4,18 @@
 状态是用户点开关产生的，配置是用户手填的凭据 / 参数。两者混在一个文件里会导致
 「切换开关把用户填的 app_secret 冲掉」。
 
-路径规则（唯一的写法）：与 ``configs.json`` 同目录的 ``extensions/`` 子目录，
-即 ``settings.broca_config_path.parent / "extensions" / "<id>.json"``；
-``broca_config_path`` 为 ``None`` 时回退 ``~/.broca/configs/extensions/<id>.json``。
+路径规则（唯一的写法，**所有扩展统一位置 + 统一文件名**）：
+``<configs.json 同目录>/extensions/<id>/configs.json``，即
+``settings.broca_config_path.parent / "extensions" / "<id>" / "configs.json"``；
+``broca_config_path`` 为 ``None`` 时回退 ``~/.broca/configs/extensions/<id>/configs.json``。
 **不新增环境变量** —— 想换位置就换 ``configs.json`` 的位置。
+
+旧布局兼容（迁移）：历史版本把配置平铺成 ``extensions/<id>.json``。
+:func:`load_extension_config_checked` / :func:`read_extension_config_text` /
+:func:`write_extension_config_text` 的入口都会调用 :func:`_migrate_legacy_config`
+把旧文件**原文**（不做 ``json.loads``，坏 JSON 也照样搬）搬到新路径并删除旧文件。
+迁移顺序固定为「新路径先落盘 → 再删旧文件」，因此不存在两边都缺的窗口；
+新路径已存在时绝不覆盖（旧文件保持原样，留给人工处理）。
 
 行为（"配置坏了也不能让扩展或宿主炸"）：
 
@@ -29,6 +37,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -37,6 +47,13 @@ from loguru import logger
 
 #: 扩展配置文件所在的子目录名（与 ``extensions.json`` 同级）
 CONFIG_DIRNAME = "extensions"
+
+#: 每个扩展的配置文件名（所有扩展统一 —— 这是「统一位置」的另一半）
+CONFIG_FILENAME = "configs.json"
+
+#: 扩展 id 的合法形状（与 manifest 的 id 规则同源：小写字母开头，小写字母/数字/连字符，2-32 字符）。
+#: 校验它是为了堵住「id 直接拼路径」的路径穿越缺口（``../escape`` 之类）。
+_EXTENSION_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]{1,31}$")
 
 #: 已经打印过"已生成默认配置"的路径（每进程每条路径只打一次，避免 reload 刷屏）
 _logged_paths: set[str] = set()
@@ -55,19 +72,111 @@ def extension_config_dir() -> Path:
     return Path(config_path).parent / CONFIG_DIRNAME
 
 
+def _validate_extension_id(extension_id: str) -> None:
+    """校验扩展 id 形状；非法时抛 :class:`ValueError`（绝不返回一个可用的路径）。"""
+    if not isinstance(extension_id, str) or not _EXTENSION_ID_PATTERN.match(extension_id):
+        raise ValueError(f"扩展 id 非法：{extension_id!r}")
+
+
 def extension_config_path(extension_id: str) -> Path:
-    """返回 ``<配置目录>/extensions/<extension_id>.json`` 的绝对路径。"""
+    """返回 ``<配置目录>/extensions/<id>/configs.json`` 的绝对路径。"""
+    _validate_extension_id(extension_id)
+    return extension_config_dir() / extension_id / CONFIG_FILENAME
+
+
+def legacy_extension_config_path(extension_id: str) -> Path:
+    """返回旧布局 ``<配置目录>/extensions/<id>.json`` 的绝对路径（只读兼容用）。"""
+    _validate_extension_id(extension_id)
     return extension_config_dir() / f"{extension_id}.json"
 
 
-def _atomic_write(path: Path, values: Mapping[str, Any]) -> None:
+def _atomic_write_text(path: Path, text: str) -> None:
+    """把 ``text`` 原子写入 ``path``（``mkdir`` + ``.tmp`` + ``os.replace``）。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(path.name + ".tmp")
-    tmp_path.write_text(
-        json.dumps(dict(values), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    tmp_path.write_text(text, encoding="utf-8")
     os.replace(tmp_path, path)
+
+
+def _atomic_write(path: Path, values: Mapping[str, Any]) -> None:
+    _atomic_write_text(path, json.dumps(dict(values), ensure_ascii=False, indent=2))
+
+
+def _migrate_legacy_config(extension_id: str, new_path: Path) -> None:
+    """把旧布局 ``<id>.json`` 搬到 ``new_path``（搬原文，不解析）。
+
+    迁移是**尽力而为**的：任何 ``OSError`` 只记 warning 并保留旧文件 ——
+    迁移失败不能让扩展读不到配置（读取端会用旧路径兜底）。
+    """
+    try:
+        legacy_path = legacy_extension_config_path(extension_id)
+    except ValueError:
+        return
+    if new_path.is_file() or not legacy_path.is_file():
+        return
+    try:
+        text = legacy_path.read_text(encoding="utf-8")
+        _atomic_write_text(new_path, text)
+    except OSError as exc:
+        logger.warning("扩展配置迁移失败 ({} -> {}): {} — 保留旧文件", legacy_path, new_path, exc)
+        return
+    try:
+        legacy_path.unlink(missing_ok=True)
+    except OSError as exc:
+        # 新文件已写成功，旧文件删不掉只是留个残骸（不影响读取）
+        logger.warning("扩展配置迁移后无法删除旧文件 ({}): {}", legacy_path, exc)
+    logger.info("扩展配置已迁移到新布局: {} -> {}", legacy_path, new_path)
+
+
+def _resolve_read_path(extension_id: str, new_path: Path) -> Path:
+    """读取目标：新路径优先，旧路径兜底（迁移失败时仍能读到用户的值）。"""
+    if new_path.is_file():
+        return new_path
+    try:
+        legacy_path = legacy_extension_config_path(extension_id)
+    except ValueError:
+        return new_path
+    return legacy_path if legacy_path.is_file() else new_path
+
+
+def has_extension_config(extension_id: str) -> bool:
+    """该扩展在磁盘上是否**已有**配置文件（新路径或旧布局都算）。
+
+    这是「设置页是否渲染『配置』按钮」的唯一判定源，所以**绝不产生任何写入**。
+    """
+    try:
+        return extension_config_path(extension_id).is_file() or legacy_extension_config_path(extension_id).is_file()
+    except ValueError:
+        return False
+
+
+def read_extension_config_text(extension_id: str) -> tuple[str, Path] | None:
+    """返回配置文件的原文与路径；文件不存在返回 ``None``（先尝试迁移旧布局）。"""
+    new_path = extension_config_path(extension_id)
+    _migrate_legacy_config(extension_id, new_path)
+    path = _resolve_read_path(extension_id, new_path)
+    if not path.is_file():
+        return None
+    return path.read_text(encoding="utf-8"), path
+
+
+def write_extension_config_text(extension_id: str, text: str) -> Path:
+    """把原文写入该扩展的 ``configs.json``（覆盖前把上一版留成 ``.bak``）。
+
+    目标文件的父目录不存在时会创建（迁移场景下旧布局可能没建过目录）；
+    但**不会**为一个从未有过配置文件的扩展凭空造文件 —— 那由调用方（API 层）先拒绝。
+    """
+    new_path = extension_config_path(extension_id)
+    _migrate_legacy_config(extension_id, new_path)
+    path = _resolve_read_path(extension_id, new_path)
+    if path.is_file():
+        backups = path.with_name(path.name + ".bak")
+        try:
+            shutil.copy2(path, backups)
+        except OSError as exc:  # 备份失败不应阻止保存（用户的内容优先）
+            logger.warning("扩展配置备份失败 ({}): {}", backups, exc)
+    _atomic_write_text(new_path, text)
+    return new_path
 
 
 def save_extension_config(extension_id: str, values: Mapping[str, Any]) -> Path:
@@ -127,10 +236,18 @@ def load_extension_config_checked(
 
     """
     merged: dict[str, Any] = dict(defaults)
-    path = extension_config_path(extension_id)
+    try:
+        path = extension_config_path(extension_id)
+    except ValueError:
+        logger.warning("扩展 id 非法，配置退回默认值: {!r}", extension_id)
+        return merged, f"扩展 id 非法：{extension_id}"
+
+    _migrate_legacy_config(extension_id, path)
+    # 迁移是尽力而为的：万一失败，旧布局文件仍然可读，所以读取目标以磁盘实际为准。
+    read_path = _resolve_read_path(extension_id, path)
 
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_path.read_text(encoding="utf-8")
     except FileNotFoundError:
         try:
             _atomic_write(path, defaults)
@@ -143,28 +260,28 @@ def load_extension_config_checked(
             logger.info("扩展配置文件不存在，已按默认值生成: {}", path)
         return merged, None
     except OSError as exc:
-        logger.warning("读取扩展配置文件失败 ({}): {} — 使用默认值", path, exc)
+        logger.warning("读取扩展配置文件失败 ({}): {} — 使用默认值", read_path, exc)
         return merged, f"读取失败：{exc}"
 
     try:
         data = json.loads(text)
     except json.JSONDecodeError as exc:
-        logger.warning("扩展配置文件损坏 ({}): {} — 使用默认值", path, exc)
+        logger.warning("扩展配置文件损坏 ({}): {} — 使用默认值", read_path, exc)
         return merged, f"JSON 解析失败：{exc}"
 
     if not isinstance(data, dict):
-        logger.warning("扩展配置文件格式非法 ({}): 顶层不是对象 — 使用默认值", path)
+        logger.warning("扩展配置文件格式非法 ({}): 顶层不是对象 — 使用默认值", read_path)
         return merged, "格式非法：顶层不是 JSON 对象"
 
     for key, value in data.items():
         if key not in defaults:
-            logger.warning("扩展配置文件 {} 含未知键 {}，已忽略（可用键: {}）", path, key, ", ".join(defaults))
+            logger.warning("扩展配置文件 {} 含未知键 {}，已忽略（可用键: {}）", read_path, key, ", ".join(defaults))
             continue
         expected = defaults[key]
         if not _type_matches(value, expected):
             logger.warning(
                 "扩展配置文件 {} 的 {} 类型不符（期望 {}，实际 {}），使用默认值 {}",
-                path,
+                read_path,
                 key,
                 type(expected).__name__ if expected is not None else "any",
                 type(value).__name__,

@@ -65,3 +65,9 @@ class ExtensionToggleRequest(BaseModel):
     """启用/停用某个扩展的请求模型（PUT /extensions/{id}）。"""
 
     enabled: bool
+
+
+class ExtensionConfigUpdateRequest(BaseModel):
+    """改写某个扩展配置文件原文的请求模型（PUT /extensions/{id}/config）。"""
+
+    content: str

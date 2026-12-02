@@ -58,7 +58,7 @@ def warning_logs() -> Iterator[list[str]]:
 
 
 def test_config_file_created_with_defaults(fake_configs: Path):
-    expected_path = fake_configs.parent / "extensions" / "demo.json"
+    expected_path = fake_configs.parent / "extensions" / "demo" / "configs.json"
     assert extension_config_dir() == fake_configs.parent / "extensions"
     assert extension_config_path("demo") == expected_path
     assert not expected_path.exists()
@@ -153,7 +153,7 @@ def test_none_default_accepts_any_type(fake_configs: Path):
 
 def test_save_extension_config_roundtrip(fake_configs: Path):
     written = save_extension_config("other", {"a": 3, "中文": "值"})
-    assert written == fake_configs.parent / "extensions" / "other.json"
+    assert written == fake_configs.parent / "extensions" / "other" / "configs.json"
     assert load_extension_config("other", {"a": 1, "中文": ""}) == {"a": 3, "中文": "值"}
 
 
@@ -206,3 +206,93 @@ def test_checked_reports_read_error(fake_configs: Path, monkeypatch: pytest.Monk
 
     assert merged == {"a": 1}
     assert error is not None and "顶层" in error
+
+
+# --- 统一布局 + 旧文件自动迁移（G1） ---------------------------------------------
+
+
+def _legacy_path(fake_configs: Path, extension_id: str) -> Path:
+    """旧布局 ``<extensions>/<id>.json``。"""
+    return fake_configs.parent / "extensions" / f"{extension_id}.json"
+
+
+def test_legacy_config_is_migrated_to_new_layout(fake_configs: Path, warning_logs: list[str]):
+    """G1：旧布局 ``extensions/demo.json`` 首次读取时搬到 ``extensions/demo/configs.json``。"""
+    legacy = _legacy_path(fake_configs, "demo")
+    new_path = fake_configs.parent / "extensions" / "demo" / "configs.json"
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(json.dumps({"a": 2}), encoding="utf-8")
+
+    loaded = load_extension_config("demo", {"a": 1, "b": 3})
+
+    assert loaded == {"a": 2, "b": 3}
+    assert new_path.is_file()
+    assert not legacy.exists()  # 旧文件消失，不再有第二份真相
+    assert json.loads(new_path.read_text(encoding="utf-8")) == {"a": 2}
+    assert not warning_logs  # 正常迁移不该产生 warning
+
+
+def test_migration_copies_broken_file_verbatim(fake_configs: Path, warning_logs: list[str]):
+    """坏 JSON 也必须能迁移：搬原文不解析，否则用户一改坏就再也搬不走。"""
+    legacy = _legacy_path(fake_configs, "demo")
+    new_path = fake_configs.parent / "extensions" / "demo" / "configs.json"
+    broken = '{"a": '
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(broken, encoding="utf-8")
+
+    merged, error = load_extension_config_checked("demo", {"a": 1})
+
+    assert merged == {"a": 1}  # 读取退回默认值
+    assert error is not None and error.startswith("JSON 解析失败")
+    assert new_path.is_file()
+    assert new_path.read_text(encoding="utf-8") == broken  # 逐字节相同
+    assert not legacy.exists()
+    assert warning_logs
+
+
+def test_migration_never_overwrites_existing_new_file(fake_configs: Path):
+    """新旧路径同时存在 → 新路径是真相，不被旧文件覆盖，旧文件也不删除。"""
+    legacy = _legacy_path(fake_configs, "demo")
+    new_path = fake_configs.parent / "extensions" / "demo" / "configs.json"
+    new_path.parent.mkdir(parents=True, exist_ok=True)
+    new_path.write_text(json.dumps({"a": 9}), encoding="utf-8")
+    legacy.parent.mkdir(parents=True, exist_ok=True)
+    legacy.write_text(json.dumps({"a": 1}), encoding="utf-8")
+
+    assert load_extension_config("demo", {"a": 0}) == {"a": 9}
+    assert json.loads(new_path.read_text(encoding="utf-8")) == {"a": 9}
+    assert legacy.is_file()  # 保留给人工处理，不静默删掉用户数据
+
+
+def test_path_traversal_id_is_rejected(fake_configs: Path):
+    """id 直接拼路径是既有缺口 —— ``../escape`` 必须被档在 ValueError，且不落盘。"""
+    with pytest.raises(ValueError):
+        extension_config_path("../escape")
+    with pytest.raises(ValueError):
+        ext_config.legacy_extension_config_path("../escape")
+
+    # 读取入口保持「永不抛异常」契约，同时不创建任何文件
+    merged, error = load_extension_config_checked("../escape", {"a": 1})
+    assert merged == {"a": 1}
+    assert error is not None and "扩展 id 非法" in error
+    assert not (fake_configs.parent / "escape").exists()
+    assert not ext_config.has_extension_config("../escape")
+
+
+# --- AC1（Task 3.1）：文档写的路径必须等于代码读的路径 ---------------------------
+
+
+def test_config_path_matches_documented_layout(fake_configs: Path):
+    """文档与代码逐字对齐：防「文档写 A、代码读 B」的静默错配。
+
+    文档是别人写扩展时的唯一依据 —— 若 docs 的 §6.2 表格还写旧布局
+    ``extensions/<id>.json``，而 :func:`extension_config_path` 返回
+    ``extensions/<id>/configs.json``，读者会把凭据填到一个永不被读取的文件里，
+    且不会有任何报错（扩展只是静默用默认值）。所以两条断言必须同时存在：
+    只查文档或只查代码都能各自为真，无法发现错配。
+    """
+    docs_path = Path(__file__).resolve().parents[3] / "docs" / "extensions-development.md"
+    documented = "<configs.json 同目录>/extensions/<id>/configs.json"
+
+    assert documented in docs_path.read_text(encoding="utf-8")
+    assert str(extension_config_path("demo")).endswith("extensions/demo/configs.json")

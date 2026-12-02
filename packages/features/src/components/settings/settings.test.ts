@@ -332,6 +332,7 @@ describe('shared settings panels (C10)', () => {
         enabled: true,
         error: null,
         has_backend: true,
+        has_config: false,
         status: 'active' as const,
       },
     ]

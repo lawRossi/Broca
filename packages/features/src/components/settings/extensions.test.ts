@@ -1,8 +1,9 @@
 /**
  * Task 5.2 — 扩展设置面板（纯展示）。
  *
- * 面板是「用户能不能读懂扩展状态」的唯一落点：名称/版本/来源/状态徽标/失败原因，
- * 缺一样用户就只能看到一排开关。这里把五件事钉住，宿主只负责喂数据。
+ * 面板是「用户能不能读懂扩展状态」的唯一落点：名称/版本/来源/失败原因 + 开关。
+ * 开关本身就是启停状态，所以这里同时钉住「不再多挂一枚『已启用/已停用』徽标」——
+ * 只有 `failed` / `unsupported` 这两种开关说不清的状态才补徽标。
  */
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
@@ -20,13 +21,14 @@ function row(overrides: Partial<ExtensionSettingsRow> = {}): ExtensionSettingsRo
     enabled: true,
     error: null,
     has_backend: true,
+    has_config: false,
     status: 'active',
     ...overrides,
   }
 }
 
 const ROWS: readonly ExtensionSettingsRow[] = [
-  row(),
+  row({ has_config: true }),
   row({ id: 'file-preview', name: '文件预览', loading: 'external', status: 'disabled', enabled: false }),
   row({
     id: 'broken',
@@ -36,22 +38,43 @@ const ROWS: readonly ExtensionSettingsRow[] = [
     enabled: true,
     error: 'host api mismatch (plugin 999, host 1)',
   }),
+  // 对照组：没有配置文件的扩展不该出现「配置」按钮。
+  row({ id: 'no-config', name: '无配置扩展' }),
 ]
 
 describe('ExtensionsPanel', () => {
-  it('renders one row per extension with name, version, source and status', () => {
+  it('renders one row per extension with name, version and source', () => {
     const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS } })
 
     const rows = wrapper.findAll('[data-testid="extension-row"]')
-    expect(rows).toHaveLength(3)
+    expect(rows).toHaveLength(4)
     expect(rows[0]?.find('[data-testid="extension-name"]').text()).toBe('消息搜索')
     expect(rows[0]?.text()).toContain('v1.0.0')
     // 来源：内置 vs 外部（`loading` 字段），用户据此判断「这个是谁装的」。
     expect(rows[0]?.find('[data-testid="extension-source"]').text()).toBe('内置')
     expect(rows[1]?.find('[data-testid="extension-source"]').text()).toBe('外部')
-    // 状态徽标文案（active / disabled / failed）。
-    expect(rows[0]?.find('[data-testid="extension-status"]').text()).toBe('已启用')
-    expect(rows[1]?.find('[data-testid="extension-status"]').text()).toBe('已停用')
+  })
+
+  it('leaves the on/off state to the switch instead of repeating it as a badge', () => {
+    const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS } })
+    const rows = wrapper.findAll('[data-testid="extension-row"]')
+
+    // enabled → 开关打开、无徽标；disabled → 开关关闭、同样无徽标。
+    expect(rows[0]?.find('[data-testid="extension-toggle"]').attributes('aria-checked')).toBe('true')
+    expect(rows[0]?.find('[data-testid="extension-status"]').exists()).toBe(false)
+    expect(rows[1]?.find('[data-testid="extension-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(rows[1]?.find('[data-testid="extension-status"]').exists()).toBe(false)
+    // 面板里也不该再出现「已启用 / 已停用」这类文案。
+    expect(wrapper.text()).not.toContain('已启用')
+    expect(wrapper.text()).not.toContain('已停用')
+  })
+
+  it('still badges the states a switch cannot express', () => {
+    const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS } })
+    const rows = wrapper.findAll('[data-testid="extension-row"]')
+
+    // failed：开关是开的，但扩展没跑起来 —— 开关说不清，必须补徽标。
+    expect(rows[2]?.find('[data-testid="extension-toggle"]').attributes('aria-checked')).toBe('true')
     expect(rows[2]?.find('[data-testid="extension-status"]').text()).toBe('加载失败')
   })
 
@@ -82,7 +105,7 @@ describe('ExtensionsPanel', () => {
   it('emits toggle with the row id and the new value', async () => {
     const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS } })
     const toggles = wrapper.findAll('[data-testid="extension-toggle"]')
-    expect(toggles).toHaveLength(3)
+    expect(toggles).toHaveLength(4)
 
     await toggles[0]?.trigger('click')
     // 已启用的行 → 请求关闭。
@@ -93,11 +116,36 @@ describe('ExtensionsPanel', () => {
     expect(disabled.emitted('toggle')).toEqual([['file-preview', true]])
   })
 
+  it('只给有配置文件的扩展渲染配置按钮', () => {
+    const withConfig = mount(ExtensionsPanel, {
+      props: { extensions: [row({ has_config: true })] },
+    })
+    expect(withConfig.findAll('[data-testid="extension-config"]')).toHaveLength(1)
+
+    const withoutConfig = mount(ExtensionsPanel, {
+      props: { extensions: [row({ has_config: false })] },
+    })
+    expect(withoutConfig.findAll('[data-testid="extension-config"]')).toHaveLength(0)
+  })
+
+  it('emits config with the row id', async () => {
+    const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS } })
+
+    await wrapper.find('[data-testid="extension-config"]').trigger('click')
+
+    expect(wrapper.emitted('config')).toEqual([['message-search']])
+    // 配置文件与启停是两件事：点「配置」不得顺带改开关。
+    expect(wrapper.emitted('toggle')).toBeUndefined()
+  })
+
   it('disables every switch while a toggle is in flight', () => {
     const wrapper = mount(ExtensionsPanel, { props: { extensions: ROWS, busy: true } })
 
     for (const toggle of wrapper.findAll('[data-testid="extension-toggle"]')) {
       expect(toggle.attributes('disabled')).toBeDefined()
+    }
+    for (const config of wrapper.findAll('[data-testid="extension-config"]')) {
+      expect(config.attributes('disabled')).toBeDefined()
     }
     expect(wrapper.find('[data-testid="extensions-reload"]').attributes('disabled')).toBeDefined()
   })

@@ -396,7 +396,7 @@ describe('webview call → real host handler → structured response', () => {
     const { overrides } = recordingOverrides()
     const coverage = hostHandlerCoverage({ api: stack.api, overrides })
     assert.deepEqual(coverage.unwired, [], 'every declared incoming name needs a route')
-    assert.equal(coverage.rest.length, 71, '71 REST uplink names (42 channel bound + 29 op names)')
+    assert.equal(coverage.rest.length, 73, '73 REST uplink names (42 channel bound + 31 op names)')
     assert.equal(coverage.panel.length, PANEL_CHANNELS.length + SETTINGS_PANEL_CHANNELS.length)
   })
 

@@ -12,7 +12,7 @@
 | ASR WebSocket 客户端 | `src/frontend/asrClient.ts` |
 | 浏览器音频采集（16k / Int16 / 单声道） | `src/frontend/audioRecorder.ts`（AudioWorklet 源码内联成 Blob URL） |
 | 流式识别 | `backend/asr_service.py`（Sherpa-ONNX 懒加载单例） |
-| ASR 参数配置 | `backend/asr_config.py` → `~/.broca/configs/extensions/voice-input.json` |
+| ASR 参数配置 | `backend/asr_config.py` → `~/.broca/configs/extensions/voice-input/configs.json` |
 | REST + WS 路由 | `backend/extension.py` |
 
 ## 组件契约（`AudioInput`）
@@ -41,7 +41,7 @@
 
 ## 配置（唯一来源）
 
-`~/.broca/configs/extensions/voice-input.json`（与 `configs.json` 同目录的 `extensions/`）：
+`~/.broca/configs/extensions/voice-input/configs.json`（与 `configs.json` 同目录的 `extensions/<id>/`）：
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
@@ -59,7 +59,7 @@
 
 旧实现头注释声称 `BROCA_ASR_MODEL` / `BROCA_ASR_DECODING` / `BROCA_ASR_NOISE_GATE`
 优先于配置。**这些环境变量现在完全不生效** —— 扩展配置文件是唯一来源。
-若你的部署仍设置它们，后端启动时会打印一条 warning 指路 `voice-input.json`，其余行为不变。
+若你的部署仍设置它们，后端启动时会打印一条 warning 指路 `voice-input/configs.json`，其余行为不变。
 核心 `configs.json` 的 `asr` 分组与设置页的「语音识别」面板也一并移除。
 
 ## 端点
@@ -107,8 +107,8 @@ HTTPBearer 与 WebSocket 握手不兼容）。
 | `GET /api/voice-input/status` → `model_present:false` | 模型没放对位置：`model_dir`/`model_name` 拼出的目录里必须有 `encoder*.onnx`/`decoder*.onnx`/`joiner*.onnx`/`tokens.txt` |
 | 说一句话要等 1~3 秒才出字 | `status.loaded:false` = 本进程首次加载模型，属正常冷启动 |
 | 识别结果多字 / 把环境噪音转出来 | 调大 `noise_gate_rms`（例如 `0.01`）；`0` 关闭噪声门 |
-| 设了 `BROCA_ASR_*` 但没生效 | **已定案移除**：只认 `voice-input.json`；后端启动日志会打一条 warning 指路 |
-| 设置页找不到「语音识别」分组 | 已随扩展迁出核心（`configs.json` 没有 `asr` 键），调参改 `voice-input.json` 后重启后端 |
+| 设了 `BROCA_ASR_*` 但没生效 | **已定案移除**：只认 `voice-input/configs.json`；后端启动日志会打一条 warning 指路 |
+| 设置页找不到「语音识别」分组 | 已随扩展迁出核心（`configs.json` 没有 `asr` 键），调参改 `voice-input/configs.json` 后重启后端 |
 
 ## 验收命令
 

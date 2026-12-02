@@ -53,7 +53,7 @@ Web 与 VS Code 的语音输入由**内置扩展 `extensions/voice-input` 提供
 
 | 项 | 内容 |
 |---|---|
-| 配置 | `~/.broca/configs/extensions/voice-input.json`（与 `configs.json` 同目录的 `extensions/`；键集合见 `extensions/voice-input/README.md`，文件缺失时首次读取会自动落盘一份模板） |
+| 配置 | `~/.broca/configs/extensions/voice-input/configs.json`（与 `configs.json` 同目录的 `extensions/<id>/`；键集合见 `extensions/voice-input/README.md`，文件缺失时首次读取会自动落盘一份模板） |
 | 环境变量 | **ASR 的 `BROCA_ASR_*` 通道已移除**，也没有 `configs.json` 的 `asr` 分组 —— 调参只认上面那份 JSON |
 | REST 状态 | `GET /api/voice-input/status` |
 | 音频通道 | `WS /api/asr/stream`（上行 16-bit LE PCM，下行 `status`/`partial`/`final`/`error`） |

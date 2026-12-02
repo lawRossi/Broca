@@ -9,7 +9,14 @@
  *
  * 为什么不用 `UiTable`：它的单元格渲染是 `String(row[prop])`，交互控件（开关/徽标）
  * 无法进入单元格；这里用语义化列表，视觉仍走 `--broca-*` token。
+ *
+ * 行尾的开关就是状态本身：开 = 已启用、关 = 已停用，不再额外挂一枚「已启用/已停用」
+ * 徽标（同一个事实说两遍，还会在乐观更新/回弹的那一瞬间互相打架）。只有开关表达不了
+ * 的异常状态才补一枚徽标：`failed`（没跑起来）、`unsupported`（当前宿主不支持）。
+ *
+ * 配置按钮的出现条件是 `row.has_config`（后端按磁盘是否存在 `<id>/configs.json` 判定）。
  */
+import { computed } from 'vue'
 import { UiButton, UiSwitch, UiTag } from '@broca/ui'
 import type { ExtensionStateStatus } from '../../extensions/host'
 import type { ExtensionSettingsRow } from '../../extensions/state'
@@ -25,21 +32,28 @@ const props = withDefaults(
 const emit = defineEmits<{
   toggle: [id: string, enabled: boolean]
   reload: []
+  config: [id: string]
 }>()
 
-const STATUS_LABEL: Record<ExtensionStateStatus, string> = {
-  active: '已启用',
-  disabled: '已停用',
-  unsupported: '不适用',
-  failed: '加载失败',
+/** 开关已经表达得了的状态不配徽标；只剩这两种「开关说不清」的异常要解释。 */
+type ExceptionalStatus = Extract<ExtensionStateStatus, 'failed' | 'unsupported'>
+
+const BADGE: Record<ExceptionalStatus, { label: string; type: 'warning' | 'danger' }> = {
+  failed: { label: '加载失败', type: 'danger' },
+  unsupported: { label: '不适用', type: 'warning' },
 }
 
-const STATUS_TYPE: Record<ExtensionStateStatus, 'success' | 'info' | 'warning' | 'danger'> = {
-  active: 'success',
-  disabled: 'info',
-  unsupported: 'warning',
-  failed: 'danger',
+interface DisplayRow extends ExtensionSettingsRow {
+  /** `null` → 开关本身已是全部状态信息，不渲染徽标。 */
+  readonly badge: { label: string; type: 'warning' | 'danger' } | null
 }
+
+const displayRows = computed<readonly DisplayRow[]>(() =>
+  props.extensions.map((row) => ({
+    ...row,
+    badge: row.status === 'failed' || row.status === 'unsupported' ? BADGE[row.status] : null,
+  })),
+)
 
 function sourceLabel(row: ExtensionSettingsRow): string {
   return row.loading === 'builtin' ? '内置' : '外部'
@@ -66,7 +80,7 @@ function sourceLabel(row: ExtensionSettingsRow): string {
 
     <ul v-else class="extensions-panel__list">
       <li
-        v-for="row in props.extensions"
+        v-for="row in displayRows"
         :key="row.id"
         class="extensions-panel__row"
         data-testid="extension-row"
@@ -95,9 +109,18 @@ function sourceLabel(row: ExtensionSettingsRow): string {
         </div>
 
         <div class="extensions-panel__actions">
-          <UiTag :type="STATUS_TYPE[row.status]" size="small" data-testid="extension-status">
-            {{ STATUS_LABEL[row.status] }}
+          <UiTag v-if="row.badge" :type="row.badge.type" size="small" data-testid="extension-status">
+            {{ row.badge.label }}
           </UiTag>
+          <UiButton
+            v-if="row.has_config"
+            size="small"
+            :disabled="props.busy"
+            data-testid="extension-config"
+            @click="emit('config', row.id)"
+          >
+            配置
+          </UiButton>
           <UiSwitch
             :model-value="row.enabled"
             :disabled="props.busy"

@@ -1,7 +1,7 @@
 """feishu-bridge 的配置：默认值 / 校验 / 掩码 / Socket.IO 地址解析。
 
 配置**不进** ``configs.json``：走扩展级配置文件
-``<configs.json 同目录>/extensions/feishu-bridge.json``（见
+``<configs.json 同目录>/extensions/feishu-bridge/configs.json``（见
 :func:`app.extensions.config.load_extension_config`）。因此换凭据不需要改代码，也不会
 和扩展的**启停状态**（``extensions.json``）互相踩。
 

@@ -40,6 +40,7 @@ function summary(overrides: Partial<ExtensionSummary> = {}): ExtensionSummary {
     enabled: true,
     error: null,
     has_backend: true,
+    has_config: false,
     ...overrides,
   }
 }

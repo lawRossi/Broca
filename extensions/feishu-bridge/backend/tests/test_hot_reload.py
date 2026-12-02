@@ -32,6 +32,7 @@ from conftest import (
     build_bridge_app,
     load_bridge,
     write_bridge_config,
+    write_bridge_config_text,
 )
 
 CORRUPT = '{\n  "app_id": "cli_aa45cd1315b89bf4"",\n  "app_secret": "s"\n}'
@@ -50,8 +51,7 @@ def _post_reload(bridge_ext) -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_corrupt_config_reports_root_cause(wired, bridge_ext, config_dir: Path):
-    config_dir.mkdir(parents=True, exist_ok=True)
-    (config_dir / f"{BRIDGE_ID}.json").write_text(CORRUPT, encoding="utf-8")
+    write_bridge_config_text(config_dir, CORRUPT)
 
     await wired.startup()  # 不抛
 
@@ -75,7 +75,7 @@ async def test_corrupt_config_keeps_running_bridge(wired, bridge_ext, config_dir
     await asyncio.sleep(0)
     assert wired._state["running"] is True
 
-    (config_dir / f"{BRIDGE_ID}.json").write_text(CORRUPT, encoding="utf-8")
+    write_bridge_config_text(config_dir, CORRUPT)
     assert await wired.apply_config("watch") == "config_error"
 
     assert wired._state["running"] is True  # 老桥还在跑

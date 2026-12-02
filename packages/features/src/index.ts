@@ -23,6 +23,10 @@ export { default as ExtensionSlot } from './extensions/ExtensionSlot.vue'
 export { default as ExtensionScreen } from './extensions/ExtensionScreen.vue'
 // Task 5.2 — the shared settings panel for enabling / disabling extensions.
 export { default as ExtensionsPanel } from './components/settings/ExtensionsPanel.vue'
+// Task 2.2 — 扩展配置文件编辑器（哑视图）+ 纯校验/格式化函数（单一来源，供 2.3 接线）。
+export { default as ExtensionConfigDialog } from './components/settings/ExtensionConfigDialog.vue'
+export { validateConfigText, formatConfigText } from './components/settings/extensionConfigText.ts'
+export type { ExtensionConfigEditorState } from './components/settings/extensionConfigText.ts'
 // Task 3.1/3.2 — shared stores, models and components (barrel for Phase 4)
 export * from './stores/context'
 export { useAgentStore } from './stores/agent'

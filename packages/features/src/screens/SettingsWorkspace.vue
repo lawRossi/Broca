@@ -8,6 +8,8 @@
 import type { GeneralConfig, LLMWireConfig, McpConfig, ToolPermissionConfig } from '@broca/protocol'
 import { UiButton, UiIcon } from '@broca/ui'
 import SettingsPanels from '../components/settings/SettingsPanels.vue'
+import ExtensionConfigDialog from '../components/settings/ExtensionConfigDialog.vue'
+import type { ExtensionConfigEditorState } from '../components/settings/extensionConfigText.ts'
 import type { SettingsPanel } from '../components/settings/panels.ts'
 import type { ExtensionSettingsRow } from '../extensions/state'
 import type { DisplayMode } from '../stores/preferences.ts'
@@ -26,6 +28,13 @@ const props = withDefaults(
     saving?: boolean
     extensions?: readonly ExtensionSettingsRow[]
     extensionsBusy?: boolean
+    /**
+     * Task 2.4 — 扩展配置文件编辑器状态（`null` = 弹窗关闭）。
+     *
+     * 状态由 `useSettingsWorkspace` 持有；宿主只把 `workspaceProps` 摊进来，所以新增
+     * 这个可选 prop 时 Web / VS Code 两个宿主一行都不用改。
+     */
+    extensionConfig?: ExtensionConfigEditorState | null
     navigation?: NavigationPort | null
   }>(),
   {
@@ -35,6 +44,7 @@ const props = withDefaults(
     saving: false,
     extensions: () => [],
     extensionsBusy: false,
+    extensionConfig: null,
     navigation: undefined,
   },
 )
@@ -44,6 +54,12 @@ const emit = defineEmits<{
   save: [panel: SettingsPanel, value: unknown]
   toggleExtension: [id: string, enabled: boolean]
   reloadExtensions: []
+  /** Task 2.4 — 「配置」按钮 → 绑定层打开编辑器并拉取原文。 */
+  openExtensionConfig: [id: string]
+  closeExtensionConfig: []
+  updateExtensionConfig: [content: string]
+  saveExtensionConfig: []
+  formatExtensionConfig: []
 }>()
 
 const nav = useScreenNavigation(emit, props.navigation)
@@ -75,6 +91,7 @@ const nav = useScreenNavigation(emit, props.navigation)
         @save="(panel, value) => emit('save', panel, value)"
         @toggle-extension="(id, enabled) => emit('toggleExtension', id, enabled)"
         @reload-extensions="emit('reloadExtensions')"
+        @open-extension-config="(id) => emit('openExtensionConfig', id)"
       >
         <template #client-extra="scope"><slot name="client-extra" v-bind="scope" /></template>
         <template #general-extra="scope"><slot name="general-extra" v-bind="scope" /></template>
@@ -84,6 +101,18 @@ const nav = useScreenNavigation(emit, props.navigation)
         <template #extensions-extra="scope"><slot name="extensions-extra" v-bind="scope" /></template>
       </SettingsPanels>
     </div>
+
+    <!--
+      Task 2.4 — 配置文件编辑器挂在屏幕外壳上（不是某个 tab 里）：它是模态层，
+      且 `state === null` 时自己 `v-show` 隐藏，不占布局。
+    -->
+    <ExtensionConfigDialog
+      :state="extensionConfig"
+      @close="emit('closeExtensionConfig')"
+      @save="emit('saveExtensionConfig')"
+      @update:content="(value) => emit('updateExtensionConfig', value)"
+      @format="emit('formatExtensionConfig')"
+    />
   </div>
 </template>
 

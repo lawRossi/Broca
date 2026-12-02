@@ -7,7 +7,7 @@
  * 基础字段（数据库目录 / 日志文件 / 日志级别 / LLM 配置文件 / SocketIO / API 地址）、
  * 执行引擎配置、Session Runner、文件上传存储、搜索 API 五个区块。
  * 语音参数（ASR）不再由核心设置页管理：它属于 `extensions/voice-input` 的扩展配置文件
- * （`<configs.json 同目录>/extensions/voice-input.json`，Phase 3 Task 3.5）。
+ * （`<configs.json 同目录>/extensions/voice-input/configs.json`，Phase 3 Task 3.5）。
  */
 import { computed, ref, watch } from 'vue'
 import type { GeneralConfig } from '@broca/protocol'

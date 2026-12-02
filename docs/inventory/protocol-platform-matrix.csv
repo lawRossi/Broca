@@ -74,3 +74,5 @@ getAvailableTools,yes,yes,passthrough,getAvailableTools
 getAvailableSkills,yes,yes,passthrough,getAvailableSkills
 listExtensions,yes,yes,passthrough,listExtensions
 setExtensionEnabled,yes,yes,passthrough,setExtensionEnabled
+getExtensionConfig,yes,yes,passthrough,getExtensionConfig
+saveExtensionConfig,yes,yes,passthrough,saveExtensionConfig

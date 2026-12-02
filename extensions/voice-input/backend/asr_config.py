@@ -5,14 +5,14 @@
 1. **不再读 ``configs.json`` 的 ``asr`` 分组。** ASR 参数属于扩展，跟着扩展走：
    核心设置页与系统配置里都不再有 ``asr``（见 Phase 3 Task 3.5）。
 2. **不读 ``BROCA_ASR_*`` 环境变量。** 原实现的头注释声称「env > configs.json > 默认」，
-   但代码里早已没有 env 读取；本次迁移把这一点**定案**：``voice-input.json`` 是唯一来源，
+   但代码里早已没有 env 读取；本次迁移把这一点**定案**：``voice-input/configs.json`` 是唯一来源，
    残留的 env 会在 ``extension.py::startup()`` 里被检测并打一条 warning 指路。
 3. 默认值集合收敛到 :data:`DEFAULTS`（同时是 ``load_extension_config`` 的键白名单），
    于是 :class:`ASRConfig` 只做数据搬运，**不再自带字面量默认值** —— 默认值只有一处。
 4. 所有键都从文件读（含 ``model_dir`` / ``num_threads`` / ``provider`` / ``sample_rate``），
    迁移前只读 ``model_name`` / ``decoding_method`` / ``noise_gate_rms`` 三个，改线程数得改代码。
 
-路径：``<configs.json 同目录>/extensions/voice-input.json``（首次读取时按默认值生成）。
+路径：``<configs.json 同目录>/extensions/voice-input/configs.json``（首次读取时按默认值生成）。
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ def load_config() -> dict[str, Any]:
     decoding = str(values.get("decoding_method") or "")
     if decoding not in VALID_DECODING_METHODS:
         logger.warning(
-            "voice-input.json 的 decoding_method={!r} 不受支持（可选: {}），已退回 {!r}",
+            "voice-input/configs.json 的 decoding_method={!r} 不受支持（可选: {}），已退回 {!r}",
             decoding,
             ", ".join(VALID_DECODING_METHODS),
             DEFAULTS["decoding_method"],

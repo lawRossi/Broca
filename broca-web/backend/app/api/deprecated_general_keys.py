@@ -3,7 +3,7 @@
 为什么需要「认识但丢弃」而不是「直接当成未知字段」：
 
 - 语音识别（ASR）参数已迁到 `extensions/voice-input` 的扩展配置文件
-  （`<configs.json 同目录>/extensions/voice-input.json`，Phase 3 Task 3.5）；
+  （`<configs.json 同目录>/extensions/voice-input/configs.json`，Phase 3 Task 3.5）；
 - 但**旧版前端**保存设置时请求里仍然带着这些键。如果后端把它当未知字段，
   升级顺序就变成有讲究的事（先后端后前端 → 用户保存一次设置就是 400）；
 - 所以读写两侧都丢弃它们：GET 不返回（升级过的机器上文件里可能还残留），
@@ -33,7 +33,7 @@ def strip_deprecated_general_keys(config: dict[str, Any]) -> dict[str, Any]:
         return dict(config)
     logger.info(
         "general 配置里的已废弃字段已忽略: {}（语音识别参数请改 "
-        "<configs.json 同目录>/extensions/voice-input.json）",
+        "<configs.json 同目录>/extensions/voice-input/configs.json）",
         ", ".join(deprecated),
     )
     return {key: value for key, value in config.items() if key not in DEPRECATED_GENERAL_CONFIG_KEYS}

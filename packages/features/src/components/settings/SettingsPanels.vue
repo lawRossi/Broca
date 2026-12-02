@@ -41,6 +41,8 @@ const emit = defineEmits<{
   /** 扩展启停不走 `save`：它写的是 `extensions.json`，不是 `configs.json`。 */
   toggleExtension: [id: string, enabled: boolean]
   reloadExtensions: []
+  /** Task 2.4 — 「配置」按钮：打开该扩展的 `configs.json` 编辑器（状态在绑定层）。 */
+  openExtensionConfig: [id: string]
 }>()
 
 const active = ref('general')
@@ -96,6 +98,7 @@ const active = ref('general')
           :busy="extensionsBusy"
           @toggle="(id, enabled) => emit('toggleExtension', id, enabled)"
           @reload="emit('reloadExtensions')"
+          @config="(id) => emit('openExtensionConfig', id)"
         />
       </UiTabPane>
     </UiTabs>

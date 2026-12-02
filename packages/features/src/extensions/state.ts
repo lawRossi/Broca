@@ -83,6 +83,7 @@ export function createExtensionSettingsState(options: CreateExtensionSettingsSta
         enabled: summary?.enabled ?? entry.status !== 'disabled',
         error: entry.error ?? summary?.error ?? null,
         has_backend: summary?.has_backend ?? false,
+        has_config: summary?.has_config ?? false,
         status: entry.status,
       })
       seen.add(entry.id)

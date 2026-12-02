@@ -18,8 +18,12 @@ import { providePlatform, resetPlatformForTests } from '@broca/protocol'
 import { createTestPlatform } from '../stores/testPlatform.ts'
 import type { TestPlatform } from '../stores/testPlatform.ts'
 import { DISPLAY_MODE_KEY, displayModeLegacyKey } from '../stores/preferences.ts'
+import type { ExtensionSettingsRow } from '../extensions/state'
 import { useSettingsWorkspace } from './useSettingsWorkspace.ts'
 import type { SettingsWorkspaceBinding, UseSettingsWorkspaceOptions } from './useSettingsWorkspace.ts'
+
+const EXT_CONFIG_CONTENT = '{\n  "app_id": "old"\n}'
+const EXT_CONFIG_PATH = '/tmp/ext/feishu-bridge/configs.json'
 
 const TABLE: Record<string, unknown> = {
   getGeneralConfig: { language: 'zh-CN' },
@@ -30,7 +34,32 @@ const TABLE: Record<string, unknown> = {
   saveLLMConfig: { ok: true },
   saveToolPermissionConfig: { ok: true },
   saveMcpConfig: { ok: true },
+  // Task 2.3 — 扩展配置文件原文（`content` 是文件逐字节内容，不是解析后的对象）。
+  getExtensionConfig: {
+    id: 'feishu-bridge',
+    name: '飞书桥接',
+    path: EXT_CONFIG_PATH,
+    content: EXT_CONFIG_CONTENT,
+  },
+  saveExtensionConfig: { ok: true },
 }
+
+/** 一条有配置文件的扩展行：`name` 用来验证弹窗标题取自行数据而不是 id。 */
+const EXT_ROWS: readonly ExtensionSettingsRow[] = [
+  {
+    id: 'feishu-bridge',
+    name: '飞书桥接',
+    version: '0.1.0',
+    loading: 'external',
+    hosts: ['web', 'vscode'],
+    description: '飞书消息桥接',
+    enabled: true,
+    error: null,
+    has_backend: true,
+    has_config: true,
+    status: 'active',
+  },
+]
 
 const READS = ['getGeneralConfig', 'getLLMConfig', 'getToolPermissionConfig', 'getMcpConfig']
 
@@ -283,5 +312,91 @@ describe('useSettingsWorkspace', () => {
 
     current().workspaceHandlers.navigate({ screen: 'chat' })
     expect(onNavigate).toHaveBeenCalledWith({ screen: 'chat' })
+  })
+
+  // ── Task 2.3 扩展配置文件编辑器 ──────────────────────────────────────────────
+  // 打开/读取/校验/保存全在绑定层，宿主两个文件一行都不用改（G3 / G4 的唯一接线点）。
+
+  it('打开编辑器时拉取该扩展的配置文件', async () => {
+    const call = api(ctx)
+    mountBinding({ extensions: () => EXT_ROWS })
+    await flushPromises()
+    call.mockClear()
+
+    current().workspaceHandlers.openExtensionConfig('feishu-bridge')
+    await flushPromises()
+
+    expect(call.mock.calls).toContainEqual(['getExtensionConfig', { extensionId: 'feishu-bridge' }])
+    const editor = current().workspaceProps.extensionConfig
+    expect(editor).not.toBeNull()
+    expect(editor?.content).toBe(EXT_CONFIG_CONTENT)
+    // 标题用列表里的 name（不是 id），路径来自响应 —— 用户要知道自己改的是哪个文件。
+    expect(editor?.name).toBe('飞书桥接')
+    expect(editor?.path).toBe(EXT_CONFIG_PATH)
+    expect(editor?.saving).toBe(false)
+    expect(editor?.error).toBeNull()
+  })
+
+  it('本地校验失败时不发请求并给出原因', async () => {
+    const call = api(ctx)
+    mountBinding({ extensions: () => EXT_ROWS })
+    await flushPromises()
+    current().workspaceHandlers.openExtensionConfig('feishu-bridge')
+    await flushPromises()
+    call.mockClear()
+
+    current().workspaceHandlers.updateExtensionConfig('{"a":')
+    current().workspaceHandlers.saveExtensionConfig()
+    await flushPromises()
+
+    // 关键不是「报错了」，而是「请求根本没发出去」：服务端 400 只能给一句通用话术。
+    expect(ops(call)).not.toContain('saveExtensionConfig')
+    const editor = current().workspaceProps.extensionConfig
+    expect(editor).not.toBeNull()
+    expect(editor?.error).toContain('JSON 解析失败')
+  })
+
+  it('保存成功后关闭编辑器', async () => {
+    const call = api(ctx)
+    mountBinding({ extensions: () => EXT_ROWS })
+    await flushPromises()
+    current().workspaceHandlers.openExtensionConfig('feishu-bridge')
+    await flushPromises()
+    call.mockClear()
+
+    current().workspaceHandlers.saveExtensionConfig()
+    await flushPromises()
+
+    // 第三个参数 `silent: true`：失败要内联显示，不要传输层再弹一次全局 toast。
+    expect(call.mock.calls).toEqual([
+      ['saveExtensionConfig', { extensionId: 'feishu-bridge', content: EXT_CONFIG_CONTENT }, { silent: true }],
+    ])
+    expect(current().workspaceProps.extensionConfig).toBeNull()
+    expect(info).toHaveBeenCalledTimes(1)
+    expect(info).toHaveBeenCalledWith('配置已保存')
+  })
+
+  it('保存失败不关闭编辑器也不报成功', async () => {
+    const call = vi.spyOn(ctx.apiClient, 'call').mockImplementation((async (op: string) => {
+      if (op === 'saveExtensionConfig') throw new Error('500 internal')
+      if (!(op in TABLE)) throw new Error(`unexpected op: ${op}`)
+      return TABLE[op]
+    }) as never)
+
+    mountBinding({ extensions: () => EXT_ROWS })
+    await flushPromises()
+    current().workspaceHandlers.openExtensionConfig('feishu-bridge')
+    await flushPromises()
+
+    current().workspaceHandlers.saveExtensionConfig()
+    await flushPromises()
+
+    expect(ops(call)).toContain('saveExtensionConfig')
+    const editor = current().workspaceProps.extensionConfig
+    // 弹窗不关：用户的内容还在编辑器里，改完可以直接重存。
+    expect(editor).not.toBeNull()
+    expect(editor?.error).toBeTruthy()
+    expect(editor?.saving).toBe(false)
+    expect(info).not.toHaveBeenCalled()
   })
 })

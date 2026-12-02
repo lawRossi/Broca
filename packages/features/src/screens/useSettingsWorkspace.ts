@@ -23,12 +23,14 @@
  * （有 chat store 的宿主负责持久化 + 按新模式重载数据）、`onClientPreferences`
  * （VS Code 的连接地址写进 IDE 配置）、`canEnter`（Web 的登录守卫）。
  */
-import { getCurrentInstance, onMounted, watch } from 'vue'
+import { getCurrentInstance, onMounted, ref, watch } from 'vue'
 import type { GeneralConfig, LLMWireConfig, McpConfig, ToolPermissionConfig } from '@broca/protocol'
 import { usePlatform } from '@broca/protocol'
 import { useSettingsStore } from '../stores/settings.ts'
 import type { DisplayMode } from '../stores/preferences.ts'
 import type { ClientPreferences } from '../components/settings/clientPreferences.ts'
+import { formatConfigText, validateConfigText } from '../components/settings/extensionConfigText.ts'
+import type { ExtensionConfigEditorState } from '../components/settings/extensionConfigText.ts'
 import type { ServerSettingsPanel, SettingsPanel } from '../components/settings/panels.ts'
 import type { ExtensionSettingsRow } from '../extensions/state'
 import type { NavigationRef } from '../navigation'
@@ -46,6 +48,12 @@ export interface SettingsWorkspaceProps {
   /** Task 5.2 — 扩展列表（内置 + 外部），由宿主注入。 */
   extensions: readonly ExtensionSettingsRow[]
   extensionsBusy: boolean
+  /**
+   * Task 2.3 — 扩展配置文件编辑器状态（`null` = 弹窗关闭）。
+   *
+   * 状态由本 composable 持有：两个宿主只摊 props/handlers，弹窗与请求都不必各写一份。
+   */
+  extensionConfig: ExtensionConfigEditorState | null
 }
 
 /** `SettingsWorkspace.vue` 的 emits 契约。 */
@@ -54,6 +62,12 @@ export interface SettingsWorkspaceHandlers {
   navigate: (ref: NavigationRef) => void
   toggleExtension: (id: string, enabled: boolean) => void
   reloadExtensions: () => void
+  /** 打开某个扩展的配置文件编辑器（点「配置」按钮）。 */
+  openExtensionConfig: (id: string) => void
+  closeExtensionConfig: () => void
+  updateExtensionConfig: (content: string) => void
+  saveExtensionConfig: () => void
+  formatExtensionConfig: () => void
 }
 
 /** Pinia store 实例（`<script setup>` store：成员已解包）。 */
@@ -114,6 +128,13 @@ export interface UseSettingsWorkspaceOptions {
 
 /** 无扩展时的稳定空数组（每次调用返回同一引用，避免 getter 造成无谓重渲染）。 */
 const EMPTY_EXTENSIONS: readonly ExtensionSettingsRow[] = []
+
+/**
+ * 保存失败 / 读取失败的细节文案：固定中文前缀 + 原始错误细节（细节保留，别让用户看天书）。
+ */
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message ? error.message : String(error)
+}
 
 export interface SettingsWorkspaceBinding {
   readonly store: SettingsStore
@@ -220,6 +241,72 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     void savers[panel](value)
   }
 
+  /**
+   * 扩展配置文件编辑器：打开 → 拉取原文 → 编辑 → 本地校验 → 保存。
+   *
+   * 状态机只有 `null`（关闭）与「一份正在编辑的文档」两个态：读失败也留在打开态，
+   * 把原因写在 `error` 上 —— 直接关掉弹窗，用户就再没机会看到「为什么没打开」。
+   */
+  const editor = ref<ExtensionConfigEditorState | null>(null)
+
+  async function openExtensionConfig(id: string): Promise<void> {
+    // 名称从宿主给的列表里取（用户看到的标题必与列表一致）；拿不到就退回 id。
+    const name = options.extensions?.()?.find((row) => row.id === id)?.name ?? id
+    // 先开弹窗（空白 + 未保存态），再等响应：点了按钮立刻有反馈，而不是等一次往返。
+    editor.value = { id, name, path: '', content: '', saving: false, error: null }
+    try {
+      const doc = await platform.apiClient.call('getExtensionConfig', { extensionId: id })
+      editor.value = editor.value ? { ...editor.value, path: doc.path, content: doc.content } : editor.value
+    } catch (error) {
+      const detail = errorMessage(error)
+      editor.value = editor.value
+        ? { ...editor.value, error: detail ? `读取配置失败，请稍后重试（${detail}）` : '读取配置失败，请稍后重试' }
+        : editor.value
+    }
+  }
+
+  function closeExtensionConfig(): void {
+    editor.value = null
+  }
+
+  function updateExtensionConfig(content: string): void {
+    // 改了内容就清掉上一条错误：否则用户修好了还看着旧红字。
+    if (editor.value) editor.value = { ...editor.value, content, error: null }
+  }
+
+  function formatExtensionConfig(): void {
+    if (!editor.value) return
+    const pretty = formatConfigText(editor.value.content)
+    // 非法 JSON 不覆盖用户的原文（格式化失败 ≠ 内容丢失）。
+    if (pretty !== null) editor.value = { ...editor.value, content: pretty, error: null }
+  }
+
+  async function saveExtensionConfig(): Promise<void> {
+    const cur = editor.value
+    if (!cur) return
+    const problem = validateConfigText(cur.content)
+    if (problem !== null) {
+      // 本地校验先拦：这类错误请求根本不该发出（服务端 400 只能给一句通用话术）。
+      editor.value = { ...cur, error: problem }
+      return
+    }
+    editor.value = { ...cur, saving: true, error: null }
+    try {
+      // `silent: true` 的理由：非 silent 的 HTTP 错误会由 http 传输层弹**全局 toast**，
+      // 而这次失败要在弹窗内联显示 —— 不静音的话同一次失败会提示两遍。
+      await platform.apiClient.call(
+        'saveExtensionConfig',
+        { extensionId: cur.id, content: cur.content },
+        { silent: true },
+      )
+      platform.feedback.info('配置已保存')
+      editor.value = null
+    } catch {
+      // 失败不报成功、也不关闭：用户的内容与光标都还在原处，可以直接改完再存。
+      editor.value = { ...cur, saving: false, error: '保存失败，请检查内容后重试' }
+    }
+  }
+
   const workspaceProps: SettingsWorkspaceProps = {
     get general() {
       return store.generalConfig ?? {}
@@ -251,6 +338,9 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     get extensionsBusy() {
       return options.extensionsBusy?.() ?? false
     },
+    get extensionConfig() {
+      return editor.value
+    },
   }
 
   const workspaceHandlers: SettingsWorkspaceHandlers = {
@@ -265,6 +355,23 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     },
     reloadExtensions: () => {
       options.onReloadExtensions?.()
+    },
+    // 五个编辑器 handler 只是把屏幕的 emit 转给上面那台状态机；异步的两个用 `void`
+    // 摊平（`SettingsWorkspaceHandlers` 的返回类型是 `void`）。
+    openExtensionConfig: (id) => {
+      void openExtensionConfig(id)
+    },
+    closeExtensionConfig: () => {
+      closeExtensionConfig()
+    },
+    updateExtensionConfig: (content) => {
+      updateExtensionConfig(content)
+    },
+    saveExtensionConfig: () => {
+      void saveExtensionConfig()
+    },
+    formatExtensionConfig: () => {
+      formatExtensionConfig()
     },
   }
 

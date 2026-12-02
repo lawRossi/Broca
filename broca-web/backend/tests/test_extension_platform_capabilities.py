@@ -173,7 +173,7 @@ def test_fixture_extension_uses_all_three_capabilities(
     client = TestClient(_build_app(loaded))
 
     # ① 扩展级配置：文件原本不存在 → 首次读取自动落盘默认值
-    config_file = isolated_config_dir / "ext-capabilities.json"
+    config_file = isolated_config_dir / "ext-capabilities" / "configs.json"
     assert not config_file.exists()
     response = client.get("/api/capabilities/config", headers={"X-Real-IP": "127.0.0.1"})
     assert response.status_code == 200

@@ -25,7 +25,7 @@ from app.extensions.host import ExtensionHost  # noqa: E402
 VOICE_ID = "voice-input"
 STATUS_PATH = f"/api/{VOICE_ID}/status"
 ASR_WS_PATH = "/api/asr/stream"
-CONFIG_FILENAME = f"{VOICE_ID}.json"
+CONFIG_FILENAME = str(Path(VOICE_ID) / "configs.json")
 # tests(0) → backend(1) → voice-input(2) → extensions(3)
 EXTENSIONS_ROOT = Path(__file__).resolve().parents[3]
 
@@ -42,7 +42,7 @@ def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def write_extension_config(config_dir: Path):
-    """写入 ``<tmp>/extensions/voice-input.json``（只写给的键，其余走默认值）。"""
+    """写入 ``<tmp>/extensions/voice-input/configs.json``（只写给的键，其余走默认值）。"""
 
     def _write(values: dict[str, Any]) -> Path:
         path = config_dir / CONFIG_FILENAME

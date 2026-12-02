@@ -19,7 +19,13 @@ from fastapi.testclient import TestClient
 from app.core.config import settings
 from app.extensions.host import LoadedExtension
 
-from conftest import BRIDGE_ID, STATUS_PATH, load_bridge  # noqa: E402 - 与 conftest 同目录
+from conftest import (  # noqa: E402 - 与 conftest 同目录
+    BRIDGE_ID,
+    STATUS_PATH,
+    bridge_config_path,
+    load_bridge,
+    write_bridge_config,
+)
 
 FULL_CONFIG: dict[str, Any] = {
     "app_id": "cli_test_app_id_0001",
@@ -45,12 +51,7 @@ def _build_app(loaded: LoadedExtension) -> FastAPI:
 
 
 def _write_config(config_dir: Path, **overrides: Any) -> Path:
-    config_dir.mkdir(parents=True, exist_ok=True)
-    path = config_dir / f"{BRIDGE_ID}.json"
-    values = dict(FULL_CONFIG)
-    values.update(overrides)
-    path.write_text(json.dumps(values, ensure_ascii=False), encoding="utf-8")
-    return path
+    return write_bridge_config(config_dir, **overrides)
 
 
 def _fake_runtime(clients: list[dict[str, Any]] | None) -> SimpleNamespace:
@@ -77,7 +78,7 @@ def test_status_reports_missing_fields(config_dir: Path):
         assert name in data["reason"], data["reason"]
 
     # 首次读取即自动落盘一份可编辑的默认配置
-    config_file = config_dir / f"{BRIDGE_ID}.json"
+    config_file = bridge_config_path(config_dir)
     assert data["config_path"] == str(config_file)
     assert config_file.is_file()
     assert json.loads(config_file.read_text(encoding="utf-8"))["app_secret"] == ""

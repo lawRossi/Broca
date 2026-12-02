@@ -63,8 +63,8 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
    宿主靠目录名找清单、靠清单找入口。
 
 > **扩展的配置不在这个目录里**，也不在 `configs.json` 里：运行期配置由平台统一放在
-> `<configs.json 同目录>/extensions/<id>.json`（见 §6「扩展配置」）。仓库里的
-> `extensions/<id>/` 是**代码**，用户机器上的 `extensions/<id>.json` 是**配置**。
+> `<configs.json 同目录>/extensions/<id>/configs.json`（见 §6「扩展配置」）。仓库里的
+> `extensions/<id>/` 是**代码**，用户机器上的 `extensions/<id>/configs.json` 是**配置**。
 
 **与 `examples/plugins/` 不是同一套机制**
 
@@ -361,12 +361,17 @@ cfg = load_extension_config("my-thing", DEFAULTS)   # 默认值 + 用户文件�
 
 | 项 | 规则 |
 |---|---|
-| 路径 | `<configs.json 同目录>/extensions/<id>.json`；`configs.json` 未配置时回退 `~/.broca/configs/extensions/<id>.json`。**没有新增环境变量** —— 换位置就换 `configs.json` 的位置。 |
+| 路径 | `<configs.json 同目录>/extensions/<id>/configs.json`（**位置与文件名都统一**，由 `extension_config_path(id)` 给出）；`configs.json` 未配置时回退 `~/.broca/configs/extensions/<id>/configs.json`。**没有新增环境变量** —— 换位置就换 `configs.json` 的位置。 |
 | 优先级 | **用户文件 > `DEFAULTS`**。`DEFAULTS` 同时是键白名单与类型声明，文件里多出来的键一律丢弃并 warning（拼错的键不会静默"没生效"）。 |
-| 首次运行 | 文件不存在 → **自动按 `DEFAULTS` 原子落盘**并记一条 info，用户马上能看到一份可编辑的模板。 |
+| 首次运行 | **旧布局迁移**：文件不存在但旧布局 `<id>.json` 存在 → 把原文搬到新路径并删除旧文件（搬原文不解析，坏 JSON 也能迁移）；两者都不存在 → 按 `DEFAULTS` 原子落盘并记一条 info，用户马上能看到一份可编辑的模板。 |
 | 坏文件 | JSON 损坏 / 顶层不是对象 → warning + 纯默认值；类型不符 → warning + 该键用默认值。**永不抛异常**。 |
 | 写入 | `save_extension_config(id, values)`，走 `.tmp` + `os.replace`（原子），不会读到半个 JSON。 |
-| 与启停的关系 | **配置 ≠ 启停状态**（见 §7）：启停是 `extensions.json`，配置是 `extensions/<id>.json`。两件事分开，切换开关不会冲掉用户填的凭据。 |
+| 与启停的关系 | **配置 ≠ 启停状态**（见 §7）：启停是 `extensions.json`，配置是 `extensions/<id>/configs.json`。两件事分开，切换开关不会冲掉用户填的凭据。 |
+
+> 仓库里 `broca-web/backend/extensions/<id>/configs.json` 是 **dev 占位配置**（git-tracked，
+> 方便本地起服务就有可编辑的模板）；生产环境的真身是
+> `~/.broca/configs/extensions/<id>/configs.json`。两者布局相同，只是根目录不同 ——
+> 所以 `configs.json` 换位置这套机制在 dev 与生产是同一段代码。
 
 ### 6.3 `ws_router`：扩展提供 WebSocket 端点
 
@@ -395,12 +400,12 @@ async def stream(websocket: WebSocket) -> None:
 
 | 面 | 内容 |
 |---|---|
-| 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend}]}`；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: true}`。**这两个路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
+| 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend, has_config}]}`（`has_config` = 磁盘上是否已有 `extensions/<id>/configs.json`，是设置页「配置」按钮显隐的唯一判定源，列表接口**只 stat 不创建**）；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: true}`；`GET /api/extensions/{id}/config` → `{id, path, content}`（原文，不解析）；`PUT /api/extensions/{id}/config` body `{content: string}` → `{id, path}`（非法 JSON / 顶层非对象 → 400，超 256 KiB → 413，**目标文件不存在 → 404 且不创建**，写入走 `.bak` 备份 + 原子替换）。**这些路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
 | 状态文件 | 与 `configs.json` 同目录的 `extensions.json`：`{"extensions":{"<id>":{"enabled":false}}}`。文件缺失/损坏 → 一律按「启用」处理并记 warning。写入走 tmp + `os.replace`。 |
-| **扩展配置 ≠ 启停状态** | 启停是 `extensions.json`（用户点开关产生的），配置是 `extensions/<id>.json`（用户手填的凭据/参数，见 §6.2）。**分开存**：切换开关不会冲掉用户填的内容，反过来也不会。 |
+| **扩展配置 ≠ 启停状态** | 启停是 `extensions.json`（用户点开关产生的），配置是 `extensions/<id>/configs.json`（用户手填的凭据/参数，见 §6.2）。**分开存**：切换开关不会冲掉用户填的内容，反过来也不会。 |
 | 前端生效 | **立即**：`setEnabled(id,false)` 走 `registry.removeExtension()`，UI 在下一个 tick 消失（乐观更新，失败回滚并 toast）。 |
 | 后端生效 | **需重启**：路由表在启动时装配。 |
-| 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标/状态；`failed` 行显示失败原因；开关即 `PUT`。 |
+| 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标；**行尾开关就是启停状态本身**（开=已启用、关=已停用），不再额外渲染「已启用/已停用」徽标；只有 `failed` / `unsupported` 这类开关说不清的状态才补一枚徽标，`failed` 行同时显示失败原因；开关即 `PUT`。**有配置文件时**（`has_config` 为真）额外一个「配置」按钮：打开 JSON 编辑器直接编辑该插件的 `configs.json`（保存走原子写 + `.bak` 备份，前端先本地校验 JSON，坏 JSON 不发请求）；没有配置文件的扩展不显示该按钮。 |
 
 ## 8. 安全边界
 

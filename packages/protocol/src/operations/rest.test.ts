@@ -97,14 +97,20 @@ describe('REST operation registry', () => {
       return bindings.channel ? 'channel' : bindings.passthrough ? 'passthrough' : 'httpOnly'
     })
     expect(modes.filter((mode) => mode === 'channel')).toHaveLength(42)
-    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(29)
+    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(31)
     expect(modes.filter((mode) => mode === 'httpOnly')).toHaveLength(4)
     for (const name of ['login', 'getUserInfo', 'addUserInfo', 'localLogin'] as RestOpName[]) {
       expect(restUplinkName(name), `${name} is web-only`).toBeUndefined()
     }
     const uplinkOps = (Object.keys(restOperations) as RestOpName[]).filter((op) => restUplinkName(op) !== undefined)
-    expect(uplinkOps).toHaveLength(71)
+    expect(uplinkOps).toHaveLength(73)
     expect([...restUplinkNames].sort()).toEqual(uplinkOps.map((op) => restUplinkName(op) as string).sort())
+    // 扩展配置编辑器：VS Code webview 只有 op 名这条通道（宿主用 buildRestRequest
+    // 从协议表转 HTTP）。漏登记 = 运行时 UNKNOWN_OP，而 Web 端一切正常 —— 所以单独钉死。
+    for (const op of ['getExtensionConfig', 'saveExtensionConfig'] as RestOpName[]) {
+      expect(restUplinkNames).toContain(op)
+      expect(restOpBindings(op)).toEqual({ http: true, passthrough: true })
+    }
     const channelKeys = Object.keys(webViewToExtensionChannels)
     for (const op of uplinkOps) {
       const bindings = restOpBindings(op)

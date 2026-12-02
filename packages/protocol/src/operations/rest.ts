@@ -10,6 +10,9 @@ import type {
   CrewSubmitRequest,
   CrewValidateRequest,
   CrewValidateResult,
+  ExtensionConfigDocument,
+  ExtensionConfigUpdateRequest,
+  ExtensionConfigUpdateResult,
   ExtensionListResponse,
   ExtensionToggleRequest,
   ExtensionToggleResult,
@@ -450,6 +453,21 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, passthrough: true },
   },
+  // 扩展配置文件的原文读写（设置页的 JSON 编辑器）。路径占位符必须叫
+  // `extensionId`：VS Code 宿主用 `buildRestRequest` 把同名字段填进路径、其余字段
+  // 进 body，名字不一致会把 extensionId 当 body 字段、路径变空 → 404。
+  getExtensionConfig: {
+    method: 'GET',
+    path: '/extensions/${extensionId}/config',
+    silent: false,
+    bindings: { http: true, passthrough: true },
+  },
+  saveExtensionConfig: {
+    method: 'PUT',
+    path: '/extensions/${extensionId}/config',
+    silent: false,
+    bindings: { http: true, passthrough: true },
+  },
 } as const satisfies Record<string, RestDescriptor>
 
 export type RestOpName = keyof typeof restOperations
@@ -584,6 +602,8 @@ export interface RestParamsMap {
   getAvailableSkills: undefined
   listExtensions: undefined
   setExtensionEnabled: { extensionId: string } & ExtensionToggleRequest
+  getExtensionConfig: { extensionId: string }
+  saveExtensionConfig: { extensionId: string } & ExtensionConfigUpdateRequest
 }
 
 /**
@@ -771,6 +791,8 @@ export interface RestResponseMap {
   getAvailableSkills: { skills: string[] }
   listExtensions: ExtensionListResponse
   setExtensionEnabled: ExtensionToggleResult
+  getExtensionConfig: ExtensionConfigDocument
+  saveExtensionConfig: ExtensionConfigUpdateResult
 }
 
 /**

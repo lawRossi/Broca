@@ -77,6 +77,8 @@ rest,getAvailableTools,http,GET,/tools,{ tools: string[] },packages/protocol/src
 rest,getAvailableSkills,http,GET,/skills,{ skills: string[] },packages/protocol/src/operations/rest.ts (getAvailableSkills)
 rest,listExtensions,http,GET,/extensions,ExtensionListResponse,packages/protocol/src/operations/rest.ts (listExtensions)
 rest,setExtensionEnabled,http,PUT,/extensions/${extensionId},ExtensionToggleResult,packages/protocol/src/operations/rest.ts (setExtensionEnabled)
+rest,getExtensionConfig,http,GET,/extensions/${extensionId}/config,ExtensionConfigDocument,packages/protocol/src/operations/rest.ts (getExtensionConfig)
+rest,saveExtensionConfig,http,PUT,/extensions/${extensionId}/config,ExtensionConfigUpdateResult,packages/protocol/src/operations/rest.ts (saveExtensionConfig)
 channel,connected,extension→webview,,,ConnectionStatus,packages/protocol/src/operations/events.ts (extensionToWebViewChannels)
 channel,message,extension→webview,,,Message,packages/protocol/src/operations/events.ts (extensionToWebViewChannels)
 channel,historyLoaded,extension→webview,,,MessagesResponse,packages/protocol/src/operations/events.ts (extensionToWebViewChannels)

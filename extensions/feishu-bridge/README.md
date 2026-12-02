@@ -45,8 +45,8 @@ BROCA_INSTALL_FEISHU=true broca service install
 
 | 场景 | 路径 |
 |------|------|
-| 生产（`scripts/install.sh`） | `~/.broca/configs/extensions/feishu-bridge.json` |
-| 开发（`BROCA_CONFIG` / `configs.json`） | `<configs.json 所在目录>/extensions/feishu-bridge.json` |
+| 生产（`scripts/install.sh`） | `~/.broca/configs/extensions/feishu-bridge/configs.json` |
+| 开发（`BROCA_CONFIG` / `configs.json`） | `<configs.json 所在目录>/extensions/feishu-bridge/configs.json` |
 
 文件不存在时**自动按默认值生成**（第一次访问 status 就会落盘），随后手工填即可：
 
@@ -84,7 +84,7 @@ BROCA_INSTALL_FEISHU=true broca service install
 ## 3. 启停
 
 扩展的**启停**与**配置**是两件事（状态在 `extensions.json`，配置在
-`extensions/feishu-bridge.json`）。切换开关不会冲掉你填的凭据。
+`extensions/feishu-bridge/configs.json`）。切换开关不会冲掉你填的凭据。
 
 未启用时后端不会装配任何后端路由；启用后后端启动即桥接，关闭后端即释放。
 

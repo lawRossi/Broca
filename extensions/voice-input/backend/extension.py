@@ -2,7 +2,7 @@
 
 职责划分：
 
-- ``asr_config.py``   —— 唯一配置来源（``voice-input.json``）
+- ``asr_config.py``   —— 唯一配置来源（``voice-input/configs.json``）
 - ``asr_service.py``  —— Sherpa-ONNX 流式识别（懒加载单例）
 - ``extension.py``    —— 路由、鉴权、生命周期（本文件）
 
@@ -61,7 +61,7 @@ async def status() -> dict[str, Any]:
     """回报 ASR 的**实际生效**参数与加载状态（每次请求都重读配置文件）。
 
     ``loaded`` 只表示模型是否已在**本进程**加载成功 —— 它是「第一次说句话会慢 1~3 秒」
-    的唯一判据；参数则用来确认「改的是 ``voice-input.json``、不是别的地方」。
+    的唯一判据；参数则用来确认「改的是 ``voice-input/configs.json``、不是别的地方」。
     """
     cfg = asr_config.get_asr_config()
     service = asr_service.ASRService.get_instance()
@@ -87,7 +87,7 @@ def deprecated_env_vars() -> list[str]:
 async def startup() -> None:
     """启动钩子：只做迁移提示与一次性日志，**永不抛异常**。
 
-    为什么只提示不覆盖：``voice-input.json`` 是唯一来源（G4）。若真按 env 覆盖，
+    为什么只提示不覆盖：``voice-input/configs.json`` 是唯一来源（G4）。若真按 env 覆盖，
     「改文件不生效」的旧坑会以另一种形式回来，而且 ``test_env_channel_removed``
     在有 env 的机器上会假红。
     """

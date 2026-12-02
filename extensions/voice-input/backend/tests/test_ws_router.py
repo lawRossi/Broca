@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from loguru import logger
 from starlette.websockets import WebSocketDisconnect
 
-from conftest import ASR_WS_PATH, STATUS_PATH, load_voice_ext
+from conftest import ASR_WS_PATH, CONFIG_FILENAME, STATUS_PATH, load_voice_ext
 
 LOOPBACK_HEADERS = {"x-real-ip": "127.0.0.1"}
 
@@ -138,7 +138,7 @@ def test_status_route_uses_manifest_prefix(voice_ext, config_dir):
         "config_path",
     }
     assert body["loaded"] is False
-    assert body["config_path"].endswith("voice-input.json")
+    assert body["config_path"].endswith(CONFIG_FILENAME)
 
 
 def test_remote_client_without_token_is_rejected(voice_ext, fake_service):
