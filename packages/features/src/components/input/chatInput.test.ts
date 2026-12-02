@@ -123,11 +123,29 @@ describe('shared ChatInput (C01)', () => {
     expect(alsoHidden.find('[data-testid="voice-hidden"]').exists()).toBe(true)
   })
 
-  it('replaces only the trailing completion token', () => {
+  it('replaces only the trailing completion token and drops the file (#) trigger', () => {
     const token = detectCompletionToken('please open #src/ma')
     expect(token).toEqual({ trigger: '#', query: 'src/ma', start: 12 })
     if (!token) throw new Error('token required')
-    expect(applyCompletion('please open #src/ma', token, { id: 'f', label: 'main.ts' })).toBe('please open #main.ts ')
+    expect(applyCompletion('please open #src/ma', token, { id: 'f', label: 'main.ts' })).toBe('please open main.ts ')
+  })
+
+  it('detects # file completion without a preceding space, while @ and / keep their boundary', () => {
+    expect(detectCompletionToken('open docs#src/ma')).toEqual({ trigger: '#', query: 'src/ma', start: 9 })
+    expect(detectCompletionToken('#src')).toEqual({ trigger: '#', query: 'src', start: 0 })
+    expect(detectCompletionToken('mail me@example.com')).toBeNull()
+    expect(detectCompletionToken('run ls/home')).toBeNull()
+  })
+
+  it('inserts the bare path when completing a # token glued to preceding text', async () => {
+    const wrapper = mountInput({ sources: [{ trigger: '#', options: [{ id: 'README.md', label: 'README.md' }] }] })
+    const textarea = wrapper.find('textarea')
+    await textarea.setValue('read docs#RE')
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+    expect(wrapper.findAll('[role="option"]')).toHaveLength(1)
+    await wrapper.find('[role="option"]').trigger('click')
+    expect((textarea.element as HTMLTextAreaElement).value).toBe('read docsREADME.md ')
+    expect(wrapper.emitted('completion')?.[0]?.[0]).toMatchObject({ id: 'README.md' })
   })
 
   it('drills down into the next level when a directory is selected (#)', async () => {
