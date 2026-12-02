@@ -48,3 +48,45 @@ export function decideSessionLanding(input: SessionLandingInput = {}): SessionLa
   if (first) return { type: 'session', sessionId: first }
   return { type: 'create' }
 }
+
+export interface ResolveSessionLandingInput {
+  /** 上次会话 id（可能来自本标签页 / 浏览器级 / 宿主 globalState 的多层记录）。 */
+  readonly lastSessionId?: string
+  /** 会话列表第一个（最新）的 id；列表为空时为空串。 */
+  readonly firstSessionId?: string
+  /**
+   * 探测「上次会话」是否仍存在。Web 走 getSession；VS Code 的 webview 也复用同一平台 API。
+   * 不传时按存在处理（纯前端场景不额外发请求）。
+   */
+  readonly probeSession?: (sessionId: string) => Promise<boolean>
+  /** 探测失效时清掉宿主记录；宿主可以在这里同时清标签页级 + 浏览器级两层。 */
+  readonly clearLastSessionId?: (sessionId: string) => void
+}
+
+/**
+ * 带「上次会话」有效性探测的落点解析。
+ *
+ * Web 首次进 `/chat` 与两端「删除当前会话后换到哪个会话」共用这一份：
+ * 记录可能指向已被删除的会话，必须先探测再交给 `decideSessionLanding`。
+ */
+export async function resolveSessionLanding(input: ResolveSessionLandingInput): Promise<SessionLanding> {
+  const last = (input.lastSessionId ?? '').trim()
+  let lastSessionValid = false
+  if (last) {
+    if (input.probeSession) {
+      try {
+        lastSessionValid = await input.probeSession(last)
+      } catch {
+        lastSessionValid = false
+      }
+    } else {
+      lastSessionValid = true
+    }
+    if (!lastSessionValid) input.clearLastSessionId?.(last)
+  }
+  return decideSessionLanding({
+    lastSessionId: last,
+    lastSessionValid,
+    firstSessionId: input.firstSessionId,
+  })
+}

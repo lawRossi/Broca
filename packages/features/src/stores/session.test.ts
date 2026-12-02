@@ -162,7 +162,7 @@ describe('session slice', () => {
 
     const pending = sessions.deleteSession('s-1')
     expect(sessions.isDeleting('s-1')).toBe(true)
-    await pending
+    expect(await pending).toBe(true)
 
     expect(sessions.isDeleting('s-1')).toBe(false)
     expect(sessions.sessions.value.map((s) => s.session_id)).toEqual(['s-2'])
@@ -200,7 +200,7 @@ describe('session slice', () => {
 
     vi.spyOn(ctx.feedback, 'confirm').mockResolvedValueOnce(false)
 
-    await sessions.deleteSession('s-1')
+    expect(await sessions.deleteSession('s-1')).toBe(false)
 
     expect(call).not.toHaveBeenCalled()
     // 防重入标记必须撤掉：否则取消一次之后这张卡片再也点不动删除
@@ -223,7 +223,7 @@ describe('session slice', () => {
     sessions.sessions.value = [S1]
 
     const first = sessions.deleteSession('s-1')
-    await sessions.deleteSession('s-1') // second click: no-op
+    expect(await sessions.deleteSession('s-1')).toBe(false) // second click: no-op
     release?.()
     await first
     expect(call.mock.calls.filter(([op]) => op === 'deleteSession')).toHaveLength(1)

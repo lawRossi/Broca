@@ -40,6 +40,8 @@ const mock = vi.hoisted(() => {
     },
     init: vi.fn(),
     cleanup: vi.fn(),
+    // 删除当前会话且没有可用落点时，宿主会清掉旧会话的订阅/消息。
+    cleanupSession: vi.fn(() => Promise.resolve()),
     autoConnectAndSubscribe: vi.fn(),
     loadHistory: vi.fn(),
     loadTurnHistory: vi.fn(),
@@ -67,7 +69,10 @@ const mock = vi.hoisted(() => {
     /** 抽屉轮询：静默重拉 runner 状态。 */
     pollRunnerStatuses: vi.fn(() => Promise.resolve()),
     createSession: vi.fn(() => Promise.resolve({ session_id: 'new-1' })),
-    deleteSession: vi.fn(() => Promise.resolve()),
+    deleteSession: vi.fn(async (id: string) => {
+      void id
+      return true
+    }),
     setSearchKeyword: vi.fn((value: string) => {
       sessionStore.searchKeyword = value
     }),
@@ -108,6 +113,9 @@ vi.mock('vue-router', () => ({
 
 vi.mock('@broca/features', async () => {
   const { defineComponent, ref } = await import('vue')
+  // 删除会话的落点流程是全端共享实现，视图用例直接用真实 composable，
+  // 否则「视图接没接上」的回归会变成替身自说自话。
+  const actual = await vi.importActual<typeof import('@broca/features')>('@broca/features')
   const shell = (name: string, testid: string) =>
     defineComponent({
       name,
@@ -182,6 +190,8 @@ vi.mock('@broca/features', async () => {
       template: `<div data-testid="agent-query-dialog" :data-visible="String(visible)" />`,
     }),
     useChatStore: () => mock.chatStore,
+    useSessionDeletion: actual.useSessionDeletion,
+    resolveSessionLanding: actual.resolveSessionLanding,
     useSessionStore: () => mock.sessionStore,
     useAgentStore: () => mock.agentStore,
     usePlatform: () => mock.platform,
@@ -401,6 +411,7 @@ function resetAll(): void {
   mock.sessionStore.createSession.mockClear()
   mock.sessionStore.deleteSession.mockClear()
   mock.sessionStore.setSearchKeyword.mockClear()
+  mock.chatStore.cleanupSession.mockClear()
   mock.platform.apiClient.call.mockClear()
   mock.platform.apiClient.call.mockImplementation(() => Promise.resolve({ session_id: 's-1', category: 'normal' }))
   // 默认无宿主桥（多数用例不需要），个别用例按需注入 asr/uploadFile。
@@ -834,6 +845,75 @@ describe('Web /chat 默认落点', () => {
     await flushPromises()
     expect(mock.landing.lastSessionId).toBe('')
     expect(window.sessionStorage.getItem('broca_tab_session_id')).toBeNull()
+    wrapper.unmount()
+  })
+
+  /** 共享 slice 删除成功后会先从本地列表移除该行；替身照做，才能测到「下一个落点」。 */
+  function mockDeleteRemovesRow(): void {
+    mock.sessionStore.deleteSession.mockImplementation((id: string) => {
+      mock.sessionStore.sessions = mock.sessionStore.sessions.filter((row) => row.session_id !== id)
+      return Promise.resolve(true)
+    })
+  }
+
+  it('删除当前会话 → 离开旧 URL 并跳到剩余会话，抽屉收起（回归：页面停在已删会话）', async () => {
+    mock.sessionStore.sessions = [
+      { session_id: 's-1', description: '当前', created_at: '2025-02-02' },
+      { session_id: 's-2', description: '下一个', created_at: '2025-02-01' },
+    ]
+    mock.sessionStore.searchKeyword = '日报'
+    mockDeleteRemovesRow()
+    const wrapper = mountChat()
+    await flushPromises()
+    mock.router.replace.mockClear()
+
+    wrapper.findComponent({ name: 'SessionDrawerScreen' }).vm.$emit('remove', 's-1')
+    await flushPromises()
+
+    expect(mock.sessionStore.deleteSession).toHaveBeenCalledWith('s-1')
+    expect(mock.sessionStore.setSearchKeyword).toHaveBeenCalledWith('')
+    expect(mock.router.replace).toHaveBeenCalledWith('/chat') // 先离开已删会话的 URL
+    expect(mock.router.replace).toHaveBeenCalledWith('/chat/s-2') // 再落到可用会话
+    expect(wrapper.findComponent({ name: 'SessionDrawerScreen' }).props('visible')).toBe(false)
+    expect(mock.chatStore.cleanupSession).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('删除最后一个会话 → 清掉旧会话状态并停在 /chat 弹创建框（URL 不留已删会话）', async () => {
+    mockDeleteRemovesRow()
+    const wrapper = mountChat()
+    await flushPromises()
+    mock.router.replace.mockClear()
+
+    wrapper.findComponent({ name: 'SessionDrawerScreen' }).vm.$emit('remove', 's-1')
+    await flushPromises()
+
+    expect(mock.chatStore.cleanupSession).toHaveBeenCalled()
+    expect(mock.chatStore.sessionId).toBe('')
+    expect(mock.router.replace).toHaveBeenCalledWith({ path: '/chat', query: { drawer: 'sessions' } })
+    const drawer = wrapper.findComponent({ name: 'SessionDrawerScreen' })
+    expect(drawer.props('visible')).toBe(true)
+    expect(drawer.props('autoCreate')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('删除的不是当前会话 → 保持当前聊天页不变', async () => {
+    mock.sessionStore.sessions = [
+      { session_id: 's-1', description: '当前', created_at: '2025-02-02' },
+      { session_id: 's-2', description: '别的会话', created_at: '2025-02-01' },
+    ]
+    mockDeleteRemovesRow()
+    const wrapper = mountChat()
+    await flushPromises()
+    mock.router.replace.mockClear()
+
+    wrapper.findComponent({ name: 'SessionDrawerScreen' }).vm.$emit('remove', 's-2')
+    await flushPromises()
+
+    expect(mock.sessionStore.deleteSession).toHaveBeenCalledWith('s-2')
+    expect(mock.router.replace).not.toHaveBeenCalled()
+    expect(mock.chatStore.cleanupSession).not.toHaveBeenCalled()
+    expect(wrapper.findComponent({ name: 'SessionDrawerScreen' }).props('visible')).toBe(true)
     wrapper.unmount()
   })
 })

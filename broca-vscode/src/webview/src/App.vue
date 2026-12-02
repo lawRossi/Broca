@@ -24,6 +24,8 @@ import {
   SettingsWorkspace,
   TaskDetailScreen,
   TaskListScreen,
+  clearLastSessionId,
+  readLastSessionId,
   resetNavigationHooks,
   createExtensionSettingsState,
   setNavigationHooks,
@@ -33,6 +35,7 @@ import {
   useExtensionHostOrNull,
   useJobWorkspace,
   usePlatform,
+  useSessionDeletion,
   useSessionStore,
   useSettingsWorkspace,
   useTaskWorkspace,
@@ -124,6 +127,14 @@ const screen = computed<WebviewScreen>(() => {
  */
 const chatMounted = computed(() => isChatMounted(screen.value))
 const drawerVisible = computed(() => isSessionDrawerOpen(screen.value))
+/**
+ * 删除当前会话且一个会话都不剩时，抽屉直接弹「创建会话」。
+ * 抽屉一关就复位，避免下次打开还挂着上次的创建弹窗。
+ */
+const drawerAutoCreate = ref(false)
+watch(drawerVisible, (visible) => {
+  if (!visible) drawerAutoCreate.value = false
+})
 /**
  * 当前会话的元数据（标题 / workspace）。
  *
@@ -316,6 +327,39 @@ async function createFromDrawer(params: CreateSessionParams): Promise<void> {
   if (id && (params.category ?? 'normal') === 'normal') await selectSession(id)
   else await sessions.fetchSessions()
 }
+
+/**
+ * 删除会话的落点流程与 Web 共用同一份 composable（`useSessionDeletion`）。
+ * VS Code 的面板与会话 1:1：落到别的会话就是 `selectSession`（宿主换面板），
+ * 删空了则清掉本面板的旧会话内容并让抽屉直接弹创建框。
+ */
+const { removeSession } = useSessionDeletion({
+  sessions,
+  currentSessionId: () => activeSessionId.value || chat.sessionId,
+  lastSessionId: () => readLastSessionId(platform),
+  clearLastSessionId: (id) => {
+    if (readLastSessionId(platform) === id) clearLastSessionId(platform)
+  },
+  probeSession: async (id) => {
+    try {
+      await platform.apiClient.call('getSession', { session_id: id })
+      return true
+    } catch {
+      return false
+    }
+  },
+  resetFilters: () => {
+    // 「只看当前项目」开关开着时列表会漏掉别的项目里的会话，删当前会话后要按全量选落点。
+    sessions.setSearchKeyword('')
+    sessions.setFilterByWorkspace(false)
+  },
+  landOnSession: (id) => selectSession(id),
+  onNoLanding: async ({ sessionsLoaded }) => {
+    await chat.cleanupSession()
+    chat.sessionId = ''
+    if (sessionsLoaded) drawerAutoCreate.value = true
+  },
+})
 
 const taskCreateOpen = ref(false)
 
@@ -512,6 +556,7 @@ function refreshPage(): void {
       :creating="sessions.creating"
       :default-workspace="defaultWorkspace"
       :filter-by-workspace="sessions.filterByWorkspace"
+      :auto-create="drawerAutoCreate"
       @update:keyword="sessions.setSearchKeyword"
       @update:filter-by-workspace="setWorkspaceFilter"
       @create="createFromDrawer"
@@ -519,7 +564,7 @@ function refreshPage(): void {
       @poll="() => void sessions.pollRunnerStatuses()"
       @select="selectSession"
       @open-in-new="openSessionInNewPanel"
-      @remove="sessions.deleteSession"
+      @remove="removeSession"
       @close="closeDrawer"
     />
 

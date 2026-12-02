@@ -11,8 +11,10 @@ import {
   PermissionDialog,
   SessionDrawerScreen,
   clearLastSessionId,
-  decideSessionLanding,
   readLastSessionId,
+  resolveSessionLanding,
+  type SessionLanding,
+  useSessionDeletion,
   writeLastSessionId,
   useAgentStore,
   useChatShell,
@@ -107,35 +109,36 @@ watch(
  * 因此同样走这里。落点用 `router.replace`：默认跳转不该在浏览器历史里留一层，
  * 刷新/分享时 URL 也保持同一个会话。
  */
-async function resolveDefaultSession(sessionsReady: Promise<boolean>): Promise<void> {
-  if (chatStore.urlSessionId) return
+async function resolveDefaultSession(sessionsReady: Promise<boolean>): Promise<SessionLanding | null> {
+  if (chatStore.urlSessionId) return null
   // 会话列表同时服务抽屉与兜底落点：先等它落地，避免「列表还没回来」被误判成没有会话。
   const sessionsLoaded = await sessionsReady
-  const last = readTabSessionId() || readLastSessionId(platform)
-  let lastSessionValid = false
-  if (last) {
-    // 记录可能指向已删除的会话：探测一次，失效就清掉记录并回退到第一个。
-    try {
-      await platform.apiClient.call('getSession', { session_id: last })
-      lastSessionValid = true
-    } catch {
-      clearTabSessionId()
-      if (readLastSessionId(platform) === last) clearLastSessionId(platform)
-    }
-  }
-  const landing = decideSessionLanding({
-    lastSessionId: last,
-    lastSessionValid,
+  const landing = await resolveSessionLanding({
+    lastSessionId: readTabSessionId() || readLastSessionId(platform),
     firstSessionId: sessionStore.sessions[0]?.session_id ?? '',
+    // 记录可能指向已删除的会话：探测一次，失效就清掉两层记录并回退到第一个。
+    probeSession: async (id) => {
+      try {
+        await platform.apiClient.call('getSession', { session_id: id })
+        return true
+      } catch {
+        return false
+      }
+    },
+    clearLastSessionId: (id) => {
+      clearTabSessionId()
+      if (readLastSessionId(platform) === id) clearLastSessionId(platform)
+    },
   })
   if (landing.type === 'session') {
     void router.replace(`/chat/${landing.sessionId}`)
-    return
+    return landing
   }
   // 列表没拉回来（接口异常）也没有缓存：不要误报「一个会话都没有」，留在空聊天页。
-  if (!sessionsLoaded && !sessionStore.sessions.length) return
+  if (!sessionsLoaded && !sessionStore.sessions.length) return null
   // 确实一个会话都没有：打开会话抽屉并直接弹创建弹窗。
   openDrawer({ create: true })
+  return landing
 }
 
 watch(executionId, (next, prev) => {
@@ -295,12 +298,42 @@ function searchSessions(keyword: string): void {
   void sessionStore.fetchSessions(undefined, true)
 }
 
-async function removeSession(sessionId: string): Promise<void> {
-  await sessionStore.deleteSession(sessionId)
-  // 删掉的正是「上次会话」→ 清掉两层记录，避免下次默认落点指向已删除的会话。
-  if (readTabSessionId() === sessionId) clearTabSessionId()
-  if (readLastSessionId(platform) === sessionId) clearLastSessionId(platform)
-}
+/**
+ * 删除会话的后续动作（离开旧 URL / 重算落点 / 清旧会话状态）由 `@broca/features`
+ * 的共享实现负责，这里只提供 Web 平台差异：路由、两层「上次会话」记录、抽屉显隐。
+ */
+const { removeSession } = useSessionDeletion({
+  sessions: sessionStore,
+  currentSessionId: () => chatStore.urlSessionId || chatStore.sessionId,
+  lastSessionId: () => readTabSessionId() || readLastSessionId(platform),
+  clearLastSessionId: (id) => {
+    if (readTabSessionId() === id) clearTabSessionId()
+    if (readLastSessionId(platform) === id) clearLastSessionId(platform)
+  },
+  probeSession: async (id) => {
+    try {
+      await platform.apiClient.call('getSession', { session_id: id })
+      return true
+    } catch {
+      return false
+    }
+  },
+  leaveCurrent: async () => {
+    await router.replace('/chat')
+  },
+  landOnSession: (id) => {
+    drawerOpen.value = false
+    autoCreateSession.value = false
+    void router.replace(`/chat/${id}`)
+  },
+  onNoLanding: async ({ sessionsLoaded }) => {
+    await chatStore.cleanupSession()
+    chatStore.sessionId = ''
+    currentSession.value = null
+    // 拉取失败且无缓存时不误报「一个会话都没有」，只把已删会话从视图上清掉。
+    if (sessionsLoaded) openDrawer({ create: true })
+  },
+})
 </script>
 
 <template>

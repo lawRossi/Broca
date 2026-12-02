@@ -46,7 +46,9 @@ export {
   clearLastSessionId,
   decideSessionLanding,
   readLastSessionId,
+  resolveSessionLanding,
   writeLastSessionId,
+  type ResolveSessionLandingInput,
   type SessionLanding,
   type SessionLandingInput,
 } from './stores/sessionLanding'
@@ -131,6 +133,8 @@ export { default as SessionDrawerScreen } from './screens/SessionDrawer.vue'
 export { default as SettingsWorkspace } from './screens/SettingsWorkspace.vue'
 export { default as CrewWorkspace } from './screens/CrewWorkspace.vue'
 export { useChatShell } from './screens/useChatShell.ts'
+export { useSessionDeletion } from './screens/useSessionDeletion.ts'
+export type { SessionDeletionOptions } from './screens/useSessionDeletion.ts'
 export type {
   ChatShellBinding,
   ChatWorkspaceHandlers,

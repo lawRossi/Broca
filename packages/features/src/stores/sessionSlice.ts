@@ -41,7 +41,8 @@ export interface SessionSlice {
   fetchSessions(params?: { skip?: number; limit?: number; keyword?: string }, silent?: boolean): Promise<void>
   createSession(params: CreateSessionParams, autoCloseDialog?: boolean): Promise<unknown>
   isDeleting(id: string): boolean
-  deleteSession(id: string): Promise<void>
+  /** 返回是否真的删除：确认框被取消时返回 false（调用方据此不切换当前会话）。 */
+  deleteSession(id: string): Promise<boolean>
   deleteSessions(ids: string[]): Promise<void>
   updateSession(id: string, params: UpdateSessionParams): Promise<boolean>
   selectSession(id: string): void
@@ -208,14 +209,14 @@ export function createSessionSlice(): SessionSlice {
    * 确认框弹出前先打上 `deleting` 标记：确认框是异步的，用户连点两下会各弹一个确认框，
    * 取消时再把标记撤掉（`isDeleting` 只是防重入，不代表已经在删）。
    */
-  async function deleteSession(id: string): Promise<void> {
-    if (isDeleting(id)) return
+  async function deleteSession(id: string): Promise<boolean> {
+    if (isDeleting(id)) return false
     markDeleting([id], true)
     const label = sessions.value.find((s) => s.session_id === id)?.description?.trim() || id
     const confirmed = await ctx.feedback.confirm(`确定要删除会话「${label}」吗？此操作不可恢复。`)
     if (!confirmed) {
       markDeleting([id], false)
-      return
+      return false
     }
     try {
       await ctx.apiClient.call('deleteSession', { session_id: id })
@@ -235,6 +236,7 @@ export function createSessionSlice(): SessionSlice {
     } finally {
       markDeleting([id], false)
     }
+    return true
   }
 
   async function deleteSessions(ids: string[]): Promise<void> {

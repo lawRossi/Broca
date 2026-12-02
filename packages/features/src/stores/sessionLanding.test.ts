@@ -4,12 +4,13 @@
  * 回归背景：`/chat` 之前停在一个「未设置 session_id。请通过 URL 参数传入。」的空聊天页，
  * 用户每次都要自己开会话抽屉挑会话。
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   LAST_SESSION_KEY,
   clearLastSessionId,
   decideSessionLanding,
   readLastSessionId,
+  resolveSessionLanding,
   writeLastSessionId,
 } from './sessionLanding.ts'
 import { createTestPlatform } from './testPlatform.ts'
@@ -44,6 +45,44 @@ describe('decideSessionLanding', () => {
   it('记录与列表都为空 → 提示创建会话', () => {
     expect(decideSessionLanding({})).toEqual({ type: 'create' })
     expect(decideSessionLanding({ lastSessionId: '  ', firstSessionId: ' ' })).toEqual({ type: 'create' })
+  })
+})
+
+describe('resolveSessionLanding（带有效性探测，删除当前会话后复用）', () => {
+  it('探测成功 → 进上次会话', async () => {
+    const probe = vi.fn(async (_id: string) => true)
+    expect(
+      await resolveSessionLanding({ lastSessionId: 's-last', firstSessionId: 's-first', probeSession: probe }),
+    ).toEqual({ type: 'session', sessionId: 's-last' })
+    expect(probe).toHaveBeenCalledWith('s-last')
+  })
+
+  it('探测失败 → 清记录并回退第一个', async () => {
+    const clear = vi.fn()
+    expect(
+      await resolveSessionLanding({
+        lastSessionId: 's-gone',
+        firstSessionId: 's-first',
+        probeSession: async () => false,
+        clearLastSessionId: clear,
+      }),
+    ).toEqual({ type: 'session', sessionId: 's-first' })
+    expect(clear).toHaveBeenCalledWith('s-gone')
+  })
+
+  it('探测抛错按失效处理，不能把页面留在已删会话上', async () => {
+    const clear = vi.fn()
+    expect(
+      await resolveSessionLanding({
+        lastSessionId: 's-gone',
+        firstSessionId: 's-first',
+        probeSession: async () => {
+          throw new Error('offline')
+        },
+        clearLastSessionId: clear,
+      }),
+    ).toEqual({ type: 'session', sessionId: 's-first' })
+    expect(clear).toHaveBeenCalledWith('s-gone')
   })
 })
 

@@ -90,6 +90,34 @@ describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
   })
 })
 
+describe('删除当前会话后两端共用同一份落点流程', () => {
+  const app = read('src/webview/src/App.vue')
+  const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
+  const shared = readRepo('packages/features/src/screens/useSessionDeletion.ts')
+
+  it('Web 与 VS Code 都把抽屉的 remove 事件接到 useSessionDeletion', () => {
+    expect(flat(app)).toContain('@remove="removeSession"')
+    expect(flat(webChat)).toContain('@remove="removeSession"')
+    expect(app).toMatch(/const \{ removeSession \} = useSessionDeletion\(\{/)
+    expect(webChat).toMatch(/const \{ removeSession \} = useSessionDeletion\(\{/)
+    // 之前 VS Code 直接把事件接到 slice，删当前会话后面板不动。
+    expect(app).not.toMatch(/@remove="sessions\.deleteSession"/)
+  })
+
+  it('共享流程覆盖：离开旧位置 → 重拉列表 → 探测落点 → 清旧会话状态', () => {
+    expect(flat(shared)).toContain('await options.leaveCurrent?.()')
+    expect(flat(shared)).toContain('const sessionsLoaded = await options.sessions.fetchSessions()')
+    expect(flat(shared)).toContain('await resolveSessionLanding({')
+    expect(flat(shared)).toContain('await options.onNoLanding({ sessionsLoaded })')
+  })
+
+  it('VS Code 删空会话时抽屉弹创建框，重置筛选时关掉「只看当前项目」', () => {
+    expect(flat(app)).toContain(':auto-create="drawerAutoCreate"')
+    expect(flat(app)).toContain('if (sessionsLoaded) drawerAutoCreate.value = true')
+    expect(flat(app)).toContain('sessions.setFilterByWorkspace(false)')
+  })
+})
+
 describe('Agent 配置保存统一走共享绑定层', () => {
   const app = read('src/webview/src/App.vue')
   const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
