@@ -49,7 +49,7 @@ function openSearch(): void {
   align-items: center;
   justify-content: center;
   padding: 0 var(--broca-space-1);
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   line-height: 1;
   color: var(--broca-color-fg-muted);
 }

@@ -92,11 +92,11 @@ function submit(): void {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-1);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-fg);
 }
 .broca-create-task__error {
   color: var(--broca-color-danger);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 </style>

@@ -35,7 +35,7 @@ const REPO_ROOT = (() => {
 })()
 const SCRIPT = join(REPO_ROOT, 'scripts/frontend/gen-extension.mjs')
 
-/** 脚手架契约：11 个文件，一个都不能少、也不许改名。 */
+/** 脚手架契约（builtin）：12 个文件，一个都不能少、也不许改名。 */
 const EXPECTED_FILES = [
   'extension.json',
   'package.json',
@@ -47,8 +47,12 @@ const EXPECTED_FILES = [
   'src/frontend/index.ts',
   'src/frontend/activate.ts',
   'src/frontend/activate.test.ts',
+  'src/frontend/EntryButton.vue',
   'backend/extension.py',
 ]
+
+/** 外部扩展的产物是自包含 iife：`.vue` 会 import Vue 渲染辅助函数，只能少这一个文件。 */
+const EXTERNAL_EXCLUDED_FILE = 'src/frontend/EntryButton.vue'
 
 interface RunResult {
   readonly status: number | null
@@ -72,7 +76,7 @@ afterEach(() => {
 })
 
 describe('gen-extension', () => {
-  it('generates the eleven files of a builtin extension the host accepts', () => {
+  it('generates the twelve files of a builtin extension the host accepts', () => {
     const result = run(['demo', '--name', '示例', `--root=${fixture}`])
 
     expect(result.status).toBe(0)
@@ -103,6 +107,17 @@ describe('gen-extension', () => {
     expect(result.stdout).toContain('pnpm install')
     expect(result.stdout).toContain('pnpm --filter @broca/ext-demo build')
     expect(result.stdout).toContain('pnpm build:extensions')
+
+    // 样式合约模板：`<style>` 里不许出现裸 hex / px，否则新扩展一生成就欠门禁的债。
+    const entryButton = readFileSync(join(dir, 'src/frontend/EntryButton.vue'), 'utf8')
+    const styleBlock = entryButton.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1] ?? ''
+    expect(styleBlock).not.toBe('')
+    expect(styleBlock).not.toMatch(/#[0-9a-fA-F]{3,8}|: *[0-9]+(px|rem)/)
+    // 模板里也不许出现内联裸值（R3 扫描面），并且入口真的用了这个组件。
+    const templateBlock = entryButton.match(/<template>([\s\S]*?)<\/template>/)?.[1] ?? ''
+    expect(templateBlock).not.toBe('')
+    expect(templateBlock).not.toMatch(/style="[^"]*\d+(px|rem)/)
+    expect(readFileSync(join(dir, 'src/frontend/activate.ts'), 'utf8')).toContain("from './EntryButton.vue'")
   })
 
   it('--external produces a manifest with loading external and a bundle entry', () => {
@@ -117,6 +132,10 @@ describe('gen-extension', () => {
     expect(index).toContain("window.__brocaExtensionHost?.register('demo-ext'")
     expect(index).not.toMatch(/import\s+\{[^}]*\}\s+from\s+'vue'/)
     expect(index).not.toMatch(/import\s+\*\s+as\s+\w+\s+from\s+'@broca\//)
+
+    // `.vue` 编译后必然 import Vue 渲染辅助函数 → 外部产物会打进第二份运行时。
+    expect(existsSync(join(dir, EXTERNAL_EXCLUDED_FILE))).toBe(false)
+    expect(readFileSync(join(dir, 'src/frontend/activate.ts'), 'utf8')).not.toMatch(/\.vue'/)
   })
 
   it('refuses to overwrite an existing directory and changes nothing', () => {

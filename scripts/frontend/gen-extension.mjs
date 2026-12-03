@@ -2,8 +2,8 @@
 /**
  * Task 5.3 — 扩展脚手架（`pnpm gen:extension <id> --name=<展示名>`）。
  *
- * 为什么需要它：新建一个扩展要同时写对 6 个配置文件 + 2 个入口 + 1 个后端占位，
- * 其中三处最容易错且错得很静默：
+ * 为什么需要它：新建一个扩展要同时写对 6 个配置文件 + 2 个入口 + 1 个样式合规的入口组件 +
+ * 1 个后端占位，其中几处最容易错且错得很静默：
  *
  * 1. **后端代码必须放 `backend/`，不能放 `src/backend/`** —— 生产部署的 rsync 会
  *    `--exclude 'src'`，放错位置在 dev/pytest 里全绿、装到生产后后端路由全 404。
@@ -29,7 +29,16 @@ import { fileURLToPath } from 'node:url'
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const PREFIX = '[gen-extension]'
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/
-/** 生成的文件清单（guard 测试按这份清单断言，顺序即打印顺序）。 */
+/**
+ * 生成的文件清单（guard 测试按这份清单断言，顺序即打印顺序）。
+ *
+ * `src/frontend/EntryButton.vue` 只出现在 **builtin** 模式：外部扩展的产物是自包含
+ * iife，`<script>` 注入时没有 import 图可用，而 `.vue` 编译后必然 import `vue`
+ * 的渲染辅助函数 —— 那会打进第二份 Vue 运行时（`build-web-extensions.mjs` 的
+ * `BUNDLED_VUE_RUNTIME` 断言会直接让构建失败）。所以外部扩展用 `ctx.vue.h(...)`。
+ */
+export const ENTRY_BUTTON_FILE = 'src/frontend/EntryButton.vue'
+
 export const GENERATED_FILES = [
   'extension.json',
   'package.json',
@@ -41,8 +50,13 @@ export const GENERATED_FILES = [
   'src/frontend/index.ts',
   'src/frontend/activate.ts',
   'src/frontend/activate.test.ts',
+  ENTRY_BUTTON_FILE,
   'backend/extension.py',
 ]
+
+/** 外部扩展少了 `EntryButton.vue`（见上），其余一致。 */
+export const generatedFiles = (external) => GENERATED_FILES.filter((file) => external !== true || file !== ENTRY_BUTTON_FILE)
+
 
 function fail(message, hints = []) {
   console.error(`${PREFIX} FAILED: ${message}`)
@@ -180,6 +194,17 @@ function viteConfig({ id, external }) {
     rollupOptions: {
       // 内置扩展随宿主编译，宿主包沿用宿主的实例即可。
       external: ['vue', '@broca/ui', '@broca/features', '@broca/protocol'],
+      // iife 形态必须声明外部依赖在运行时从哪个全局取（与仓库里其余 extensions 一致）；
+      // 缺了它，一旦入口（例如经 EntryButton.vue）真的 import 了 vue，rollup 会因
+      // "no output.globals for external module" 直接构建失败。
+      output: {
+        globals: {
+          vue: 'Vue',
+          '@broca/ui': 'BrocaUI',
+          '@broca/features': 'BrocaFeatures',
+          '@broca/protocol': 'BrocaProtocol',
+        },
+      },
     },
   },`
 
@@ -259,7 +284,29 @@ ${
 \`backend/extension.py\`（**不要放 \`src/backend/\`**：生产部署的 rsync 会排除 \`src/\`）。
 导出 \`router\`，宿主会把它 include 到 \`/api\` 下；可在 \`extension.json\` 的
 \`backend.prefix\` 里加前缀。停用扩展需要重启后端。
+${
+  external
+    ? `
+## 样式
+
+外部扩展的产物是自包含 iife，**不能** import \`.vue\`（\`.vue\` 编译后会 import \`vue\` 的
+渲染辅助函数，等于打进第二份 Vue 运行时）。需要 UI 就用 \`ctx.ui\`，样式写
+\`var(--broca-*)\` token，约束见 [\`docs/frontend-extension-development.md\`](../../../docs/frontend-extension-development.md) §4。
 `
+    : `
+## 样式
+
+\`src/frontend/EntryButton.vue\` 是样式合规的参考实现：只用 \`var(--broca-*)\` token，
+不写裸 hex / px（含 \`font:\` 简写与内联 \`style\`），面板用 \`@broca/ui\` 的 \`<UiPanel>\`，
+差异化覆写 \`--broca-panel-*\` 而不是复制一份 CSS。改完跑：
+
+\`\`\`bash
+node scripts/frontend/verify-style-contract.mjs   # 硬编码门禁（也在 pnpm verify:static 里）
+\`\`\`
+
+完整契约见 [\`docs/frontend-extension-development.md\`](../../../docs/frontend-extension-development.md) §4。
+`
+}`
 }
 
 const ENV_DTS = `/// <reference types="vite/client" />
@@ -312,15 +359,90 @@ export const extension: ExtensionModule = { activate }
 `
 }
 
-function activateTs({ name }) {
-  return `/**
+/**
+ * 脚手架里唯一的 `.vue`：既是「点一下按钮」的示例，也是**样式合约的模板**。
+ *
+ * 三条硬约束（`scripts/frontend/verify-style-contract.mjs` 会在 `pnpm verify:static` 里查）：
+ *
+ * 1. **只用 token**：颜色 / 字号 / 间距 / 圆角 / 阴影一律 `var(--broca-*)`，
+ *    取值只声明在 `packages/ui/src/tokens/tokens.css` 与 `themes/*`。
+ * 2. **消费处禁裸 hex / px**：包括 `font:` 简写里的字号分量和模板里的内联
+ *    `style="padding: 8px"` —— 两种写法都在门禁扫描面内。
+ * 3. **面板用 `<UiPanel>`**（`@broca/ui`）：带标题栏的面板别自己复刻，
+ *    要做差异化就覆写 `--broca-panel-*` 组件级 token，而不是抄一份 CSS。
+ *
+ * 另外永远不写 `var(--broca-x, 兜底值)`：`tokens.css` 必然随 `@broca/ui` 一起加载，
+ * fallback 只会把「token 名拼错」藏起来。
+ */
+const entryButtonVue = ({ name }) => `<script setup lang="ts">
+/**
+ * ${name} 的入口按钮 —— 也是**样式合规的参考实现**。
+ *
+ * 三条硬约束（\`pnpm verify:static\` 里的 \`verify-style-contract.mjs\` 会查）：
+ *
+ * 1. **只用 token**：颜色 / 字号 / 间距 / 圆角 / 阴影一律 \`var(--broca-*)\`；
+ *    取值只声明在 \`packages/ui/src/tokens/tokens.css\` 与 \`themes/*\`（声明处）。
+ * 2. **消费处禁裸 hex / px**：\`color: #ff0000\`、\`padding: 8px\`、\`font: 600 12px/1.4 …\`
+ *    以及模板里的 \`style="padding: 8px"\` 都会让门禁变红。
+ * 3. **面板用 \`<UiPanel>\`**（\`@broca/ui\`）：带标题栏的面板不要自己复刻；
+ *    差异化用 \`--broca-panel-*\` 组件级 token 覆写，而不是复制一份 CSS。
+ *
+ * 也不要写 \`var(--broca-x, 兜底值)\`：\`tokens.css\` 必然随 \`@broca/ui\` 加载，
+ * fallback 只会把拼错的 token 名藏起来。
+ */
+defineProps<{ label: string }>()
+const emit = defineEmits<{ greet: [] }>()
+</script>
+
+<template>
+  <button class="broca-ext-entry-button" type="button" @click="emit('greet')">
+    {{ label }}
+  </button>
+</template>
+
+<style scoped>
+/* 全部经 token 表达形状。注意连边框宽度也不写字面量：用阴影做分层。 */
+.broca-ext-entry-button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--broca-space-1);
+  padding: var(--broca-space-1) var(--broca-space-3);
+  border: 0;
+  border-radius: var(--broca-radius-md);
+  background: var(--broca-color-primary);
+  box-shadow: var(--broca-shadow-sm);
+  color: var(--broca-color-primary-contrast);
+  font: var(--broca-font-medium) var(--broca-text-sm) / 1.4 var(--broca-font-sans);
+  cursor: pointer;
+  transition: background var(--broca-transition-fast);
+}
+
+.broca-ext-entry-button:hover {
+  background: var(--broca-color-primary-strong);
+}
+
+.broca-ext-entry-button:focus-visible {
+  outline: none;
+  box-shadow: var(--broca-focus-ring);
+}
+</style>
+`
+
+function activateTs({ name, external }) {
+  const header = `/**
  * 激活逻辑：往聊天页右上角的 \`header-actions\` 槽挂一个按钮。
  *
- * 用 \`ctx.vue.h\` 而不是 \`import { h } from 'vue'\`：扩展要复用宿主那一份 Vue 实例，
- * 静态 import 会在外部扩展产物里打进第二份运行时（组件渲染一次就不再更新）。
+ * 一律用 \`ctx.vue\`，不要 \`import { h } from 'vue'\`：扩展必须复用宿主那一份 Vue 实例
+ * ${
+   external
+     ? '（外部扩展的产物是自包含 iife —— 静态 import 会把整个运行时打进产物，组件渲染一次就不再更新）。'
+     : '（静态 import 在 iife 产物里要额外解析全局，两处实例不一致时组件静默不更新）。'
+ }
  */
 import type { ExtensionContext } from '@broca/features'
-
+`
+  if (external) {
+    return `${header}
 export function activate(ctx: ExtensionContext): void {
   ctx.contributions.slot(
     'header-actions',
@@ -334,6 +456,22 @@ export function activate(ctx: ExtensionContext): void {
         },
         '${name}',
       ),
+    { id: 'header-entry' },
+  )
+}
+`
+  }
+  return `${header}${`import EntryButton from './EntryButton.vue'
+`}
+export function activate(ctx: ExtensionContext): void {
+  ctx.contributions.slot(
+    'header-actions',
+    () =>
+      ctx.vue.h(EntryButton, {
+        label: '${name}',
+        'data-testid': \`\${ctx.manifest.id}-entry\`,
+        onGreet: () => ctx.notify('info', '${name}：来自扩展的问候'),
+      }),
     { id: 'header-entry' },
   )
 }
@@ -420,6 +558,7 @@ function buildFiles(options) {
     'src/frontend/index.ts': indexTs(options),
     'src/frontend/activate.ts': activateTs(options),
     'src/frontend/activate.test.ts': activateTest(options),
+    ...(options.external ? {} : { [ENTRY_BUTTON_FILE]: entryButtonVue(options) }),
     'backend/extension.py': BACKEND_PY,
   }
 }
@@ -444,7 +583,8 @@ function main() {
   }
 
   const pkg = `@broca/ext-${options.id}`
-  console.info(`${PREFIX} 已生成 ${GENERATED_FILES.length} 个文件 → ${target}`)
+  const fileCount = Object.keys(files).length
+  console.info(`${PREFIX} 已生成 ${fileCount} 个文件 → ${target}`)
   console.info('下一步：')
   console.info('  1. pnpm install')
   console.info(`  2. pnpm --filter ${pkg} build`)
@@ -454,6 +594,7 @@ function main() {
   } else {
     console.info('  4. 在宿主 main.ts 里静态装配（见 docs/extensions-development.md「内置扩展」）')
   }
+  console.info('  5. 样式只写 var(--broca-token)：改完跑 node scripts/frontend/verify-style-contract.mjs')
 }
 
 // 既做 CLI，也允许被 guard 测试直接 import（只取 GENERATED_FILES 与模板校验）。

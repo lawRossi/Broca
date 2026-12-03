@@ -94,7 +94,7 @@ const showWorkspaceFilter = computed(() => props.workspaceScope.trim().length > 
   align-items: center;
 }
 .broca-session-filter__scope-label {
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   font-size: 13px;
   line-height: 1;
   white-space: nowrap;

@@ -342,6 +342,10 @@ test('smoke: message search is reachable and issues the search op (I09)', async 
  * 整体迁进扩展 `@broca/ext-message-stats`，类名随之变成 `.broca-msg-stats__title` ——
  * 按类名前缀取，迁移一次这条断言就只剩两张卡片、还会「通过」（`[35, 35]` 同高），
  * 于是 `describe.serial` 之后的 30+ 条一起 skip。testid 是迁移不该动的东西。
+ *
+ * **分工（Phase 3 / Task 3.3）**：本用例只守「卡片头同高 + testid 齐全 + 统计数字不归零」；
+ * 三块面板的 14 字段**契约**（含暗色下 5 变 9 不变）在
+ * `smoke: ui-panel consumes panel tokens` 里，两处不重复断言同一件事。
  */
 test('smoke: chat info sidebar cards keep one header height (I04)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -381,6 +385,349 @@ test('smoke: chat info sidebar cards keep one header height (I04)', async ({ pag
   expect(new Set(headers.map((header) => header.height)).size, `header heights differ: ${JSON.stringify(headers)}`).toBe(1)
 
   expect(errors, 'sidebar header flow: console errors').toEqual([])
+})
+
+/**
+ * Phase 3 / Task 3.1 — **`UiPanel` 的 14 字段计算样式契约**（G1，light + dark）。
+ *
+ * 契约表见 `plans/frontend-style-contract-convergence-plan.md` Task 3.1 第 3 步；
+ * 这里是它的**唯一执行版本**，Task 3.2/3.3/3.4 不再各自复述一遍。
+ *
+ * 为什么要 14 个字段逐项相等，而不是「看起来一样」：迁移前 `MessageStatsCard` 是
+ * 逐条复刻 `ChatInfoSidebar` 的 CSS，任何一侧漏掉分隔线/标题色都不会被发现；而
+ * 「三张卡片头同高」（I04）只测得到高度，测不到形态。两边分工：
+ *   - I04：卡片头**同高** + testid 齐全 + 统计数字不归零；
+ *   - 本用例：14 个字段的**契约**（含只有 Runner Status 才有的 actions 高度）。
+ */
+const UI_PANEL_ROOT_KEYS = ['backgroundColor', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'overflow'] as const
+const UI_PANEL_TITLE_KEYS = [
+  'color',
+  'backgroundColor',
+  'borderBottomColor',
+  'borderBottomWidth',
+  'padding',
+  'fontSize',
+  'fontWeight',
+  // `gap` 不在 14 字段契约里，单独断：它是 D7 第 3 项（6px → var(--broca-space-2) = 8px）
+  // 的唯一可观测证据，缺了它就没人能证明「非刻度值 6px 真的没了」。
+  'gap',
+] as const
+
+/** 13 个所有面板都必须相等的字段（第 14 个 actions 高度只对有按钮的面板成立）。 */
+const PANEL_CONTRACT_LIGHT: Record<string, string> = {
+  'panel.backgroundColor': 'rgb(255, 255, 255)',
+  'panel.borderTopColor': 'rgb(228, 231, 237)',
+  'panel.borderTopWidth': '1px',
+  'panel.borderRadius': '8px',
+  'panel.overflow': 'hidden',
+  'title.color': 'rgb(48, 49, 51)',
+  'title.backgroundColor': 'rgb(245, 247, 250)',
+  'title.borderBottomColor': 'rgb(228, 231, 237)',
+  'title.borderBottomWidth': '1px',
+  'title.padding': '8px 12px',
+  'title.fontSize': '12px',
+  'title.fontWeight': '600',
+  'body.padding': '8px 12px',
+}
+
+/** 随主题翻转的 5 个字段（其余 9 个必须**不变**）。 */
+const PANEL_THEME_FIELDS = [
+  'panel.backgroundColor',
+  'panel.borderTopColor',
+  'title.color',
+  'title.backgroundColor',
+  'title.borderBottomColor',
+] as const
+
+const PANEL_CONTRACT_DARK: Record<string, string> = {
+  'panel.backgroundColor': 'rgb(30, 41, 59)',
+  'panel.borderTopColor': 'rgb(71, 85, 105)',
+  'title.color': 'rgb(226, 232, 240)',
+  'title.backgroundColor': 'rgb(51, 65, 85)',
+  'title.borderBottomColor': 'rgb(71, 85, 105)',
+}
+
+/** 读侧栏里每一个 `UiPanel` 的契约字段（一次 evaluate，页内取计算样式）。 */
+async function measureSidebarPanels(page: Page): Promise<Record<string, string>[]> {
+  return page.evaluate(
+    ({ panelKeys, titleKeys }) => {
+      const sidebar = document.querySelector('[data-testid="chat-info-sidebar"]')
+      if (!sidebar) throw new Error('missing chat-info-sidebar')
+      return [...sidebar.querySelectorAll('.ui-panel')].map((panel) => {
+        const pick = (node: Element | null, keys: readonly string[]) => {
+          if (!node) return {}
+          const computed = getComputedStyle(node) as unknown as Record<string, string>
+          return Object.fromEntries(keys.map((key) => [key, computed[key]]))
+        }
+        const flat: Record<string, string> = {}
+        for (const [key, value] of Object.entries(pick(panel, panelKeys))) flat[`panel.${key}`] = value
+        for (const [key, value] of Object.entries(pick(panel.querySelector('.ui-panel__title'), titleKeys))) {
+          flat[`title.${key}`] = value
+        }
+        for (const [key, value] of Object.entries(pick(panel.querySelector('.ui-panel__body'), ['padding']))) {
+          flat[`body.${key}`] = value
+        }
+        const button = panel.querySelector('.ui-panel__actions button')
+        if (button) flat['actions.height'] = getComputedStyle(button).height
+        return flat
+      })
+    },
+    { panelKeys: UI_PANEL_ROOT_KEYS, titleKeys: UI_PANEL_TITLE_KEYS },
+  )
+}
+
+test('smoke: ui-panel consumes panel tokens', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+  await page.evaluate(() => window.localStorage.setItem('broca_theme', 'light'))
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+
+  const light = await measureSidebarPanels(page)
+  // 三块面板都必须由同一个原语渲染：`UiPanel` 的根类名 + 统一的 title/body 结构。
+  expect(light, 'every sidebar panel must be a UiPanel').toHaveLength(3)
+  for (const [index, panel] of light.entries()) {
+    // 13 个公共字段逐项等于契约表（多出来的 `actions.height` 用 `toMatchObject` 之外单独断）。
+    expect(panel, `panel #${index} contract`).toMatchObject(PANEL_CONTRACT_LIGHT)
+  }
+  // D7 第 3 项：标题栏 gap 从非刻度值 6px 换成 `--broca-panel-title-gap`（= 8px）。
+  for (const [index, panel] of light.entries()) {
+    expect(panel['title.gap'], `panel #${index} title gap`).toBe('8px')
+  }
+  // 三块彼此逐项相等（第 14 字段只有 Runner Status 有按钮，单独断）。
+  const shared = light.map((panel) => Object.fromEntries(Object.entries(panel).filter(([key]) => !key.startsWith('actions.'))))
+  expect(shared[1], 'runner status must match session info').toEqual(shared[0])
+  expect(shared[2], 'message statistics must match session info').toEqual(shared[0])
+  // 第 14 字段：图标按钮停在 18px，不被 Web 的 44px 触控下限撑开。
+  const withActions = light.filter((panel) => 'actions.height' in panel)
+  expect(withActions, 'exactly one panel has an actions button').toHaveLength(1)
+  expect(withActions[0]?.['actions.height']).toBe('18px')
+
+  // dark：恰好 5 个随主题字段变化且仍相等，其余 9 个不变。
+  await page.evaluate(() => window.localStorage.setItem('broca_theme', 'dark'))
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+  const dark = await measureSidebarPanels(page)
+  expect(dark).toHaveLength(3)
+  for (const [field, value] of Object.entries(PANEL_CONTRACT_DARK)) {
+    for (const [index, panel] of dark.entries()) {
+      expect(panel[field], `panel #${index} ${field} (dark)`).toBe(value)
+      expect(panel[field], `panel #${index} ${field} must follow the theme`).not.toBe(light[index]?.[field])
+    }
+  }
+  for (const field of Object.keys(PANEL_CONTRACT_LIGHT)) {
+    if ((PANEL_THEME_FIELDS as readonly string[]).includes(field)) continue
+    for (const [index, panel] of dark.entries()) {
+      expect(panel[field], `panel #${index} ${field} must NOT follow the theme`).toBe(light[index]?.[field])
+    }
+  }
+  expect(dark.filter((panel) => 'actions.height' in panel)[0]?.['actions.height']).toBe('18px')
+
+  // 切回 light 恢复（主题是真源在 localStorage，切回来必须逐字段还原）。
+  await page.evaluate(() => window.localStorage.setItem('broca_theme', 'light'))
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+  expect(await measureSidebarPanels(page)).toEqual(light)
+
+  interactions.push({ name: 'ui-panel-contract', result: { light: shared[0], dark: dark[0] } })
+  expect(errors, 'ui panel contract: console errors').toEqual([])
+})
+
+/**
+ * Phase 3 / Task 3.2 — **`#actions` 里的图标按钮必须停在 18px，且仍然真的工作**。
+ *
+ * 两件事只有放在一起测才有意义：
+ *   1. 高度：`UiPanel` 用 `min-height: var(--broca-panel-actions-height)` 抵消 Web 端
+ *      `web-base.css` 的 44px 触控下限（写错成不穿透 slot 的 scoped 选择器就会回弹到
+ *      49px，I04 会红，但这里点名的是「按钮」这一层）。
+ *   2. 行为：按钮搬进 `#actions` 插槽后 bind 事件不能丢 —— 点一下必须让三块卡片
+ *      **重新取数**（`refreshTick` 递增是同一个信号源）。
+ */
+test('smoke: sidebar panel actions button stays 18px', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  const log = await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+
+  const box = await page.locator('[data-testid="info-refresh"]').boundingBox()
+  expect(Math.round(box?.height ?? 0), 'actions button height').toBe(18)
+  // 按钮必须真的在 `#actions` 里（否则「搬进插槽」这件事只是注释）。
+  expect(await page.locator('.ui-panel__actions [data-testid="info-refresh"]').count()).toBe(1)
+
+  const statsCalls = () => log.calls.filter((call) => /\/stats$/u.test(call)).length
+  const before = statsCalls()
+  await page.locator('[data-testid="info-refresh"]').click()
+  await expect.poll(statsCalls, { message: 'refresh must re-fetch the stats card' }).toBeGreaterThan(before)
+  // 统计数字仍然来自同一次取数，没有被刷新打空。
+  await expect(page.locator('[data-testid="stat-user-messages"]')).toHaveText('3')
+
+  expect(errors, 'panel actions flow: console errors').toEqual([])
+})
+
+/**
+ * Phase 3 / Task 3.4 — **扩展只写差异化**（G5）。
+ *
+ * 复刻外部扩展的真实写法：扩展在自己的**作用域**里覆盖 `--broca-panel-*`，不改核心
+ * 一行、不 fork `UiPanel`。这里的 `[data-testid="message-stats-card"]` 就是扩展交给宿主
+ * 的那个根元素（扩展的 scoped 规则最终也落在它身上），自定义属性从它向下继承给
+ * `UiPanel` 的标题栏/body —— 这正是 G5 依赖的机制，所以用运行期注入一段作用域样式
+ * 即可等价复现（`verify-style-contract.mjs` 对扩展的 `var(--broca-*)` 也是这么要求的）。
+ *
+ * 三条断言缺一不可：
+ *   1. 覆盖**生效**（换 literal 就红 —— 见 Phase 3 报告的撤销测试）；
+ *   2. 相邻内置面板**不受影响**（否则覆盖泄漏到全局，等于又回到了「一处改动全站生效」）；
+ *   3. 删除覆盖后**恢复**（证明生效的是覆盖而不是别的什么）。
+ */
+// 核心面板的根节点用 `:has()` 从标题 testid 反推 —— 不给核心 DOM 添新 testid
+// （`packages/features/src/extensions/wiring.test.ts` 守着核心 DOM 的 testid 基线）。
+const CORE_PANEL_SESSION_INFO = 'section.ui-panel:has([data-testid="panel-title-session-info"])'
+const CORE_PANEL_RUNNER_STATUS = 'section.ui-panel:has([data-testid="panel-title-runner-status"])'
+
+const EXTENSION_PANEL_OVERRIDE = `
+  [data-testid="message-stats-card"] {
+    --broca-panel-bg: #ff0000;
+    --broca-panel-radius: 2px;
+  }
+`
+
+test('smoke: extension can override panel tokens without forking core', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+
+  // 传选择器而不是 testid：核心面板的根节点要从标题 testid 用 `:has()` 反推。
+  const panelStyle = (selector: string) =>
+    computedStylesOf(page, selector, ['backgroundColor', 'borderRadius'])
+  const titleStyle = (testId: string) =>
+    computedStylesOf(page, `[data-testid="${testId}"]`, ['backgroundColor', 'color'])
+  const EXT_CARD = '[data-testid="message-stats-card"]'
+
+  // 覆盖前：内置面板与扩展面板一致。
+  expect(await panelStyle(EXT_CARD)).toEqual({ backgroundColor: 'rgb(255, 255, 255)', borderRadius: '8px' })
+  expect(await panelStyle(CORE_PANEL_SESSION_INFO)).toEqual({
+    backgroundColor: 'rgb(255, 255, 255)',
+    borderRadius: '8px',
+  })
+
+  const injected = await page.addStyleTag({ content: EXTENSION_PANEL_OVERRIDE })
+  // 1. 覆盖生效：只换写在里面的两个 token，其余形态不动。
+  expect(await panelStyle(EXT_CARD)).toEqual({ backgroundColor: 'rgb(255, 0, 0)', borderRadius: '2px' })
+  expect(await titleStyle('panel-title-message-stats')).toEqual({
+    backgroundColor: 'rgb(245, 247, 250)',
+    color: 'rgb(48, 49, 51)',
+  })
+  // 2. 邻居不受影响：内置面板仍然是默认值（覆盖只在自己的作用域里生效）。
+  expect(await panelStyle(CORE_PANEL_SESSION_INFO)).toEqual({
+    backgroundColor: 'rgb(255, 255, 255)',
+    borderRadius: '8px',
+  })
+  expect(await panelStyle(CORE_PANEL_RUNNER_STATUS)).toEqual({
+    backgroundColor: 'rgb(255, 255, 255)',
+    borderRadius: '8px',
+  })
+
+  // 3. 删除覆盖 → 恢复默认（证明上面的红色来自覆盖，不是缓存/残留）。
+  await injected.evaluate((node) => node.remove())
+  expect(await panelStyle(EXT_CARD)).toEqual({ backgroundColor: 'rgb(255, 255, 255)', borderRadius: '8px' })
+
+  interactions.push({ name: 'panel-token-override', result: { overridden: 'rgb(255, 0, 0) / 2px', restored: 'default' } })
+  expect(errors, 'panel override flow: console errors').toEqual([])
+})
+
+/**
+ * Phase 3 / Task 3.4（AC4）— **文档里的示例代码真的能跑**。
+ *
+ * `docs/frontend-extension-development.md` §4「什么时候用组件级 token」给出的 ✅ 示例是
+ * 逐字复制到这里的。文档写得住、代码跑不动（或跑出别的值）是最常见的漂移，所以让
+ * 文档里的那段 CSS 本身就是断言输入：改文档就必须回来改这里，反之亦然。
+ */
+test('smoke: documented panel override snippet behaves as documented', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+
+  // ⟵ 与文档 §4 的 ✅ 示例逐字一致（含注释）。
+  const injected = await page.addStyleTag({
+    content: `
+      /* ✅ 只改自己那块面板的圆角与标题底色，内置面板不受影响 */
+      [data-testid="message-stats-card"] {
+        --broca-panel-radius: var(--broca-radius-full);
+        --broca-panel-title-bg: var(--broca-color-info-soft);
+      }
+    `,
+  })
+
+  expect(await computedStylesOf(page, '[data-testid="message-stats-card"]', ['borderRadius'])).toEqual({
+    borderRadius: '9999px', // --broca-radius-full
+  })
+  expect(await computedStylesOf(page, '[data-testid="panel-title-message-stats"]', ['backgroundColor'])).toEqual({
+    backgroundColor: 'rgb(244, 244, 245)', // --broca-color-info-soft（light）
+  })
+  // 文档承诺「内置面板不受影响」—— 逐字验证这句承诺。
+  expect(await computedStylesOf(page, CORE_PANEL_SESSION_INFO, ['borderRadius'])).toEqual({
+    borderRadius: '8px',
+  })
+
+  await injected.evaluate((node) => node.remove())
+  expect(errors, 'documented override flow: console errors').toEqual([])
+})
+
+/**
+ * Phase 3 / Task 3.4 — **webview 镜像**：同一份面板在 `vscode-follow` 主题下取值。
+ *
+ * webview 加载的是 `packages/ui/src/themes/vscode-follow.css`（`:root[data-broca-theme=
+ * 'vscode-follow']`）且**不加载** `web-base.css`，所以它的成因链与 Web 不同：Web 的
+ * 18px 是「`UiPanel` 的 `min-height` 压过 44px 触控兜底」，webview 的 18px 是「没有兜底、
+ * `min-height` 直接生效」。目视分不出，只有逐字段量出来才算证据。
+ *
+ * 做法：把 webview 用的那份主题 CSS 原样注入 + 写同一个根属性（这就是 webview 里的
+ * 效果），不伪造任何值。
+ */
+test('smoke: ui-panel follows the vscode-follow theme (webview mirror)', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+  await page.evaluate(() => window.localStorage.setItem('broca_theme', 'light'))
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator('[data-testid="message-stats-card"]').waitFor()
+
+  const injected = await page.addStyleTag({ content: VSCODE_FOLLOW_THEME_CSS })
+  await page.evaluate(() => document.documentElement.setAttribute('data-broca-theme', 'vscode-follow'))
+  const rootTheme = await page.evaluate(() => document.documentElement.getAttribute('data-broca-theme'))
+  expect(rootTheme, 'webview theme attribute').toBe('vscode-follow')
+
+  const panels = await measureSidebarPanels(page)
+  expect(panels).toHaveLength(3)
+  for (const [index, panel] of panels.entries()) {
+    // 随主题翻转的 5 个字段取 vscode-follow 的**回退值**（Web 里没有 --vscode-* 变量）。
+    expect(panel['panel.backgroundColor'], `panel #${index} bg`).toBe('rgb(37, 37, 38)')
+    expect(panel['panel.borderTopColor'], `panel #${index} border`).toBe('rgb(69, 69, 69)')
+    expect(panel['title.backgroundColor'], `panel #${index} title bg`).toBe('rgb(48, 48, 49)')
+    // 不随主题翻转的 9 个字段一个都不许动（含 actions 高度这一格）。
+    for (const field of ['panel.borderTopWidth', 'panel.borderRadius', 'panel.overflow', 'title.borderBottomWidth', 'title.padding', 'title.fontSize', 'title.fontWeight', 'title.gap', 'body.padding']) {
+      expect(panel[field], `panel #${index} ${field}`).toBe({ ...PANEL_CONTRACT_LIGHT, 'title.gap': '8px' }[field])
+    }
+  }
+  // 图标按钮仍是 18px：webview 没有 44px 兜底，取值来自同一条 token 链。
+  expect(panels.filter((panel) => 'actions.height' in panel)[0]?.['actions.height']).toBe('18px')
+
+  await injected.evaluate((node) => node.remove())
+  expect(errors, 'vscode-follow theme flow: console errors').toEqual([])
 })
 
 test('smoke: capability-gated entries follow the Web declaration (I15/I16)', async ({ page }) => {
@@ -738,6 +1085,103 @@ test('smoke: theme switch from settings updates the document attribute (I14)', a
 })
 
 /**
+ * Task 1.1（Phase 1）— `--broca-color-border-strong` 必须**真的存在**。
+ *
+ * 动机：`UiSwitch` 曾经写 `background: var(--broca-color-border-strong, #b6bdc7)`，而
+ * `--broca-color-border-strong` 从未在 `tokens.css` 里声明 → 永远走那个 fallback，于是
+ * 「开关悬停色」是一件没人能改的硬编码（改 token 没用，改 fallback 才是改行为）。
+ *
+ * 这个用例同时守两件事：
+ *  1. token 在 light 下解析成 `#c8ccd4`（不是旧 fallback 的 `#b6bdc7`，也不是空串）；
+ *  2. 切 dark 后该值改变 —— 证明它跟随主题而不是某处写死的字面量。
+ *
+ * 关闭态开关悬停时才命中 `.ui-switch--hover`（不带 `--on`）那条规则，所以这里把第一个
+ * 扩展改成 `enabled: false`：`/api/extensions` 的响应由本用例自己接管（后注册的 route
+ * 优先），不污染 `smoke.fixtures.ts` 的公共响应。
+ */
+test('smoke: ui-switch border follows border-strong token', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 })
+  const errors = watchConsole(page)
+  // 先装公共路由，再覆盖 `/api/extensions`：Playwright 里后注册的 handler 优先。
+  await installSmokeRoutes(page)
+  await page.route('**/api/extensions', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        code: 200,
+        data: {
+          extensions: [
+            {
+              id: 'screenshot',
+              name: '截图',
+              version: '1.0.0',
+              loading: 'builtin',
+              hosts: ['web', 'vscode'],
+              description: '对话页截图（快捷键）',
+              enabled: false,
+              error: null,
+              has_backend: false,
+            },
+          ],
+        },
+      }),
+    })
+  })
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+
+  await page.goto(`${ORIGIN}/settings`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="settings-workspace"]').waitFor()
+  await page.getByRole('tab', { name: '扩展' }).click()
+
+  const toggle = page.locator('[data-testid="extension-toggle"]').first()
+  await expect(toggle).toBeVisible()
+  // 关闭态：没有 `--on` 类 → 悬停命中 `.ui-switch--hover`
+  await expect(toggle).not.toHaveClass(/ui-switch--on/u)
+
+  const tokenOf = async (): Promise<string> =>
+    page.evaluate(() => {
+      const computed = getComputedStyle(document.documentElement)
+      return computed.getPropertyValue('--broca-color-border-strong').trim()
+    })
+  const backgroundOf = async (): Promise<string> =>
+    toggle.evaluate((node) => getComputedStyle(node).backgroundColor)
+
+  await toggle.hover()
+  // 悬停态是 Vue 状态驱动的 class（`@mouseenter` → `hovered`），且背景有 150ms 过渡，
+  // 所以既等 class 也轮询最终色值，而不是 hover 完立刻读。
+  await expect(toggle).toHaveClass(/ui-switch--hover/u)
+  const lightToken = await tokenOf()
+  await expect.poll(backgroundOf).toBe('rgb(200, 204, 212)')
+  const lightBackground = await backgroundOf()
+  expect(lightToken, 'light: --broca-color-border-strong resolves (not the old fallback #b6bdc7)').toBe('#c8ccd4')
+  expect(lightBackground, 'light: hovered off switch paints border-strong as rgb()').toBe('rgb(200, 204, 212)')
+
+  // 切 dark（与 I14 同一条持久化路径）后该值必须改变
+  await page.getByRole('tab', { name: '客户端' }).click()
+  const selector = page.locator('.broca-theme-selector')
+  await selector.locator('.ui-select__input').click()
+  await selector.getByRole('option', { name: '深色', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-broca-theme', 'dark')
+  await page.getByRole('tab', { name: '扩展' }).click()
+
+  await toggle.hover()
+  await expect(toggle).toHaveClass(/ui-switch--hover/u)
+  const darkToken = await tokenOf()
+  await expect.poll(backgroundOf).toBe('rgb(100, 116, 139)')
+  const darkBackground = await backgroundOf()
+  expect(darkToken, 'dark: border-strong follows the theme').toBe('#64748b')
+  expect(darkToken, 'dark: border-strong must differ from light').not.toBe(lightToken)
+  expect(darkBackground).toBe('rgb(100, 116, 139)')
+
+  interactions.push({
+    name: 'ui-switch-border-strong',
+    result: { lightToken, lightBackground, darkToken, darkBackground },
+  })
+  expect(errors, 'ui-switch token: console errors').toEqual([])
+})
+
+/**
  * Task 3.6（Phase 3）— 三个功能搬进 `extensions/*` 之后，「像素不回退」的机器断言。
  *
  * 迁移把三处 DOM 换了爹：📂 从 `ChatWorkspace` 的花括号块变成
@@ -771,6 +1215,245 @@ async function computedStylesOf(page: Page, selector: string, keys: readonly str
     },
     { selector, keys },
   )
+}
+
+/**
+ * Phase 1 / Task 1.3a — **入库的**「样式契约计算快照」。
+ *
+ * 目的：给「删除 485 处死 fallback 不改变任何像素」这件事一个**变更前采集、已入库**的
+ * 证据。若让执行者 codemod 完自己采一份再自比，那就是自我证明。
+ *
+ * 覆盖计划点名的四类 fallback 消费方（chat / settings / jobs / file-preview 四页面 ×
+ * light/dark）：
+ *   - 三块侧栏面板（Session Info / Runner Status / Message Statistics）+ 标题 + body +
+ *     标题右侧图标按钮 → 14 个契约字段（与 Task 3.1 契约表同名同口径）；
+ *   - `UiSwitch`（`--broca-color-border-strong` 的消费方）；
+ *   - `UiButton`（`--broca-*` 色板消费方）；
+ *   - 文件预览的代码卡片（编辑器式卡片，含 `--broca-radius-md` / `--broca-font-mono`）。
+ *
+ * 默认**比较**模式（读基线逐字段 `toBe`）；只有 `SMOKE_UPDATE_STYLE_CONTRACT=1` 才重写
+ * 基线 —— 避免「跑一次就把漂移洗成正确」。
+ */
+const STYLE_CONTRACT_BASELINE = fileURLToPath(
+  new URL('../../../../docs/visual-baseline/smoke/style-contract-computed-styles.json', import.meta.url),
+)
+const STYLE_CONTRACT_THEMES = ['light', 'dark'] as const
+
+/** webview 真正加载的主题文件（`vscode-follow`）—— 原样注入，见 webview 镜像用例。 */
+const VSCODE_FOLLOW_THEME_CSS = readFileSync(
+  fileURLToPath(new URL('../../../../packages/ui/src/themes/vscode-follow.css', import.meta.url)),
+  'utf8',
+)
+
+interface ContractPart {
+  readonly prefix: string
+  readonly selector: string
+  readonly keys: readonly string[]
+}
+
+interface ContractElement {
+  readonly key: string
+  readonly path: string
+  readonly ready: string
+  /** Extra step needed to reveal the element on this page. */
+  readonly prep?: 'extensions-tab'
+  readonly parts: readonly ContractPart[]
+}
+
+const PANEL_KEYS = ['backgroundColor', 'borderTopColor', 'borderTopWidth', 'borderRadius', 'overflow'] as const
+const TITLE_KEYS = [
+  'color',
+  'backgroundColor',
+  'borderBottomColor',
+  'borderBottomWidth',
+  'padding',
+  'fontSize',
+  'fontWeight',
+] as const
+
+/** 13 fields shared by every sidebar panel; the runner one adds the actions button height. */
+const panelParts = (titleTestId: string, root: string): ContractPart[] => [
+  { prefix: 'panel', selector: root, keys: PANEL_KEYS },
+  { prefix: 'title', selector: `[data-testid="${titleTestId}"]`, keys: TITLE_KEYS },
+  // UiPanel 与现结构里 body 都紧跟标题节点，所以 `+ div` 在两代 DOM 上都成立。
+  { prefix: 'body', selector: `[data-testid="${titleTestId}"] + div`, keys: ['padding'] },
+]
+
+const panelRoot = (titleTestId: string): string =>
+  `[data-testid="chat-info-sidebar"] section:has([data-testid="${titleTestId}"])`
+
+const STYLE_CONTRACT: readonly ContractElement[] = [
+  {
+    key: 'panel-session-info',
+    path: '/chat/s-1',
+    ready: '[data-testid="chat-info-sidebar"]',
+    parts: panelParts('panel-title-session-info', panelRoot('panel-title-session-info')),
+  },
+  {
+    key: 'panel-runner-status',
+    path: '/chat/s-1',
+    ready: '[data-testid="chat-info-sidebar"]',
+    parts: [
+      ...panelParts('panel-title-runner-status', panelRoot('panel-title-runner-status')),
+      // 图标按钮必须停在 18px：Web 的 44px touch-min 不许把它撑开。
+      { prefix: 'actions', selector: '[data-testid="info-refresh"]', keys: ['height'] },
+    ],
+  },
+  {
+    key: 'panel-message-stats',
+    path: '/chat/s-1',
+    ready: '[data-testid="message-stats-card"]',
+    parts: panelParts('panel-title-message-stats', '[data-testid="message-stats-card"]'),
+  },
+  {
+    key: 'ui-button',
+    path: '/settings',
+    ready: '[data-testid="settings-workspace"]',
+    parts: [
+      {
+        prefix: 'button',
+        selector: '[data-testid="general-save"]',
+        keys: ['backgroundColor', 'borderTopColor', 'borderRadius', 'padding', 'fontSize', 'fontWeight', 'minHeight'],
+      },
+    ],
+  },
+  {
+    key: 'ui-switch',
+    path: '/settings',
+    ready: '[data-testid="settings-workspace"]',
+    prep: 'extensions-tab',
+    parts: [
+      {
+        prefix: 'switch',
+        selector: '[data-testid="extension-toggle"]',
+        keys: ['backgroundColor', 'borderRadius', 'height', 'width', 'minHeight'],
+      },
+    ],
+  },
+  {
+    key: 'job-card',
+    path: '/jobs',
+    ready: '[data-testid="job-list-screen"]',
+    parts: [
+      {
+        prefix: 'card',
+        selector: '[data-testid="job-card"]',
+        keys: ['backgroundColor', 'borderTopColor', 'borderRadius', 'padding'],
+      },
+    ],
+  },
+  {
+    key: 'file-preview-card',
+    path: '/files?path=/tmp/broca-smoke/smoke.txt',
+    ready: '[data-testid="file-preview-dialog"]',
+    parts: [
+      {
+        prefix: 'code',
+        selector: '[data-testid="file-preview-text"]',
+        keys: [
+          'backgroundColor',
+          'borderTopColor',
+          'borderRadius',
+          'padding',
+          'fontFamily',
+          'fontSize',
+          'height',
+        ],
+      },
+    ],
+  },
+]
+
+/** Flat `part.field → value` map for one element. */
+async function measureContractElement(page: Page, parts: readonly ContractPart[]) {
+  const flat: Record<string, string> = {}
+  for (const part of parts) {
+    const values = await computedStylesOf(page, part.selector, part.keys)
+    for (const [field, value] of Object.entries(values)) flat[`${part.prefix}.${field}`] = value
+  }
+  return flat
+}
+
+test('smoke: style contract computed styles', async ({ page }) => {
+  // 14 navigations + 2 theme passes; the default 30s budget is too tight for CI.
+  test.setTimeout(120_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page)
+  // `/files/preview` (op `previewFile`) → a deterministic text payload so the editor
+  // card really renders instead of the "no preview" notice.
+  await page.route('**/api/files/preview**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ code: 200, data: { size: 12, preview: 'line 1\nline 2\n', mime_type: 'text/plain' } }),
+    })
+  })
+  await page.routeWebSocket(/socket\.io/u, () => { /* mock: never dial a socket server */ })
+
+  // 一个文档内的 localStorage 就是主题的唯一真源（与 I14 的持久化路径一致）。
+  await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
+  await page.evaluate(() => window.localStorage.setItem('broca_theme', 'light'))
+
+  const measured: Record<string, Record<string, Record<string, string>>> = {}
+  for (const theme of STYLE_CONTRACT_THEMES) {
+    if (theme !== STYLE_CONTRACT_THEMES[0]) {
+      await page.evaluate((value) => window.localStorage.setItem('broca_theme', value), theme)
+    }
+    let lastStop = ''
+    for (const element of STYLE_CONTRACT) {
+      const stop = `${element.path}\u0000${element.prep ?? ''}`
+      if (stop !== lastStop) {
+        await page.goto(`${ORIGIN}${element.path}`, { waitUntil: 'networkidle' })
+        await page.locator(element.ready).waitFor()
+        if (element.prep === 'extensions-tab') await page.getByRole('tab', { name: '扩展' }).click()
+        lastStop = stop
+      }
+      measured[element.key] ??= {}
+      measured[element.key][theme] = await measureContractElement(page, element.parts)
+    }
+  }
+
+  const payload = {
+    generatedBy: 'playwright style-contract probe (production bundle, mocked backend)',
+    note:
+      'Pre-codemod snapshot for the style-contract plan (Phase 1). Regenerate only with ' +
+      'SMOKE_UPDATE_STYLE_CONTRACT=1, and only when the diff is explained field by field.',
+    themes: STYLE_CONTRACT_THEMES,
+    elements: measured,
+  }
+
+  if (process.env.SMOKE_UPDATE_STYLE_CONTRACT === '1') {
+    mkdirSync(artifactDirForBaseline(), { recursive: true })
+    writeFileSync(STYLE_CONTRACT_BASELINE, `${JSON.stringify(payload, null, 2)}\n`, 'utf8')
+    interactions.push({ name: 'style-contract-regenerated', result: Object.keys(measured) })
+    expect(errors, 'style contract: console errors').toEqual([])
+    return
+  }
+
+  const baseline = JSON.parse(readFileSync(STYLE_CONTRACT_BASELINE, 'utf8')) as typeof payload
+  // 逐字段比较，但**收集全部差异再断言**：一次跑出「逐条 diff 报告」，而不是在第一处
+  // 就停下（迁移/重构时必须能一眼看完整个差分范围，才谈得上判断它是否恰在预期之内）。
+  const drift: string[] = []
+  for (const [elementKey, themes] of Object.entries(baseline.elements)) {
+    for (const theme of STYLE_CONTRACT_THEMES) {
+      const expected = themes[theme] ?? {}
+      const actual = measured[elementKey]?.[theme] ?? {}
+      for (const [field, value] of Object.entries(expected)) {
+        if (actual[field] !== value) drift.push(`${elementKey}[${theme}] ${field}: ${value} → ${actual[field]}`)
+      }
+    }
+  }
+  expect(drift, `style contract drift (${drift.length} field(s))`).toEqual([])
+
+  interactions.push({ name: 'style-contract-vs-baseline', result: measured })
+  expect(errors, 'style contract: console errors').toEqual([])
+  await expect(page.locator('.ui-toast--error')).toHaveCount(0)
+})
+
+/** Directory that holds the tracked smoke baselines (keeps `mkdirSync` honest offline). */
+function artifactDirForBaseline(): string {
+  return fileURLToPath(new URL('../../../../docs/visual-baseline/smoke/', import.meta.url))
 }
 
 test('smoke: files & search dialog computed styles', async ({ page }) => {

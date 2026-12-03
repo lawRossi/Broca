@@ -72,7 +72,9 @@ describe('MessageStatsCard', () => {
     expect(wrapper.get('[data-testid="stat-tool-calls"]').text()).toBe('19')
     expect(wrapper.get('[data-testid="stat-tool-errors"]').text()).toBe('1')
     // 标题与四行标签与迁移前逐字一致（用户看到的是同一张卡片）。
-    expect(wrapper.get('.broca-msg-stats__title').text()).toBe('Message Statistics')
+    // 标题栏现在是 `@broca/ui` 的 `UiPanel` 提供的（`.ui-panel__title`），扩展不再持有形态样式。
+    expect(wrapper.get('.ui-panel__title').text()).toBe('Message Statistics')
+    expect(wrapper.find('.broca-msg-stats__title').exists()).toBe(false)
     expect(wrapper.text()).toContain('User Messages')
     expect(wrapper.text()).toContain('Assistant Responses')
     expect(wrapper.text()).toContain('Tool Calls')
@@ -216,6 +218,13 @@ describe('MessageStatsCard', () => {
 
     expect(get).not.toHaveBeenCalled()
     expect(wrapper.get('[data-testid="stat-user-messages"]').text()).toBe('0')
+    // 空态不退化（Phase 3 / Task 3.3 AC）：没会话时卡片**不消失**，标题栏与四行标签都在，
+    // 值全为 0；面板形态与有值态是同一份 `UiPanel`（形态与取数状态无关）。
+    expect(wrapper.get('.ui-panel__title').text()).toBe('Message Statistics')
+    expect(wrapper.findAll('.broca-msg-stats__row')).toHaveLength(4)
+    expect(wrapper.get('[data-testid="stat-assistant-messages"]').text()).toBe('0')
+    expect(wrapper.get('[data-testid="stat-tool-calls"]').text()).toBe('0')
+    expect(wrapper.get('[data-testid="stat-tool-errors"]').text()).toBe('0')
     wrapper.unmount()
   })
 

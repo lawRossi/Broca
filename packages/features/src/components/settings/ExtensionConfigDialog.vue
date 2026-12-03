@@ -80,13 +80,13 @@ const canFormat = computed(() => canSave.value && validateConfigText(props.state
 }
 .extension-config__path {
   margin: 0;
-  font: var(--broca-text-xs) / 1.5 var(--broca-font-mono, var(--broca-font-sans));
+  font: var(--broca-text-xs) / 1.5 var(--broca-font-mono);
   color: var(--broca-color-fg-muted);
   word-break: break-all;
 }
 .extension-config__error {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-danger);
 }
 </style>

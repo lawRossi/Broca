@@ -160,22 +160,22 @@ function missingCapabilityNames(row: ExtensionSettingsRow): string {
 }
 .extensions-panel__title {
   margin: 0;
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 700;
   color: var(--broca-color-fg);
 }
 .extensions-panel__hint {
   margin: var(--broca-space-1) 0 0;
-  font-size: var(--broca-text-sm, 0.875rem);
-  color: var(--broca-color-muted, var(--broca-color-fg));
+  font-size: var(--broca-text-sm);
+  color: var(--broca-color-fg-muted);
 }
 .extensions-panel__empty {
   margin: 0;
   padding: var(--broca-space-4);
   text-align: center;
-  color: var(--broca-color-muted, var(--broca-color-fg));
+  color: var(--broca-color-fg-muted);
   border: 1px dashed var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
 }
 .extensions-panel__list {
   list-style: none;
@@ -193,7 +193,7 @@ function missingCapabilityNames(row: ExtensionSettingsRow): string {
   padding: var(--broca-space-3);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
 }
 .extensions-panel__identity {
   display: flex;
@@ -206,20 +206,20 @@ function missingCapabilityNames(row: ExtensionSettingsRow): string {
   color: var(--broca-color-fg);
 }
 .extensions-panel__meta {
-  font-size: var(--broca-text-sm, 0.875rem);
-  color: var(--broca-color-muted, var(--broca-color-fg));
+  font-size: var(--broca-text-sm);
+  color: var(--broca-color-fg-muted);
 }
 .extensions-panel__dot {
   margin-inline: var(--broca-space-1);
 }
 .extensions-panel__description {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
-  color: var(--broca-color-muted, var(--broca-color-fg));
+  font-size: var(--broca-text-sm);
+  color: var(--broca-color-fg-muted);
 }
 .extensions-panel__error {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-danger);
 }
 .extensions-panel__actions {

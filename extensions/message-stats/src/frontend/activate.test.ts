@@ -103,7 +103,9 @@ describe('message-stats extension activation', () => {
     await flushPromises()
 
     expect(wrapper.find('[data-testid="message-stats-card"]').exists()).toBe(true)
-    expect(wrapper.get('.broca-msg-stats__title').text()).toBe('Message Statistics')
+    // 标题栏来自 `@broca/ui` 的 `UiPanel`（扩展不再持有面板形态样式），testid 不变。
+    expect(wrapper.get('[data-testid="panel-title-message-stats"]').text()).toBe('Message Statistics')
+    expect(wrapper.get('[data-testid="panel-title-message-stats"]').classes()).toContain('ui-panel__title')
     // scope 真的到了卡片：`sessionId` 落到 props 上（否则卡片永远显示 0）。
     const card = wrapper.findComponent({ name: 'MessageStatsCard' })
     expect(card.props('sessionId')).toBe('s-scope')

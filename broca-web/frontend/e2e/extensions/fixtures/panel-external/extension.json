@@ -1,0 +1,12 @@
+{
+  "id": "panel-external",
+  "name": "Panel 外部扩展",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "external",
+  "entry": "./index.js",
+  "style": "./style.css",
+  "hosts": ["web"],
+  "description": "手写的外部扩展：通过宿主原语 ctx.ui.UiPanel 渲染面板，并用同目录 CSS 覆盖 --broca-panel-*（G5）",
+  "author": "broca-e2e"
+}

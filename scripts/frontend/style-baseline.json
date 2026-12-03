@@ -1,0 +1,1973 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "file": "broca-web/frontend/src/styles/index.css",
+      "line": 14,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "broca-web/frontend/src/styles/index.css",
+      "line": 146,
+      "rule": "bare-size",
+      "text": "font-size: 16px !important"
+    },
+    {
+      "file": "broca-web/frontend/src/styles/web-base.css",
+      "line": 32,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "broca-web/frontend/src/views/Auth.vue",
+      "line": 76,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "broca-web/frontend/src/views/Home.vue",
+      "line": 326,
+      "rule": "bare-size",
+      "text": "font-size: 1.5rem"
+    },
+    {
+      "file": "broca-web/frontend/src/views/Home.vue",
+      "line": 274,
+      "rule": "bare-size",
+      "text": "font-size: 2rem"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilePreviewDialog.vue",
+      "line": 475,
+      "rule": "bare-size",
+      "text": "font-size: 0.8125rem"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilePreviewDialog.vue",
+      "line": 479,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilePreviewDialog.vue",
+      "line": 451,
+      "rule": "bare-size",
+      "text": "gap: 6px 8px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilePreviewDialog.vue",
+      "line": 324,
+      "rule": "bare-size",
+      "text": "padding: 0 6px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilePreviewDialog.vue",
+      "line": 462,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesPage.vue",
+      "line": 211,
+      "rule": "bare-size",
+      "text": "padding: 8px 4px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 258,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 229,
+      "rule": "bare-size",
+      "text": "font-size: 1.25rem"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 321,
+      "rule": "bare-size",
+      "text": "font-size: 1rem"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 248,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 344,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 361,
+      "rule": "bare-size",
+      "text": "padding: 10px 8px"
+    },
+    {
+      "file": "extensions/file-preview/src/frontend/FilesScreen.vue",
+      "line": 257,
+      "rule": "bare-size",
+      "text": "padding: 2px 4px"
+    },
+    {
+      "file": "extensions/message-search/src/frontend/ChatSearchDialog.vue",
+      "line": 931,
+      "rule": "bare-size",
+      "text": "font-size: 1.875rem"
+    },
+    {
+      "file": "extensions/message-search/src/frontend/ChatSearchDialog.vue",
+      "line": 1077,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "extensions/message-search/src/frontend/ChatSearchDialog.vue",
+      "line": 1089,
+      "rule": "bare-size",
+      "text": "padding: 1px var(--broca-space-2)"
+    },
+    {
+      "file": "extensions/message-stats/src/frontend/MessageStatsCard.vue",
+      "line": 167,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "extensions/message-stats/src/frontend/MessageStatsCard.vue",
+      "line": 155,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "extensions/message-stats/src/frontend/MessageStatsCard.vue",
+      "line": 153,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "extensions/message-stats/src/frontend/MessageStatsCard.vue",
+      "line": 154,
+      "rule": "bare-size",
+      "text": "padding: 3px 0"
+    },
+    {
+      "file": "extensions/message-stats/src/frontend/MessageStatsCard.vue",
+      "line": 181,
+      "rule": "bare-size",
+      "text": "padding: 6px 0"
+    },
+    {
+      "file": "extensions/screenshot/src/frontend/ScreenshotOverlay.vue",
+      "line": 243,
+      "rule": "bare-size",
+      "text": "padding: 1px var(--broca-space-1)"
+    },
+    {
+      "file": "extensions/screenshot/src/frontend/ScreenshotOverlay.vue",
+      "line": 280,
+      "rule": "bare-size",
+      "text": "padding: 3px"
+    },
+    {
+      "file": "extensions/voice-input/src/frontend/AudioInput.vue",
+      "line": 304,
+      "rule": "bare-color",
+      "text": "background: rgba(245, 108, 108, 0.1)"
+    },
+    {
+      "file": "extensions/voice-input/src/frontend/AudioInput.vue",
+      "line": 300,
+      "rule": "bare-color",
+      "text": "background: rgba(64, 158, 255, 0.08)"
+    },
+    {
+      "file": "extensions/voice-input/src/frontend/AudioInput.vue",
+      "line": 298,
+      "rule": "bare-size",
+      "text": "font-size: 0.9em"
+    },
+    {
+      "file": "packages/features/src/components/dialog/AgentQueryDialog.vue",
+      "line": 134,
+      "rule": "bare-size",
+      "text": "font-size: 1.875rem"
+    },
+    {
+      "file": "packages/features/src/components/dialog/AgentQueryDialog.vue",
+      "line": 212,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/dialog/PermissionDialog.vue",
+      "line": 152,
+      "rule": "bare-size",
+      "text": "font-size: 1.5rem"
+    },
+    {
+      "file": "packages/features/src/components/dialog/PermissionDialog.vue",
+      "line": 177,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/components/dialog/PermissionDialog.vue",
+      "line": 154,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/dialog/PermissionDialog.vue",
+      "line": 179,
+      "rule": "bare-size",
+      "text": "padding: 10px 12px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 657,
+      "rule": "bare-color",
+      "text": "background: rgba(15, 23, 42, 0.04)"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 660,
+      "rule": "bare-color",
+      "text": "background: rgba(64, 158, 255, 0.12)"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 554,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06)"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 592,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08)"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 636,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12)"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 673,
+      "rule": "bare-color",
+      "text": "color: #16a34a"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 670,
+      "rule": "bare-color",
+      "text": "color: #2563eb"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 676,
+      "rule": "bare-color",
+      "text": "color: #f97316"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 591,
+      "rule": "bare-size",
+      "text": "border-radius: 10px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 794,
+      "rule": "bare-size",
+      "text": "font-size: 0.6875rem"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 790,
+      "rule": "bare-size",
+      "text": "font-size: 0.75rem"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 753,
+      "rule": "bare-size",
+      "text": "font-size: 0.85em"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 650,
+      "rule": "bare-size",
+      "text": "font-size: 0.95em"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 738,
+      "rule": "bare-size",
+      "text": "font-size: 1.1em"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 709,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 550,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 683,
+      "rule": "bare-size",
+      "text": "gap: 1px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 779,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 583,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 764,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 642,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 630,
+      "rule": "bare-size",
+      "text": "margin-bottom: 4px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 772,
+      "rule": "bare-size",
+      "text": "padding-top: 18px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 563,
+      "rule": "bare-size",
+      "text": "padding-top: 22px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 789,
+      "rule": "bare-size",
+      "text": "padding: 0 8px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 780,
+      "rule": "bare-size",
+      "text": "padding: 2px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 585,
+      "rule": "bare-size",
+      "text": "padding: 3px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 637,
+      "rule": "bare-size",
+      "text": "padding: 4px 0"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 769,
+      "rule": "bare-size",
+      "text": "padding: 4px 8px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 765,
+      "rule": "bare-size",
+      "text": "padding: 6px 10px"
+    },
+    {
+      "file": "packages/features/src/components/input/ChatInput.vue",
+      "line": 644,
+      "rule": "bare-size",
+      "text": "padding: 8px 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 148,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 125,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 170,
+      "rule": "bare-size",
+      "text": "padding-right: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 216,
+      "rule": "bare-size",
+      "text": "padding-right: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 212,
+      "rule": "bare-size",
+      "text": "padding: 0 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/DiffDialog.vue",
+      "line": 159,
+      "rule": "bare-size",
+      "text": "padding: 0 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 216,
+      "rule": "bare-color",
+      "text": "background: linear-gradient(rgba(0, 0, 0, 0.55), transparent)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 202,
+      "rule": "bare-color",
+      "text": "background: rgba(12, 14, 18, 0.86)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 264,
+      "rule": "bare-color",
+      "text": "background: rgba(255, 255, 255, 0.04)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 237,
+      "rule": "bare-color",
+      "text": "background: rgba(255, 255, 255, 0.12)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 245,
+      "rule": "bare-color",
+      "text": "background: rgba(255, 255, 255, 0.24)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 265,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 215,
+      "rule": "bare-color",
+      "text": "color: #f5f6f8"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 313,
+      "rule": "bare-color",
+      "text": "color: rgba(245, 246, 248, 0.7)"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 289,
+      "rule": "bare-size",
+      "text": "font-size: 1.8rem"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 214,
+      "rule": "bare-size",
+      "text": "padding: 10px 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/ImageLightbox.vue",
+      "line": 254,
+      "rule": "bare-size",
+      "text": "padding: 52px 56px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 868,
+      "rule": "bare-color",
+      "text": "background: rgba(22, 163, 74, 0.16)"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 872,
+      "rule": "bare-color",
+      "text": "background: rgba(220, 38, 38, 0.16)"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 882,
+      "rule": "bare-color",
+      "text": "background: rgba(248, 113, 113, 0.3)"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 878,
+      "rule": "bare-color",
+      "text": "background: rgba(52, 211, 153, 0.3)"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 730,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 794,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 778,
+      "rule": "bare-size",
+      "text": "border-radius: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 667,
+      "rule": "bare-size",
+      "text": "border-radius: 999px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 914,
+      "rule": "bare-size",
+      "text": "font-size: 0.8125rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 607,
+      "rule": "bare-size",
+      "text": "font-size: 0.875rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 603,
+      "rule": "bare-size",
+      "text": "font-size: 0.9375rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 553,
+      "rule": "bare-size",
+      "text": "font-size: 1.05rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 597,
+      "rule": "bare-size",
+      "text": "font-size: 1.125rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 594,
+      "rule": "bare-size",
+      "text": "font-size: 1.25rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 786,
+      "rule": "bare-size",
+      "text": "font-size: 1.4rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 732,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 600,
+      "rule": "bare-size",
+      "text": "font-size: 1rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 814,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 774,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 720,
+      "rule": "bare-size",
+      "text": "margin-right: 2px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 855,
+      "rule": "bare-size",
+      "text": "margin-top: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 900,
+      "rule": "bare-size",
+      "text": "margin-top: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 613,
+      "rule": "bare-size",
+      "text": "margin: 0 0 0.6em"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 589,
+      "rule": "bare-size",
+      "text": "margin: 0.8em 0 0.4em"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 726,
+      "rule": "bare-size",
+      "text": "margin: 4px 0 0"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 499,
+      "rule": "bare-size",
+      "text": "padding: 10px 14px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 840,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageItem.vue",
+      "line": 727,
+      "rule": "bare-size",
+      "text": "padding: 8px 10px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 635,
+      "rule": "bare-color",
+      "text": "background: #a8a8a8"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 631,
+      "rule": "bare-color",
+      "text": "background: #c1c1c1"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 627,
+      "rule": "bare-color",
+      "text": "background: #f1f1f1"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 549,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05)"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 616,
+      "rule": "bare-size",
+      "text": "border-radius: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 628,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 548,
+      "rule": "bare-size",
+      "text": "border-radius: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 618,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 597,
+      "rule": "bare-size",
+      "text": "font-size: 2.5rem"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 540,
+      "rule": "bare-size",
+      "text": "gap: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 556,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 545,
+      "rule": "bare-size",
+      "text": "padding: 16px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 617,
+      "rule": "bare-size",
+      "text": "padding: 4px 16px"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 570,
+      "rule": "bare-size",
+      "text": "padding: 8px 0"
+    },
+    {
+      "file": "packages/features/src/components/message/MessageList.vue",
+      "line": 557,
+      "rule": "bare-size",
+      "text": "padding: 8px 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 794,
+      "rule": "bare-color",
+      "text": "background: rgba(201, 168, 76, 0.06)"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1069,
+      "rule": "bare-color",
+      "text": "background: rgba(201, 168, 76, 0.1)"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 792,
+      "rule": "bare-color",
+      "text": "border: 1px solid rgba(201, 168, 76, 0.25)"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 842,
+      "rule": "bare-color",
+      "text": "color: #16a34a"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 850,
+      "rule": "bare-color",
+      "text": "color: #ca8a04"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 846,
+      "rule": "bare-color",
+      "text": "color: #dc2626"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 756,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 694,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 469,
+      "rule": "bare-size",
+      "text": "border-radius: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1012,
+      "rule": "bare-size",
+      "text": "border-radius: 999px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1124,
+      "rule": "bare-size",
+      "text": "font-size: 0.8125rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 952,
+      "rule": "bare-size",
+      "text": "font-size: 0.875rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 948,
+      "rule": "bare-size",
+      "text": "font-size: 0.9375rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 942,
+      "rule": "bare-size",
+      "text": "font-size: 1.125rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 939,
+      "rule": "bare-size",
+      "text": "font-size: 1.25rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 854,
+      "rule": "bare-size",
+      "text": "font-size: 10px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1099,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 945,
+      "rule": "bare-size",
+      "text": "font-size: 1rem"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 606,
+      "rule": "bare-size",
+      "text": "gap: 2px 0"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 752,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 538,
+      "rule": "bare-size",
+      "text": "gap: 4px 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 570,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 544,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 701,
+      "rule": "bare-size",
+      "text": "margin-bottom: 2px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 801,
+      "rule": "bare-size",
+      "text": "margin-bottom: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 607,
+      "rule": "bare-size",
+      "text": "margin-bottom: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 539,
+      "rule": "bare-size",
+      "text": "margin-bottom: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 795,
+      "rule": "bare-size",
+      "text": "margin-left: 20px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 855,
+      "rule": "bare-size",
+      "text": "margin-left: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 485,
+      "rule": "bare-size",
+      "text": "margin-top: 12px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 911,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 601,
+      "rule": "bare-size",
+      "text": "margin-top: 3px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 488,
+      "rule": "bare-size",
+      "text": "margin-top: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 682,
+      "rule": "bare-size",
+      "text": "margin-top: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 598,
+      "rule": "bare-size",
+      "text": "margin-top: 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 958,
+      "rule": "bare-size",
+      "text": "margin: 0 0 0.6em"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 934,
+      "rule": "bare-size",
+      "text": "margin: 0.8em 0 0.4em"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 617,
+      "rule": "bare-size",
+      "text": "padding-left: 16px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1110,
+      "rule": "bare-size",
+      "text": "padding-top: 4px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 683,
+      "rule": "bare-size",
+      "text": "padding-top: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 470,
+      "rule": "bare-size",
+      "text": "padding: 10px 14px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 885,
+      "rule": "bare-size",
+      "text": "padding: 1px 0 1px 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 753,
+      "rule": "bare-size",
+      "text": "padding: 2px 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1067,
+      "rule": "bare-size",
+      "text": "padding: 4px 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 629,
+      "rule": "bare-size",
+      "text": "padding: 6px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 693,
+      "rule": "bare-size",
+      "text": "padding: 6px 8px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 648,
+      "rule": "bare-size",
+      "text": "padding: 8px 0 8px 10px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 594,
+      "rule": "bare-size",
+      "text": "padding: 8px 10px"
+    },
+    {
+      "file": "packages/features/src/components/message/TurnCard.vue",
+      "line": 1092,
+      "rule": "bare-size",
+      "text": "padding: 8px 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 724,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 725,
+      "rule": "bare-size",
+      "text": "font-size: 13px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 356,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(168, 85, 247, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 578,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(239, 68, 68, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 548,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(34, 197, 94, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 390,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(59, 130, 246, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 413,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(6, 182, 212, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentConfigDialog.vue",
+      "line": 631,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(99, 102, 241, 0.14)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 485,
+      "rule": "bare-color",
+      "text": "background: rgba(239, 68, 68, 0.1)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 496,
+      "rule": "bare-color",
+      "text": "background: rgba(239, 68, 68, 0.2)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 497,
+      "rule": "bare-color",
+      "text": "border-color: rgba(239, 68, 68, 0.45)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 486,
+      "rule": "bare-color",
+      "text": "border: 1px solid rgba(239, 68, 68, 0.22)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 394,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 331,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 503,
+      "rule": "bare-color",
+      "text": "outline: 2px solid rgba(239, 68, 68, 0.45)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 446,
+      "rule": "bare-size",
+      "text": "border-radius: 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 308,
+      "rule": "bare-size",
+      "text": "border-radius: 3px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 487,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 330,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 387,
+      "rule": "bare-size",
+      "text": "border-radius: 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 428,
+      "rule": "bare-size",
+      "text": "font-size: 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 514,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 340,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 290,
+      "rule": "bare-size",
+      "text": "font-size: 13px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 379,
+      "rule": "bare-size",
+      "text": "font-size: 26px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 558,
+      "rule": "bare-size",
+      "text": "font-size: 9px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 366,
+      "rule": "bare-size",
+      "text": "gap: 16px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 296,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 529,
+      "rule": "bare-size",
+      "text": "gap: 4px 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 538,
+      "rule": "bare-size",
+      "text": "gap: 5px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 338,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 405,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 284,
+      "rule": "bare-size",
+      "text": "margin-bottom: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 530,
+      "rule": "bare-size",
+      "text": "margin-top: 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 324,
+      "rule": "bare-size",
+      "text": "margin-top: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 516,
+      "rule": "bare-size",
+      "text": "margin: 6px 0 0"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 283,
+      "rule": "bare-size",
+      "text": "padding: 10px 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 388,
+      "rule": "bare-size",
+      "text": "padding: 15px 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 445,
+      "rule": "bare-size",
+      "text": "padding: 1px 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 374,
+      "rule": "bare-size",
+      "text": "padding: 24px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 307,
+      "rule": "bare-size",
+      "text": "padding: 2px 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 333,
+      "rule": "bare-size",
+      "text": "padding: 4px 0"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 339,
+      "rule": "bare-size",
+      "text": "padding: 6px 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 531,
+      "rule": "bare-size",
+      "text": "padding: 6px 5px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 363,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 230,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(168, 85, 247, 0.12)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 248,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(234, 179, 8, 0.12)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 239,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(34, 197, 94, 0.12)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 221,
+      "rule": "inline-style",
+      "text": "style=\"background: rgba(59, 130, 246, 0.12)\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/AgentSidebar.vue",
+      "line": 233,
+      "rule": "inline-style",
+      "text": "style=\"color: #a855f7\" (bare-color)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 490,
+      "rule": "bare-color",
+      "text": "background: rgba(156, 163, 175, 0.15)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 482,
+      "rule": "bare-color",
+      "text": "background: rgba(234, 179, 8, 0.15)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 486,
+      "rule": "bare-color",
+      "text": "background: rgba(239, 68, 68, 0.15)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 520,
+      "rule": "bare-color",
+      "text": "background: rgba(239, 68, 68, 0.25)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 429,
+      "rule": "bare-color",
+      "text": "background: rgba(34, 197, 94, 0.15)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 430,
+      "rule": "bare-color",
+      "text": "border-color: rgba(34, 197, 94, 0.4)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 517,
+      "rule": "bare-color",
+      "text": "border: 1px solid rgba(239, 68, 68, 0.3)"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 431,
+      "rule": "bare-color",
+      "text": "color: #22c55e"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 457,
+      "rule": "bare-color",
+      "text": "color: #fff"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 474,
+      "rule": "bare-size",
+      "text": "border-radius: 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 348,
+      "rule": "bare-size",
+      "text": "border-radius: 3px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 503,
+      "rule": "bare-size",
+      "text": "border-radius: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 443,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 463,
+      "rule": "bare-size",
+      "text": "border-radius: 9px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 458,
+      "rule": "bare-size",
+      "text": "font-size: 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 377,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 346,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 393,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 325,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 418,
+      "rule": "bare-size",
+      "text": "line-height: 18px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 388,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 497,
+      "rule": "bare-size",
+      "text": "margin-top: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 441,
+      "rule": "bare-size",
+      "text": "margin-top: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 496,
+      "rule": "bare-size",
+      "text": "padding-top: 6px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 417,
+      "rule": "bare-size",
+      "text": "padding: 0 3px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 347,
+      "rule": "bare-size",
+      "text": "padding: 0 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 462,
+      "rule": "bare-size",
+      "text": "padding: 0 5px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 473,
+      "rule": "bare-size",
+      "text": "padding: 1px 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 365,
+      "rule": "bare-size",
+      "text": "padding: 4px 0"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 504,
+      "rule": "bare-size",
+      "text": "padding: 4px 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 322,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "packages/features/src/components/session/ChatInfoSidebar.vue",
+      "line": 440,
+      "rule": "bare-size",
+      "text": "padding: 8px 10px"
+    },
+    {
+      "file": "packages/features/src/components/session/CreateSessionDialog.vue",
+      "line": 389,
+      "rule": "bare-color",
+      "text": "background: rgba(59, 130, 246, 0.08)"
+    },
+    {
+      "file": "packages/features/src/components/session/CreateSessionDialog.vue",
+      "line": 394,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/components/session/CreateSessionDialog.vue",
+      "line": 382,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionCard.vue",
+      "line": 326,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionCard.vue",
+      "line": 336,
+      "rule": "bare-size",
+      "text": "padding: 2px"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionCard.vue",
+      "line": 375,
+      "rule": "bare-size",
+      "text": "padding: 2px var(--broca-space-2)"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionDrawer.vue",
+      "line": 44,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionSearchFilter.vue",
+      "line": 98,
+      "rule": "bare-size",
+      "text": "font-size: 13px"
+    },
+    {
+      "file": "packages/features/src/components/session/SessionSearchFilter.vue",
+      "line": 70,
+      "rule": "bare-size",
+      "text": "font-size: 16px"
+    },
+    {
+      "file": "packages/features/src/components/session/WorkspacePickerDialog.vue",
+      "line": 184,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/components/settings/GeneralConfigPanel.vue",
+      "line": 797,
+      "rule": "bare-size",
+      "text": "padding-top: 0.35rem"
+    },
+    {
+      "file": "packages/features/src/components/settings/LLMConfigPanel.vue",
+      "line": 1428,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/settings/McpConfigPanel.vue",
+      "line": 789,
+      "rule": "bare-size",
+      "text": "font-size: 12px"
+    },
+    {
+      "file": "packages/features/src/components/settings/McpConfigPanel.vue",
+      "line": 688,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/components/settings/ToolPermissionPanel.vue",
+      "line": 284,
+      "rule": "bare-size",
+      "text": "margin-top: 2px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 579,
+      "rule": "bare-color",
+      "text": "background: rgba(0, 0, 0, 0.5)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 697,
+      "rule": "bare-color",
+      "text": "background: rgba(22, 163, 74, 0.16)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 701,
+      "rule": "bare-color",
+      "text": "background: rgba(220, 38, 38, 0.16)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 711,
+      "rule": "bare-color",
+      "text": "background: rgba(248, 113, 113, 0.3)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 707,
+      "rule": "bare-color",
+      "text": "background: rgba(52, 211, 153, 0.3)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 497,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 -4px 12px rgba(0, 0, 0, 0.1)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 588,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15)"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 613,
+      "rule": "bare-size",
+      "text": "border-radius: 6px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 719,
+      "rule": "bare-size",
+      "text": "font-size: 11px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 627,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 534,
+      "rule": "bare-size",
+      "text": "gap: 4px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 673,
+      "rule": "bare-size",
+      "text": "gap: 6px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 674,
+      "rule": "bare-size",
+      "text": "margin-bottom: 4px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 619,
+      "rule": "bare-size",
+      "text": "margin-bottom: 6px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 610,
+      "rule": "bare-size",
+      "text": "margin-top: 6px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 714,
+      "rule": "bare-size",
+      "text": "margin: 6px 0 0"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 648,
+      "rule": "bare-size",
+      "text": "padding-top: 6px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 624,
+      "rule": "bare-size",
+      "text": "padding: 0 0 0 8px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 531,
+      "rule": "bare-size",
+      "text": "padding: 4px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 715,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "packages/features/src/screens/ChatWorkspace.vue",
+      "line": 611,
+      "rule": "bare-size",
+      "text": "padding: 8px 10px"
+    },
+    {
+      "file": "packages/features/src/screens/JobDetailScreen.vue",
+      "line": 298,
+      "rule": "bare-color",
+      "text": "background: #1f2937"
+    },
+    {
+      "file": "packages/features/src/screens/JobDetailScreen.vue",
+      "line": 299,
+      "rule": "bare-color",
+      "text": "color: #e5e7eb"
+    },
+    {
+      "file": "packages/features/src/screens/JobDetailScreen.vue",
+      "line": 247,
+      "rule": "bare-size",
+      "text": "font-size: 1.25rem"
+    },
+    {
+      "file": "packages/features/src/screens/JobDetailScreen.vue",
+      "line": 317,
+      "rule": "bare-size",
+      "text": "margin: 2px 0 0"
+    },
+    {
+      "file": "packages/features/src/screens/JobListScreen.vue",
+      "line": 523,
+      "rule": "bare-size",
+      "text": "border-radius: 999px"
+    },
+    {
+      "file": "packages/features/src/screens/JobListScreen.vue",
+      "line": 415,
+      "rule": "bare-size",
+      "text": "font-size: 1.05rem"
+    },
+    {
+      "file": "packages/features/src/screens/JobListScreen.vue",
+      "line": 440,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/screens/JobListScreen.vue",
+      "line": 398,
+      "rule": "bare-size",
+      "text": "padding-top: 2px"
+    },
+    {
+      "file": "packages/features/src/screens/TaskDetailScreen.vue",
+      "line": 492,
+      "rule": "bare-size",
+      "text": "margin: 2px 0 0"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 600,
+      "rule": "bare-color",
+      "text": "background: #dcfce7"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 596,
+      "rule": "bare-color",
+      "text": "background: #ede9fe"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 547,
+      "rule": "bare-color",
+      "text": "background: #fee2e2"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 601,
+      "rule": "bare-color",
+      "text": "color: #15803d"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 597,
+      "rule": "bare-color",
+      "text": "color: #7c3aed"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 548,
+      "rule": "bare-color",
+      "text": "color: #b91c1c"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 494,
+      "rule": "bare-color",
+      "text": "color: #f59e0b"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 546,
+      "rule": "bare-size",
+      "text": "border-radius: 999px"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 544,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/features/src/screens/TaskListScreen.vue",
+      "line": 491,
+      "rule": "bare-size",
+      "text": "padding-top: 2px"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiInputNumber.vue",
+      "line": 180,
+      "rule": "bare-size",
+      "text": "padding-right: 28px"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSelect.vue",
+      "line": 399,
+      "rule": "bare-size",
+      "text": "gap: 2px"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSelect.vue",
+      "line": 416,
+      "rule": "bare-size",
+      "text": "padding: 0 2px"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSelect.vue",
+      "line": 401,
+      "rule": "bare-size",
+      "text": "padding: 1px var(--broca-space-1) 1px var(--broca-space-2)"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSwitch.vue",
+      "line": 125,
+      "rule": "bare-color",
+      "text": "background: #fff"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSwitch.vue",
+      "line": 126,
+      "rule": "bare-color",
+      "text": "box-shadow: 0 1px 2px rgba(15, 23, 42, 0.25), 0 0 0 0.5px rgba(15, 23, 42, 0.06)"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSwitch.vue",
+      "line": 85,
+      "rule": "bare-size",
+      "text": "border-radius: 999px"
+    },
+    {
+      "file": "packages/ui/src/primitives/form/UiSwitch.vue",
+      "line": 83,
+      "rule": "bare-size",
+      "text": "padding: 2px"
+    },
+    {
+      "file": "packages/ui/src/primitives/overlay/UiDialog.vue",
+      "line": 281,
+      "rule": "bare-size",
+      "text": "gap: 8px"
+    },
+    {
+      "file": "packages/ui/src/primitives/overlay/UiDialog.vue",
+      "line": 282,
+      "rule": "bare-size",
+      "text": "padding: 10px 12px"
+    },
+    {
+      "file": "packages/ui/src/primitives/overlay/UiDialog.vue",
+      "line": 299,
+      "rule": "bare-size",
+      "text": "padding: 12px"
+    },
+    {
+      "file": "packages/ui/src/primitives/overlay/UiDialog.vue",
+      "line": 271,
+      "rule": "bare-size",
+      "text": "padding: 8px"
+    },
+    {
+      "file": "packages/ui/src/primitives/overlay/UiDialog.vue",
+      "line": 303,
+      "rule": "bare-size",
+      "text": "padding: 8px 12px"
+    }
+  ]
+}

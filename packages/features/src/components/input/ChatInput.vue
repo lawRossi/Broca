@@ -550,7 +550,7 @@ function formatSize(bytes?: number): string {
   font-size: 16px;
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
   padding: var(--broca-space-2) var(--broca-space-3);
 }
@@ -603,11 +603,11 @@ function formatSize(bytes?: number): string {
   display: block;
 }
 .broca-chat-input__actions .is-recording {
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
 }
 
 .broca-chat-input__to {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   display: flex;
   align-items: center;
@@ -615,7 +615,7 @@ function formatSize(bytes?: number): string {
 }
 .broca-chat-input__target {
   font-weight: 500;
-  color: var(--broca-color-primary, #409eff);
+  color: var(--broca-color-primary);
 }
 .broca-chat-input__file {
   display: none;
@@ -632,7 +632,7 @@ function formatSize(bytes?: number): string {
   overflow-y: auto;
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
   padding: 4px 0;
 }
@@ -664,7 +664,7 @@ function formatSize(bytes?: number): string {
   width: 1em;
   text-align: center;
   font-weight: 700;
-  font-family: var(--broca-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-family: var(--broca-font-mono);
 }
 .broca-chat-input__suggestions[data-trigger='@'] .broca-chat-input__suggestion-prefix {
   color: #2563eb;
@@ -690,7 +690,7 @@ function formatSize(bytes?: number): string {
 }
 .broca-chat-input__suggestions[data-trigger='/'] .broca-chat-input__suggestion-name,
 .broca-chat-input__suggestions[data-trigger='#'] .broca-chat-input__suggestion-name {
-  font-family: var(--broca-font-mono, ui-monospace, SFMono-Regular, monospace);
+  font-family: var(--broca-font-mono);
   font-weight: 400;
 }
 /* Long file paths: abbreviate the FRONT (keep the trailing filename visible) by
@@ -725,14 +725,14 @@ function formatSize(bytes?: number): string {
   gap: var(--broca-space-2);
   padding: var(--broca-space-1) var(--broca-space-2);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface-raised);
 }
 .broca-chat-input__attachment.is-error {
-  border-color: var(--broca-color-danger, #f56c6c);
+  border-color: var(--broca-color-danger);
 }
 .broca-chat-input__attachment.is-success {
-  border-color: var(--broca-color-success, #67c23a);
+  border-color: var(--broca-color-success);
 }
 .broca-chat-input__attachment-icon {
   font-size: 1.1em;
@@ -754,7 +754,7 @@ function formatSize(bytes?: number): string {
   color: var(--broca-color-fg-muted);
 }
 .broca-chat-input__attachment-meta .is-error {
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
 }
 
 /* 窄屏把输入区压扁一点，给消息列表多留一屏高度。textarea 必须保持 16px

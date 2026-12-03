@@ -1,8 +1,9 @@
 /**
  * 「点图标默认进哪个会话」的纯逻辑（`sessionLanding.ts`）。
  *
- * 规则（产品确认）：上次打开的会话（仍存在）→ 当前 workspace 下第一个 →
- * 列表第一个 → 提示创建。这里只测纯函数与 Memento 包装，不碰网络。
+ * 规则（产品确认）：上次打开的会话（仍存在且属于本 workspace）→ 当前 workspace 下
+ * 第一个 → 提示创建；没有打开文件夹时才退回「列表第一个」。这里只测纯函数与 Memento
+ * 包装，不碰网络。
  */
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -11,6 +12,7 @@ import {
   ORCHESTRATION_CATEGORY,
   decideSessionLanding,
   isSameOrInsideWorkspace,
+  lastSessionKey,
   normalizeFsPath,
   pickFirstSessionId,
   pickWorkspaceSessionId,
@@ -48,6 +50,7 @@ describe('decideSessionLanding', () => {
         lastSessionValid: true,
         workspaceSessionId: 'ws-1',
         firstSessionId: 'first',
+        scopeToWorkspace: true,
       }),
     ).toEqual({ type: 'session', sessionId: 'last' })
   })
@@ -59,15 +62,32 @@ describe('decideSessionLanding', () => {
         lastSessionValid: false,
         workspaceSessionId: 'ws-1',
         firstSessionId: 'first',
+        scopeToWorkspace: true,
       }),
     ).toEqual({ type: 'session', sessionId: 'ws-1' })
   })
 
-  it('falls back to the first session when the workspace has none', () => {
-    expect(decideSessionLanding({ lastSessionId: '', workspaceSessionId: '', firstSessionId: 'first' })).toEqual({
-      type: 'session',
-      sessionId: 'first',
-    })
+  it('asks for a new session instead of opening another workspace when the workspace is empty', () => {
+    // 回归：点图标打开了其他 workspace 的会话 —— 有 workspace 时绝不退回全局列表第一个
+    expect(
+      decideSessionLanding({
+        lastSessionId: '',
+        workspaceSessionId: '',
+        firstSessionId: 'other-workspace-1',
+        scopeToWorkspace: true,
+      }),
+    ).toEqual({ type: 'create' })
+  })
+
+  it('falls back to the first session when no folder is open', () => {
+    expect(
+      decideSessionLanding({
+        lastSessionId: '',
+        workspaceSessionId: '',
+        firstSessionId: 'first',
+        scopeToWorkspace: false,
+      }),
+    ).toEqual({ type: 'session', sessionId: 'first' })
   })
 
   it('asks for a new session when there is nothing to open', () => {
@@ -137,39 +157,88 @@ describe('pickWorkspaceSessionId / pickFirstSessionId', () => {
   })
 })
 
+describe('lastSessionKey', () => {
+  it('scopes the key by workspace so windows of other projects cannot collide', () => {
+    // `globalState` 是整机共享的：不同 workspace 必须是不同的键
+    expect(lastSessionKey('/ws/a')).toBe(`${LAST_SESSION_KEY}:/ws/a`)
+    expect(lastSessionKey('/ws/b')).toBe(`${LAST_SESSION_KEY}:/ws/b`)
+    expect(lastSessionKey('/ws/a')).not.toBe(lastSessionKey('/ws/b'))
+  })
+
+  it('normalizes separators / trailing slashes and falls back to the base key', () => {
+    expect(lastSessionKey('/ws/a/')).toBe(lastSessionKey('/ws/a'))
+    expect(lastSessionKey('C:\\ws\\a\\')).toBe(lastSessionKey('C:/ws/a'))
+    expect(lastSessionKey('')).toBe(LAST_SESSION_KEY)
+    expect(lastSessionKey(undefined)).toBe(LAST_SESSION_KEY)
+    expect(lastSessionKey(null)).toBe(LAST_SESSION_KEY)
+  })
+
+  it('treats a sibling project as a different key', () => {
+    // 裸 startsWith 会让 /ws/project2 撞到 /ws/project 的记录
+    expect(lastSessionKey('/ws/project2')).not.toBe(lastSessionKey('/ws/project'))
+  })
+})
+
 describe('LastSessionStore', () => {
-  it('reads, writes and clears the shared key', async () => {
+  it('reads, writes and clears the scoped key', async () => {
     const state = memento()
     const store = new LastSessionStore(state as never)
 
-    expect(store.read()).toBe('')
-    await store.write('s-1')
-    expect(state.update).toHaveBeenCalledWith(LAST_SESSION_KEY, 's-1')
-    expect(store.read()).toBe('s-1')
+    expect(store.read('/ws/a')).toBe('')
+    await store.write('s-1', '/ws/a')
+    expect(state.update).toHaveBeenCalledWith(lastSessionKey('/ws/a'), 's-1')
+    expect(store.read('/ws/a')).toBe('s-1')
 
-    await store.write('  s-2  ')
-    expect(store.read()).toBe('s-2')
+    await store.write('  s-2  ', '/ws/a')
+    expect(store.read('/ws/a')).toBe('s-2')
 
-    await store.clearIfMatches('s-1')
-    expect(store.read()).toBe('s-2') // 不匹配就不清
+    await store.clearIfMatches('s-1', '/ws/a')
+    expect(store.read('/ws/a')).toBe('s-2') // 不匹配就不清
 
-    await store.clearIfMatches('s-2')
-    expect(store.read()).toBe('')
-    expect(state.update).toHaveBeenLastCalledWith(LAST_SESSION_KEY, undefined)
+    await store.clearIfMatches('s-2', '/ws/a')
+    expect(store.read('/ws/a')).toBe('')
+    expect(state.update).toHaveBeenLastCalledWith(lastSessionKey('/ws/a'), undefined)
+  })
+
+  it('keeps the records of different workspaces independent', async () => {
+    // 回归：在项目 A 里打开的会话，不能让项目 B 的窗口点图标时读到
+    const state = memento()
+    const store = new LastSessionStore(state as never)
+
+    await store.write('session-a', '/ws/a')
+    expect(store.read('/ws/b')).toBe('')
+
+    await store.write('session-b', '/ws/b')
+    expect(store.read('/ws/a')).toBe('session-a')
+    expect(store.read('/ws/b')).toBe('session-b')
+
+    await store.clearIfMatches('session-b', '/ws/b')
+    expect(store.read('/ws/b')).toBe('')
+    expect(store.read('/ws/a')).toBe('session-a')
+  })
+
+  it('keeps the workspace-less record under the base key', async () => {
+    const state = memento()
+    const store = new LastSessionStore(state as never)
+
+    await store.write('no-folder', undefined)
+    expect(state.update).toHaveBeenCalledWith(LAST_SESSION_KEY, 'no-folder')
+    expect(store.read()).toBe('no-folder')
+    expect(store.read('/ws/a')).toBe('')
   })
 
   it('skips redundant writes and blank ids', async () => {
-    const state = memento({ [LAST_SESSION_KEY]: 's-1' })
+    const state = memento({ [lastSessionKey('/ws/a')]: 's-1' })
     const store = new LastSessionStore(state as never)
 
-    await store.write('s-1')
-    await store.write('')
-    await store.write('   ')
+    await store.write('s-1', '/ws/a')
+    await store.write('', '/ws/a')
+    await store.write('   ', '/ws/a')
     expect(state.update).not.toHaveBeenCalled()
   })
 
   it('ignores non-string memento values', () => {
-    const state = memento({ [LAST_SESSION_KEY]: 42 })
-    expect(new LastSessionStore(state as never).read()).toBe('')
+    const state = memento({ [lastSessionKey('/ws/a')]: 42 })
+    expect(new LastSessionStore(state as never).read('/ws/a')).toBe('')
   })
 })

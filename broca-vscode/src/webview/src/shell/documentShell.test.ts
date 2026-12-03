@@ -73,14 +73,27 @@ describe('webview 文档层重置抵消 VS Code 的 body padding', () => {
     expect(getComputedStyle(document.body).paddingLeft).toBe('20px')
   })
 
-  it('文档底色跟 Broca 主题 token 走，取不到时退回 VS Code 编辑器色（首帧不割裂）', () => {
+  it('文档底色跟 Broca 主题 token 走，且 token 声明保证随 bundle 一起加载（首帧不割裂）', () => {
     // 行为层断不了 var()（jsdom 不解析自定义属性），退回源码契约：
-    // 使用 `--broca-color-bg`（applyTheme / 首帧注入写在 <html data-broca-theme> 上），
-    // 并被 `--vscode-editor-background` 与浅色兜底包住。
-    expect(DOCUMENT_SHELL).toMatch(/background:\s*var\(--broca-color-bg,\s*var\(--vscode-editor-background,[^)]*\)\)/)
+    // 使用 `--broca-color-bg`（applyTheme / 首帧注入写在 <html data-broca-theme> 上）。
+    //
+    // 为什么现在**不再**带 `var(--vscode-editor-background, …)` 兜底（style-contract 计划 D1）：
+    // 兜底是死代码里最危险的那一类 —— 它让「token 没加载」和「token 拼错」都静默降级成
+    // 一个看似合理的 IDE 色，于是真正的回归没人发现。声明保证由下面两条断言守住：
+    // tokens.css 一定随 `@broca/ui` 进入 webview 的同一个 CSS bundle（Vite 单产物，
+    // 首帧绘制前已解析完），所以 `var(--broca-color-bg)` 必然有值。
+    expect(DOCUMENT_SHELL).toMatch(/background:\s*var\(--broca-color-bg\)/)
+    expect(DOCUMENT_SHELL, 'no dead fallback: values live only in tokens.css / themes (D1)').not.toMatch(
+      /var\(--broca-color-bg,/,
+    )
     // 文字颜色同理：VS Code 默认给的是 `--vscode-editor-foreground`，
     // Broca 主题是浅色而 IDE 是深色时会变成浅字压浅底。
-    expect(DOCUMENT_SHELL).toMatch(/color:\s*var\(--broca-color-fg,\s*var\(--vscode-editor-foreground,/)
+    expect(DOCUMENT_SHELL).toMatch(/color:\s*var\(--broca-color-fg\)/)
+    // 声明链：webview 引 `@broca/ui`（→ tokens/index.ts → tokens.css），
+    // 且该 CSS 声明写在 `:root` 上 —— 这是「无 fallback 也安全」的前提。
+    expect(read('src/webview/src/platform/feedback.ts')).toMatch(/from '@broca\/ui'/)
+    expect(readRepo('packages/ui/src/tokens/index.ts')).toMatch(/import '\.\/tokens\.css'/)
+    expect(readRepo('packages/ui/src/tokens/tokens.css')).toMatch(/:root\s*\{[\s\S]*--broca-color-bg:/)
   })
 })
 

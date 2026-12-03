@@ -284,7 +284,7 @@ function onBackdrop(): void {
   .ui-dialog__title {
     flex: 1 1 auto;
     min-width: 0;
-    font-size: var(--broca-text-base, 1rem);
+    font-size: var(--broca-text-base);
     line-height: 1.4;
     /* 长路径标题单行省略，完整信息由弹窗正文提供（例如 diff 的完整路径）。 */
     overflow: hidden;

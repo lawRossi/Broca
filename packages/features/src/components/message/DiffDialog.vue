@@ -117,7 +117,7 @@ watch(
   color: var(--broca-color-fg-muted);
 }
 .broca-diff-dialog__error {
-  color: var(--broca-color-danger, #dc2626);
+  color: var(--broca-color-danger);
 }
 .broca-diff-dialog__body {
   display: flex;
@@ -128,7 +128,7 @@ watch(
 .broca-diff-dialog__path {
   margin: 0;
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -138,13 +138,13 @@ watch(
      local vars below (see the `[data-broca-theme]` rules at the end). */
   --diff-add-bg: rgba(22, 163, 74, 0.16);
   --diff-del-bg: rgba(220, 38, 38, 0.16);
-  --diff-add-accent: var(--broca-color-success, #16a34a);
-  --diff-del-accent: var(--broca-color-danger, #dc2626);
+  --diff-add-accent: var(--broca-color-success);
+  --diff-del-accent: var(--broca-color-danger);
   --diff-head-bg: rgba(0, 0, 0, 0.06);
-  background: var(--broca-color-surface-raised, #f8f9fa);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
-  border-radius: var(--broca-radius-sm, 4px);
-  font-family: var(--broca-font-mono, 'Consolas', 'Courier New', monospace);
+  background: var(--broca-color-surface-raised);
+  border: 1px solid var(--broca-color-border);
+  border-radius: var(--broca-radius-sm);
+  font-family: var(--broca-font-mono);
   font-size: 12px;
   line-height: 1.6;
   max-height: 70vh;
@@ -166,14 +166,14 @@ watch(
   width: 64px;
   flex-shrink: 0;
   text-align: right;
-  color: var(--broca-color-fg-muted, #555);
+  color: var(--broca-color-fg-muted);
   padding-right: 12px;
   user-select: none;
 }
 .broca-diff-dialog__content {
   white-space: pre;
   flex: 1;
-  color: var(--broca-color-fg, #1a1a1a);
+  color: var(--broca-color-fg);
 }
 /* Left accent bar survives the flat-fill look on any surface and makes the
    added/removed lines distinguishable even when the tint reads faintly. */

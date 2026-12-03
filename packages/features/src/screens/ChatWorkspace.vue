@@ -409,12 +409,12 @@ const agentNames = computed<Record<string, string>>(() =>
 }
 .broca-chat-workspace__logo {
   font-weight: 700;
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   color: var(--broca-color-fg);
 }
 /* 会话管理入口（折叠按钮）位于品牌名左侧 */
 .broca-chat-workspace__collapse {
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   line-height: 1;
   padding: 0 var(--broca-space-1);
 }
@@ -439,7 +439,7 @@ const agentNames = computed<Record<string, string>>(() =>
   align-items: center;
   justify-content: center;
   padding: 0 var(--broca-space-1);
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   line-height: 1;
   color: var(--broca-color-fg-muted);
 }
@@ -490,7 +490,7 @@ const agentNames = computed<Record<string, string>>(() =>
   top: 57px;
   bottom: 0;
   z-index: 40;
-  background: var(--broca-color-bg, #f9fafb);
+  background: var(--broca-color-bg);
   border-radius: 0;
   border: none;
   padding: var(--broca-space-3);
@@ -499,7 +499,7 @@ const agentNames = computed<Record<string, string>>(() =>
 .broca-chat-workspace__side :deep(h2) {
   margin: 0 0 var(--broca-space-2);
   font-size: var(--broca-text-sm);
-  font-weight: var(--broca-font-semibold, 600);
+  font-weight: var(--broca-font-semibold);
 }
 .broca-chat-workspace__side :deep(p) {
   margin: 0;
@@ -568,7 +568,7 @@ const agentNames = computed<Record<string, string>>(() =>
 }
 .broca-chat-workspace--flush .broca-chat-workspace__main {
   padding: var(--broca-space-2) var(--broca-space-3);
-  background: var(--broca-color-bg, #f9fafb);
+  background: var(--broca-color-bg);
 }
 
 /* Loading overlay */
@@ -582,9 +582,9 @@ const agentNames = computed<Record<string, string>>(() =>
   justify-content: center;
 }
 .broca-chat-workspace__loading-box {
-  background: var(--broca-color-surface, #fff);
+  background: var(--broca-color-surface);
   padding: var(--broca-space-6);
-  border-radius: var(--broca-radius-lg, 12px);
+  border-radius: var(--broca-radius-lg);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   display: flex;
   align-items: center;
@@ -594,8 +594,8 @@ const agentNames = computed<Record<string, string>>(() =>
 .broca-chat-workspace__spinner {
   width: 2rem;
   height: 2rem;
-  border: 2px solid var(--broca-color-border, #e0e0e0);
-  border-top-color: var(--broca-color-primary, #409eff);
+  border: 2px solid var(--broca-color-border);
+  border-top-color: var(--broca-color-primary);
   border-radius: 50%;
   animation: broca-spin 0.8s linear infinite;
 }
@@ -611,10 +611,10 @@ const agentNames = computed<Record<string, string>>(() =>
   padding: 8px 10px;
   border: 1px solid var(--broca-color-border);
   border-radius: 6px;
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
 }
 .broca-tool-ask__question {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
   margin-bottom: 6px;
 }
@@ -630,7 +630,7 @@ const agentNames = computed<Record<string, string>>(() =>
   display: flex;
   align-items: baseline;
   gap: 4px;
-  font-size: var(--broca-text-xs, 0.8rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-tool-ask__name {
   font-weight: 500;
@@ -647,7 +647,7 @@ const agentNames = computed<Record<string, string>>(() =>
   margin-top: 6px;
   padding-top: 6px;
   border-top: 1px dashed var(--broca-color-border);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-tool-ask__answer-label {
   color: var(--broca-color-fg-muted);
@@ -665,7 +665,7 @@ const agentNames = computed<Record<string, string>>(() =>
   padding: 8px 10px;
   border: 1px solid var(--broca-color-border);
   border-radius: 6px;
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
 }
 .broca-tool-todo__item {
   display: flex;
@@ -677,7 +677,7 @@ const agentNames = computed<Record<string, string>>(() =>
   margin-bottom: 0;
 }
 .broca-tool-todo__name {
-  font-size: var(--broca-text-xs, 0.8rem);
+  font-size: var(--broca-text-xs);
   word-break: break-word;
 }
 .broca-tool-diff {
@@ -689,17 +689,17 @@ const agentNames = computed<Record<string, string>>(() =>
 }
 .broca-tool-diff__line {
   padding: 0 var(--broca-space-2);
-  font-family: var(--broca-font-mono, monospace);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-family: var(--broca-font-mono);
+  font-size: var(--broca-text-xs);
   white-space: pre-wrap;
 }
 .broca-tool-diff__line--added {
   background: rgba(22, 163, 74, 0.16);
-  box-shadow: inset 3px 0 0 var(--broca-color-success, #16a34a);
+  box-shadow: inset 3px 0 0 var(--broca-color-success);
 }
 .broca-tool-diff__line--removed {
   background: rgba(220, 38, 38, 0.16);
-  box-shadow: inset 3px 0 0 var(--broca-color-danger, #dc2626);
+  box-shadow: inset 3px 0 0 var(--broca-color-danger);
 }
 /* Dark surfaces swallow the 16% tint: raise the fill so the two sides stay distinct. */
 :root[data-broca-theme='dark'] .broca-tool-diff__line--added,
@@ -715,11 +715,11 @@ const agentNames = computed<Record<string, string>>(() =>
   padding: 8px;
   max-height: 24rem;
   overflow: auto;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
   white-space: pre-wrap;
   word-break: break-word;
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
   border: 1px solid var(--broca-color-border);
   border-radius: 6px;
 }

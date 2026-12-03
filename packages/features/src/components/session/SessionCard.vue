@@ -362,8 +362,8 @@ function remove(): void {
   cursor: pointer;
 }
 .broca-session-card__edit-action.is-save {
-  border-color: var(--broca-color-success, #22c55e);
-  color: var(--broca-color-success, #22c55e);
+  border-color: var(--broca-color-success);
+  color: var(--broca-color-success);
 }
 .broca-session-card__edit-action:hover {
   filter: brightness(0.95);
@@ -377,7 +377,7 @@ function remove(): void {
   border-radius: var(--broca-radius-sm);
   background: var(--broca-color-surface);
   color: var(--broca-color-fg);
-  font: var(--broca-font-semibold, 600) var(--broca-text-sm) / 1.4 var(--broca-font-sans);
+  font: var(--broca-font-semibold) var(--broca-text-sm) / 1.4 var(--broca-font-sans);
   outline: none;
   box-shadow: var(--broca-focus-ring);
 }
@@ -390,7 +390,7 @@ function remove(): void {
   border: 0;
   background: transparent;
   color: var(--broca-color-fg);
-  font: var(--broca-font-semibold, 600) var(--broca-text-sm) / 1.4 var(--broca-font-sans);
+  font: var(--broca-font-semibold) var(--broca-text-sm) / 1.4 var(--broca-font-sans);
   text-align: left;
   cursor: pointer;
   overflow: hidden;
@@ -445,25 +445,25 @@ function remove(): void {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--broca-color-border, #cbd5e1);
+  background: var(--broca-color-border);
 }
 .broca-session-card__status.is-success .broca-session-card__dot {
-  background: var(--broca-color-success, #22c55e);
+  background: var(--broca-color-success);
 }
 .broca-session-card__status.is-warning .broca-session-card__dot {
-  background: var(--broca-color-warning, #eab308);
+  background: var(--broca-color-warning);
 }
 .broca-session-card__status.is-danger .broca-session-card__dot {
-  background: var(--broca-color-danger, #ef4444);
+  background: var(--broca-color-danger);
 }
 .broca-session-card__status.is-success {
-  color: var(--broca-color-success, #16a34a);
+  color: var(--broca-color-success);
 }
 .broca-session-card__status.is-warning {
-  color: var(--broca-color-warning, #b45309);
+  color: var(--broca-color-warning);
 }
 .broca-session-card__status.is-danger {
-  color: var(--broca-color-danger, #dc2626);
+  color: var(--broca-color-danger);
 }
 .broca-session-card__actions {
   display: flex;

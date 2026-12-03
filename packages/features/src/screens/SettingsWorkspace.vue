@@ -137,7 +137,7 @@ const nav = useScreenNavigation(emit, props.navigation)
 }
 .broca-settings-workspace__title h1 {
   margin: 0;
-  font-size: var(--broca-text-xl, 1.25rem);
+  font-size: var(--broca-text-xl);
   font-weight: 700;
   color: var(--broca-color-fg);
 }

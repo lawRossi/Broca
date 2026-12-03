@@ -219,7 +219,7 @@ defineExpose({ focus })
 }
 .ui-input-number__step:disabled {
   cursor: not-allowed;
-  color: var(--broca-color-fg-subtle);
+  color: var(--broca-color-fg-muted);
 }
 .ui-input-number__vertical {
   display: flex;

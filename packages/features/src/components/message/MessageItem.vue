@@ -497,37 +497,37 @@ function toggleAllDiffLines(): void {
  * rows share the list background and neighbouring messages look like one block. */
 .broca-message {
   padding: 10px 14px;
-  margin-bottom: var(--broca-space-2, 8px);
-  border-radius: var(--broca-radius-md, 8px);
-  background: var(--broca-color-surface, #fff);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
-  border-left: 4px solid var(--broca-color-border, #b0b0b0);
+  margin-bottom: var(--broca-space-2);
+  border-radius: var(--broca-radius-md);
+  background: var(--broca-color-surface);
+  border: 1px solid var(--broca-color-border);
+  border-left: 4px solid var(--broca-color-border);
   /* The card must never grow to its table's content width (the table scrolls instead). */
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  transition: border-color var(--broca-transition-fast, 0.15s ease);
+  transition: border-color var(--broca-transition-fast);
 }
 /* Hover marks the row without stealing the per-kind left accent. */
 .broca-message:hover {
-  border-top-color: var(--broca-color-primary, #007acc);
-  border-right-color: var(--broca-color-primary, #007acc);
-  border-bottom-color: var(--broca-color-primary, #007acc);
+  border-top-color: var(--broca-color-primary);
+  border-right-color: var(--broca-color-primary);
+  border-bottom-color: var(--broca-color-primary);
 }
 /* Per-kind accents mirror the turn card (user grey / agent blue / tool amber / error red). */
 .broca-message--user {
-  background: var(--broca-color-surface-raised, #f6f8fa);
-  border-left-color: var(--broca-color-fg-muted, #8e8e8e);
+  background: var(--broca-color-surface-raised);
+  border-left-color: var(--broca-color-fg-muted);
 }
 .broca-message--agent {
-  border-left-color: var(--broca-color-primary, #5a8fc9);
+  border-left-color: var(--broca-color-primary);
 }
 .broca-message--tool {
-  border-left-color: var(--broca-color-warning, #c9a84c);
+  border-left-color: var(--broca-color-warning);
 }
 .broca-message--error {
-  border-left-color: var(--broca-color-danger, #c95a5a);
-  color: var(--broca-color-danger, #c95a5a);
+  border-left-color: var(--broca-color-danger);
+  color: var(--broca-color-danger);
   text-align: center;
 }
 .broca-message--system {
@@ -538,16 +538,16 @@ function toggleAllDiffLines(): void {
 /* Detail mode only: user rows nudge right, agent rows nudge left, so the direction of a
  * message reads at a glance (the concise timeline is handled by the turn card). */
 .broca-message--user:not(.broca-message--concise) {
-  margin-left: var(--broca-space-2, 8px);
+  margin-left: var(--broca-space-2);
 }
 .broca-message--agent:not(.broca-message--concise) {
-  margin-right: var(--broca-space-2, 8px);
+  margin-right: var(--broca-space-2);
 }
 .broca-message__head {
   display: flex;
   gap: var(--broca-space-2);
   align-items: center;
-  margin-bottom: var(--broca-space-2, 8px);
+  margin-bottom: var(--broca-space-2);
 }
 .broca-message__icon {
   font-size: 1.05rem;
@@ -556,7 +556,7 @@ function toggleAllDiffLines(): void {
   margin-right: auto;
   min-width: 0;
   font-weight: 600;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -573,7 +573,7 @@ function toggleAllDiffLines(): void {
 /* Body text matches 简洁 mode (`--broca-text-sm` = 14px). It used to inherit the 16px
  * page base, which made the same reply look bigger after switching modes. */
 .broca-message__body {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   line-height: 1.6;
 }
 /* Markdown rhythm inside a 14px message body. Global h1–h6 are page-level
@@ -637,9 +637,9 @@ function toggleAllDiffLines(): void {
 }
 .broca-message__body :deep(th),
 .broca-message__body :deep(td) {
-  padding: var(--broca-space-2, 8px) var(--broca-space-3, 12px);
+  padding: var(--broca-space-2) var(--broca-space-3);
   text-align: left;
-  border-bottom: 1px solid var(--broca-color-border, #e0e0e0);
+  border-bottom: 1px solid var(--broca-color-border);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -657,13 +657,13 @@ function toggleAllDiffLines(): void {
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
-    scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+    scrollbar-color: var(--broca-color-border) transparent;
   }
   .broca-message__body :deep(table)::-webkit-scrollbar {
     height: 6px;
   }
   .broca-message__body :deep(table)::-webkit-scrollbar-thumb {
-    background: var(--broca-color-border, #cbd5e1);
+    background: var(--broca-color-border);
     border-radius: 999px;
   }
   .broca-message__body :deep(th),
@@ -680,17 +680,17 @@ function toggleAllDiffLines(): void {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+  scrollbar-color: var(--broca-color-border) transparent;
 }
 .broca-message__body :deep(pre)::-webkit-scrollbar {
   height: 6px;
 }
 .broca-message__body :deep(pre)::-webkit-scrollbar-thumb {
-  background: var(--broca-color-border, #cbd5e1);
+  background: var(--broca-color-border);
   border-radius: 999px;
 }
 .broca-message__body :deep(th) {
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
   color: var(--broca-color-fg);
   font-weight: 600;
 }
@@ -725,12 +725,12 @@ function toggleAllDiffLines(): void {
 .broca-message__reasoning-text {
   margin: 4px 0 0;
   padding: 8px 10px;
-  border-left: 3px solid var(--broca-color-warning, #b89500);
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  border-left: 3px solid var(--broca-color-warning);
+  background: var(--broca-color-surface-raised);
   border-radius: 4px;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
-  color: var(--broca-color-warning, #b89500);
+  color: var(--broca-color-warning);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.5;
@@ -744,7 +744,7 @@ function toggleAllDiffLines(): void {
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   line-height: 1.6;
 }
 .broca-message__user-text--clamped {
@@ -759,7 +759,7 @@ function toggleAllDiffLines(): void {
   left: 0;
   right: 0;
   height: 2em;
-  background: linear-gradient(transparent, var(--broca-color-surface-raised, #fff));
+  background: linear-gradient(transparent, var(--broca-color-surface-raised));
   pointer-events: none;
 }
 .broca-message__user-files {
@@ -780,7 +780,7 @@ function toggleAllDiffLines(): void {
   transition: background 0.2s ease;
 }
 .broca-message__file-card:hover {
-  background: var(--broca-color-surface-raised, #f3f4f6);
+  background: var(--broca-color-surface-raised);
 }
 .broca-message__file-icon {
   font-size: 1.4rem;
@@ -792,8 +792,8 @@ function toggleAllDiffLines(): void {
   flex-shrink: 0;
   object-fit: cover;
   border-radius: 6px;
-  border: 1px solid var(--broca-color-border, #e0e0e0);
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  border: 1px solid var(--broca-color-border);
+  background: var(--broca-color-surface-raised);
   cursor: zoom-in;
 }
 .broca-message__file-info {
@@ -801,7 +801,7 @@ function toggleAllDiffLines(): void {
   min-width: 0;
 }
 .broca-message__file-name {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -826,7 +826,7 @@ function toggleAllDiffLines(): void {
 .broca-message__tool-path {
   font-size: var(--broca-text-xs);
   overflow-wrap: anywhere;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
 }
 .broca-message__tool-section {
   margin-top: var(--broca-space-1);
@@ -838,11 +838,11 @@ function toggleAllDiffLines(): void {
   max-height: 24rem;
   margin: 4px 0 0;
   padding: 8px;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
   white-space: pre-wrap;
   word-break: break-word;
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
   border: 1px solid var(--broca-color-border);
   border-radius: 6px;
 }
@@ -860,17 +860,17 @@ function toggleAllDiffLines(): void {
 }
 .broca-message__diff-line {
   padding: 0 var(--broca-space-2);
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   font-size: var(--broca-text-xs);
   white-space: pre-wrap;
 }
 .broca-message__diff-line--added {
   background: rgba(22, 163, 74, 0.16);
-  box-shadow: inset 3px 0 0 var(--broca-color-success, #16a34a);
+  box-shadow: inset 3px 0 0 var(--broca-color-success);
 }
 .broca-message__diff-line--removed {
   background: rgba(220, 38, 38, 0.16);
-  box-shadow: inset 3px 0 0 var(--broca-color-danger, #dc2626);
+  box-shadow: inset 3px 0 0 var(--broca-color-danger);
 }
 /* Dark surfaces swallow the 16% tint: raise the fill so the two sides stay distinct. */
 :root[data-broca-theme='dark'] .broca-message__diff-line--added,
@@ -884,16 +884,16 @@ function toggleAllDiffLines(): void {
 
 /* error */
 .broca-message__error--warning {
-  color: var(--broca-color-warning, #b89500);
+  color: var(--broca-color-warning);
 }
 .broca-message__error--critical {
-  color: var(--broca-color-danger, #c95a5a);
+  color: var(--broca-color-danger);
 }
 .broca-message__error-text {
   margin: 0;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   line-height: 1.6;
 }
 .broca-message__recovery-hint {

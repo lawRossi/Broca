@@ -224,7 +224,7 @@ function openResult(execution: JobExecution): void {
   flex-direction: column;
   align-items: center;
   gap: var(--broca-space-2);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
 }
 .broca-job-detail__state p {
@@ -237,7 +237,7 @@ function openResult(execution: JobExecution): void {
   gap: var(--broca-space-3);
   padding: var(--broca-space-4);
   background: var(--broca-color-surface-raised);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 .broca-job-detail__head {
   display: flex;
@@ -252,7 +252,7 @@ function openResult(execution: JobExecution): void {
 }
 .broca-job-detail__head-text h2 {
   margin: 0 0 var(--broca-space-2);
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
@@ -268,7 +268,7 @@ function openResult(execution: JobExecution): void {
   gap: var(--broca-space-1);
 }
 .broca-job-detail__label {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   font-weight: 500;
   color: var(--broca-color-fg-muted);
 }
@@ -276,17 +276,17 @@ function openResult(execution: JobExecution): void {
   display: block;
   padding: var(--broca-space-2);
   background: var(--broca-color-surface);
-  border-radius: var(--broca-radius-md, 6px);
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
-  font-size: var(--broca-text-xs, 0.75rem);
+  border-radius: var(--broca-radius-md);
+  font-family: var(--broca-font-mono);
+  font-size: var(--broca-text-xs);
   overflow-wrap: anywhere;
 }
 .broca-job-detail__box {
   padding: var(--broca-space-2);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 6px);
-  font-size: var(--broca-text-xs, 0.75rem);
+  border-radius: var(--broca-radius-md);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   overflow-wrap: anywhere;
 }
@@ -297,8 +297,8 @@ function openResult(execution: JobExecution): void {
   padding: var(--broca-space-3);
   background: #1f2937;
   color: #e5e7eb;
-  border-radius: var(--broca-radius-md, 6px);
-  font-size: var(--broca-text-xs, 0.75rem);
+  border-radius: var(--broca-radius-md);
+  font-size: var(--broca-text-xs);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -308,7 +308,7 @@ function openResult(execution: JobExecution): void {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--broca-space-2);
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-job-detail__grid dt {
   color: var(--broca-color-fg-muted);
@@ -319,7 +319,7 @@ function openResult(execution: JobExecution): void {
   overflow-wrap: anywhere;
 }
 .broca-job-detail__grid dd.is-upcoming {
-  color: var(--broca-color-warning, #d97706);
+  color: var(--broca-color-warning);
   font-weight: 600;
 }
 
@@ -346,7 +346,7 @@ function openResult(execution: JobExecution): void {
 }
 .broca-job-detail__section-head h3 {
   margin: 0;
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 600;
 }
 .broca-job-detail__empty {
@@ -359,7 +359,7 @@ function openResult(execution: JobExecution): void {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   overflow: hidden;
 }
 .broca-job-detail__exec {
@@ -368,7 +368,7 @@ function openResult(execution: JobExecution): void {
   align-items: center;
   gap: var(--broca-space-2);
   padding: var(--broca-space-2) var(--broca-space-3);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-job-detail__exec + .broca-job-detail__exec {
   border-top: 1px solid var(--broca-color-border);
@@ -378,7 +378,7 @@ function openResult(execution: JobExecution): void {
 }
 .broca-job-detail__exec-time {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-job-detail__exec-result {
   overflow: hidden;
@@ -394,8 +394,8 @@ function openResult(execution: JobExecution): void {
   padding: var(--broca-space-4);
   background: #1f2937;
   color: #e5e7eb;
-  border-radius: var(--broca-radius-md, 8px);
-  font-size: var(--broca-text-sm, 0.875rem);
+  border-radius: var(--broca-radius-md);
+  font-size: var(--broca-text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

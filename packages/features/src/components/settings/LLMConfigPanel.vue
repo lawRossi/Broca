@@ -1182,7 +1182,7 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-3);
 }
 .broca-llm__status-item {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   display: inline-flex;
   align-items: center;
@@ -1198,7 +1198,7 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-2);
 }
 .broca-llm__count {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-fg-muted);
 }
 
@@ -1207,7 +1207,7 @@ async function resetForm(): Promise<void> {
   flex-direction: column;
   align-items: center;
   gap: var(--broca-space-1);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
 }
 .broca-llm__empty p {
@@ -1218,12 +1218,12 @@ async function resetForm(): Promise<void> {
 }
 .broca-llm__hint {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-llm__error {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-danger);
 }
 
@@ -1235,19 +1235,19 @@ async function resetForm(): Promise<void> {
   padding: var(--broca-space-3) var(--broca-space-4);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 .broca-llm__default-field {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-1);
   width: 12.5rem;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-llm__default-hint {
   flex: 1 1 16rem;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 
@@ -1259,7 +1259,7 @@ async function resetForm(): Promise<void> {
 .broca-llm__provider {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   overflow: hidden;
 }
 .broca-llm__provider-head {
@@ -1279,7 +1279,7 @@ async function resetForm(): Promise<void> {
   background: transparent;
   padding: 0;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 600;
   cursor: pointer;
   text-align: left;
@@ -1301,7 +1301,7 @@ async function resetForm(): Promise<void> {
 
 .broca-llm__provider-caret {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-llm__grid2 {
   display: grid;
@@ -1318,7 +1318,7 @@ async function resetForm(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-1);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 
@@ -1337,7 +1337,7 @@ async function resetForm(): Promise<void> {
   display: inline-flex;
   align-items: center;
   gap: var(--broca-space-2);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
   color: var(--broca-color-fg);
 }
@@ -1349,14 +1349,14 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-2);
 }
 .broca-llm__models-title {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
 }
 .broca-llm__models-empty {
   padding: var(--broca-space-4) 0;
   text-align: center;
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 
 .broca-llm__table-wrap {
@@ -1367,7 +1367,7 @@ async function resetForm(): Promise<void> {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
 }
 .broca-llm__tr {
   display: grid;
@@ -1377,7 +1377,7 @@ async function resetForm(): Promise<void> {
   padding: var(--broca-space-2);
 }
 .broca-llm__tr--head {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   font-weight: 600;
   color: var(--broca-color-fg-muted);
   background: var(--broca-color-surface-raised);
@@ -1402,7 +1402,7 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-1);
 }
 .broca-llm__modality-label {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-llm__params {
   display: flex;
@@ -1424,7 +1424,7 @@ async function resetForm(): Promise<void> {
   min-width: 0;
 }
 .broca-llm__json :deep(textarea) {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 12px;
   line-height: 1.5;
 }

@@ -420,7 +420,7 @@ function openChild(taskId: string): void {
   flex-direction: column;
   align-items: center;
   gap: var(--broca-space-2);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
 }
 .broca-task-detail__state p {
@@ -433,7 +433,7 @@ function openChild(taskId: string): void {
   gap: var(--broca-space-3);
   padding: var(--broca-space-4);
   background: var(--broca-color-surface-raised);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 .broca-task-detail__head {
   display: flex;
@@ -446,13 +446,13 @@ function openChild(taskId: string): void {
 }
 .broca-task-detail__head-text h2 {
   margin: 0;
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 700;
   overflow-wrap: anywhere;
 }
 .broca-task-detail__desc {
   margin: var(--broca-space-1) 0 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   overflow-wrap: anywhere;
 }
@@ -483,7 +483,7 @@ function openChild(taskId: string): void {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--broca-space-2);
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-task-detail__meta dt {
   color: var(--broca-color-fg-muted);
@@ -512,14 +512,14 @@ function openChild(taskId: string): void {
   gap: var(--broca-space-2);
   padding: var(--broca-space-3);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 .broca-task-detail__section h3 {
   display: flex;
   align-items: center;
   gap: var(--broca-space-1);
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 600;
 }
 .broca-task-detail__section-head {
@@ -529,7 +529,7 @@ function openChild(taskId: string): void {
   gap: var(--broca-space-2);
 }
 .broca-task-detail__text {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-fg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -539,7 +539,7 @@ function openChild(taskId: string): void {
   padding: var(--broca-space-4) 0;
   text-align: center;
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 
 .broca-task-detail__criteria {
@@ -554,8 +554,8 @@ function openChild(taskId: string): void {
   display: flex;
   align-items: flex-start;
   gap: var(--broca-space-2);
-  font-size: var(--broca-text-sm, 0.875rem);
-  color: var(--broca-color-success, #16a34a);
+  font-size: var(--broca-text-sm);
+  color: var(--broca-color-success);
 }
 .broca-task-detail__criteria li span {
   color: var(--broca-color-fg);
@@ -564,7 +564,7 @@ function openChild(taskId: string): void {
 
 .broca-task-detail__link {
   display: block;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -575,7 +575,7 @@ function openChild(taskId: string): void {
   text-decoration: underline;
 }
 .broca-task-detail__dep {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   overflow-wrap: anywhere;
 }
 
@@ -586,7 +586,7 @@ function openChild(taskId: string): void {
   gap: var(--broca-space-2);
   padding: var(--broca-space-2) var(--broca-space-3);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   cursor: pointer;
 }
 .broca-task-detail__child:hover {
@@ -596,14 +596,14 @@ function openChild(taskId: string): void {
   min-width: 0;
 }
 .broca-task-detail__child-name {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .broca-task-detail__child-desc {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -636,16 +636,16 @@ function openChild(taskId: string): void {
   margin-bottom: var(--broca-space-1);
 }
 .broca-task-detail__comment-author {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
 }
 .broca-task-detail__comment-time {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-task-detail__comment p {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

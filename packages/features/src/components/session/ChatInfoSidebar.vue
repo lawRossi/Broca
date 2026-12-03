@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { Session } from '@broca/protocol'
 import { usePlatform } from '@broca/protocol'
+import { UiPanel } from '@broca/ui'
 import { useChatStore } from '../../stores/chat'
 import ExtensionSlot from '../../extensions/ExtensionSlot.vue'
 
@@ -182,55 +183,49 @@ onUnmounted(stopPolling)
   <aside class="broca-chat-info" data-testid="chat-info-sidebar">
     <div class="broca-chat-info__content">
       <!-- Session Info -->
-      <section class="broca-chat-info__panel">
-        <div class="broca-chat-info__panel-title" data-testid="panel-title-session-info">Session Info</div>
-        <div class="broca-chat-info__panel-body">
-          <div class="broca-chat-info__field">
-            <span class="broca-chat-info__label">Session ID</span>
-            <div class="broca-chat-info__value-group">
-              <span class="broca-chat-info__mono" :title="effectiveSessionId">{{
-                effectiveSessionId || '未设置'
-              }}</span>
-              <button
-                class="broca-chat-info__copy"
-                :class="{ 'is-copied': idCopied }"
-                :title="idCopied ? '已复制' : '复制 Session ID'"
-                @click="copyText(effectiveSessionId || '', 'id')"
-              >
-                {{ idCopied ? '✓' : '📋' }}
-              </button>
-            </div>
+      <UiPanel title="Session Info" :title-attrs="{ 'data-testid': 'panel-title-session-info' }">
+        <div class="broca-chat-info__field">
+          <span class="broca-chat-info__label">Session ID</span>
+          <div class="broca-chat-info__value-group">
+            <span class="broca-chat-info__mono" :title="effectiveSessionId">{{ effectiveSessionId || '未设置' }}</span>
+            <button
+              class="broca-chat-info__copy"
+              :class="{ 'is-copied': idCopied }"
+              :title="idCopied ? '已复制' : '复制 Session ID'"
+              @click="copyText(effectiveSessionId || '', 'id')"
+            >
+              {{ idCopied ? '✓' : '📋' }}
+            </button>
           </div>
-          <div class="broca-chat-info__field">
-            <span class="broca-chat-info__label">Workspace</span>
-            <div class="broca-chat-info__value-group">
-              <span class="broca-chat-info__mono" :title="workspace">{{ workspace || '未设置' }}</span>
-              <button
-                v-if="workspace"
-                class="broca-chat-info__copy"
-                :class="{ 'is-copied': wsCopied }"
-                :title="wsCopied ? '已复制' : '复制 Workspace'"
-                @click="copyText(workspace, 'ws')"
-              >
-                {{ wsCopied ? '✓' : '📋' }}
-              </button>
-            </div>
-          </div>
-          <button class="broca-chat-info__nav" data-testid="info-tasks" @click="emit('navigate', 'tasks')">
-            <span>Agent Task</span>
-            <span class="broca-chat-info__badge">{{ countsLoading ? '…' : taskCount }}</span>
-          </button>
-          <button class="broca-chat-info__nav" data-testid="info-jobs" @click="emit('navigate', 'jobs')">
-            <span>后台Job</span>
-            <span class="broca-chat-info__badge">{{ countsLoading ? '…' : jobCount }}</span>
-          </button>
         </div>
-      </section>
+        <div class="broca-chat-info__field">
+          <span class="broca-chat-info__label">Workspace</span>
+          <div class="broca-chat-info__value-group">
+            <span class="broca-chat-info__mono" :title="workspace">{{ workspace || '未设置' }}</span>
+            <button
+              v-if="workspace"
+              class="broca-chat-info__copy"
+              :class="{ 'is-copied': wsCopied }"
+              :title="wsCopied ? '已复制' : '复制 Workspace'"
+              @click="copyText(workspace, 'ws')"
+            >
+              {{ wsCopied ? '✓' : '📋' }}
+            </button>
+          </div>
+        </div>
+        <button class="broca-chat-info__nav" data-testid="info-tasks" @click="emit('navigate', 'tasks')">
+          <span>Agent Task</span>
+          <span class="broca-chat-info__badge">{{ countsLoading ? '…' : taskCount }}</span>
+        </button>
+        <button class="broca-chat-info__nav" data-testid="info-jobs" @click="emit('navigate', 'jobs')">
+          <span>后台Job</span>
+          <span class="broca-chat-info__badge">{{ countsLoading ? '…' : jobCount }}</span>
+        </button>
+      </UiPanel>
 
       <!-- Runner Status -->
-      <section class="broca-chat-info__panel">
-        <div class="broca-chat-info__panel-title" data-testid="panel-title-runner-status">
-          <span>Runner Status</span>
+      <UiPanel title="Runner Status" :title-attrs="{ 'data-testid': 'panel-title-runner-status' }">
+        <template #actions>
           <button
             class="broca-chat-info__refresh"
             data-testid="info-refresh"
@@ -240,54 +235,52 @@ onUnmounted(stopPolling)
           >
             🔄
           </button>
+        </template>
+        <div class="broca-chat-info__row">
+          <span class="broca-chat-info__label">状态</span>
+          <span class="broca-chat-info__status" :class="`is-${runnerCfg.cls}`">{{ runnerCfg.label }}</span>
         </div>
-        <div class="broca-chat-info__panel-body">
-          <div class="broca-chat-info__row">
-            <span class="broca-chat-info__label">状态</span>
-            <span class="broca-chat-info__status" :class="`is-${runnerCfg.cls}`">{{ runnerCfg.label }}</span>
-          </div>
-          <div class="broca-chat-info__row">
-            <span class="broca-chat-info__label">PID</span
-            ><span class="broca-chat-info__value mono">{{ runnerInfo?.pid || '-' }}</span>
-          </div>
-          <div class="broca-chat-info__row">
-            <span class="broca-chat-info__label">运行时长</span
-            ><span class="broca-chat-info__value">{{ uptimeText }}</span>
-          </div>
-          <div class="broca-chat-info__row">
-            <span class="broca-chat-info__label">CPU</span><span class="broca-chat-info__value">{{ cpuText }}</span>
-          </div>
-          <div class="broca-chat-info__row">
-            <span class="broca-chat-info__label">内存</span><span class="broca-chat-info__value">{{ memoryText }}</span>
-          </div>
-          <div class="broca-chat-info__runner-actions">
-            <button
-              v-if="runnerInfo?.status === 'alive'"
-              class="broca-chat-info__action-btn is-danger"
-              :disabled="actionLoading"
-              @click="chat?.stopRunner()"
-            >
-              {{ stopping ? '处理中...' : '停止进程' }}
-            </button>
-            <button
-              v-else-if="runnerInfo?.status === 'error'"
-              class="broca-chat-info__action-btn is-danger"
-              :disabled="actionLoading"
-              @click="chat?.restartRunner()"
-            >
-              {{ restarting ? '处理中...' : '重启进程' }}
-            </button>
-            <button
-              v-else-if="runnerInfo && runnerInfo.status !== 'starting' && runnerInfo.status !== 'shutting_down'"
-              class="broca-chat-info__action-btn is-primary"
-              :disabled="actionLoading"
-              @click="chat?.restartRunner()"
-            >
-              {{ restarting ? '处理中...' : '启动进程' }}
-            </button>
-          </div>
+        <div class="broca-chat-info__row">
+          <span class="broca-chat-info__label">PID</span
+          ><span class="broca-chat-info__value mono">{{ runnerInfo?.pid || '-' }}</span>
         </div>
-      </section>
+        <div class="broca-chat-info__row">
+          <span class="broca-chat-info__label">运行时长</span
+          ><span class="broca-chat-info__value">{{ uptimeText }}</span>
+        </div>
+        <div class="broca-chat-info__row">
+          <span class="broca-chat-info__label">CPU</span><span class="broca-chat-info__value">{{ cpuText }}</span>
+        </div>
+        <div class="broca-chat-info__row">
+          <span class="broca-chat-info__label">内存</span><span class="broca-chat-info__value">{{ memoryText }}</span>
+        </div>
+        <div class="broca-chat-info__runner-actions">
+          <button
+            v-if="runnerInfo?.status === 'alive'"
+            class="broca-chat-info__action-btn is-danger"
+            :disabled="actionLoading"
+            @click="chat?.stopRunner()"
+          >
+            {{ stopping ? '处理中...' : '停止进程' }}
+          </button>
+          <button
+            v-else-if="runnerInfo?.status === 'error'"
+            class="broca-chat-info__action-btn is-danger"
+            :disabled="actionLoading"
+            @click="chat?.restartRunner()"
+          >
+            {{ restarting ? '处理中...' : '重启进程' }}
+          </button>
+          <button
+            v-else-if="runnerInfo && runnerInfo.status !== 'starting' && runnerInfo.status !== 'shutting_down'"
+            class="broca-chat-info__action-btn is-primary"
+            :disabled="actionLoading"
+            @click="chat?.restartRunner()"
+          >
+            {{ restarting ? '处理中...' : '启动进程' }}
+          </button>
+        </div>
+      </UiPanel>
 
       <!-- 右侧栏面板扩展点（`right` 槽）。
            「消息统计」卡片已整体迁入 `@broca/ext-message-stats`：本文件只保留这个渲染位，
@@ -324,44 +317,23 @@ onUnmounted(stopPolling)
   gap: 8px;
 }
 
-/* ===== Panels ===== */
-.broca-chat-info__panel {
-  background: var(--broca-color-surface, #fff);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.broca-chat-info__panel-title {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--broca-color-fg, #1f2937);
-  border-bottom: 1px solid var(--broca-color-border, #e0e0e0);
-  background: var(--broca-color-surface-raised, #f5f7fa);
-}
-.broca-chat-info__panel-body {
-  padding: 8px 10px;
-}
-
-/* `min-height: 0` 是必须的：Web 端 web-base.css 里 `:where([data-broca-ui]) button` 会给
- * 每个 button 兜底 `min-height: var(--broca-touch-min, 44px)`（Web 主题是 44px），
- * 于是「Runner Status」这一栏的标题（含刷新按钮）被撑到 44px，而其它只有文字的
- * 标题只有 ~34px，卡片头高低不齐。图标按钮本来就该小，这里显式取消这个下限并
- * 给一个确定的 18px 盒子，让所有 `.broca-chat-info__panel-title` 高度一致。 */
+/* ===== 面板形态 =====
+ * 面板的底色/边框/圆角/标题栏/分隔线/间距**不再在这里声明** —— 全部由 `@broca/ui`
+ * 的 `UiPanel` 通过 `--broca-panel-*` 提供（14 字段契约由
+ * `smoke.spec.ts::smoke: ui-panel consumes panel tokens` 在真实浏览器里钉住）。
+ * 本文件只保留 `.broca-chat-info__*` 自己的差异化内容样式。
+ *
+ * `min-height` 也不再需要：`UiPanel` 给 `#actions` 里的 button 兜底
+ * `min-height: var(--broca-panel-actions-height)`（18px），抵消 Web 的 44px 触控下限，
+ * 标题栏因此天然同高（I04）。 */
 .broca-chat-info__refresh {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 18px;
-  min-height: 0;
   min-width: 0;
   background: none;
   border: none;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   cursor: pointer;
   font-size: 12px;
   padding: 0 4px;
@@ -369,8 +341,8 @@ onUnmounted(stopPolling)
   line-height: 1;
 }
 .broca-chat-info__refresh:hover {
-  background: var(--broca-color-surface, #fff);
-  color: var(--broca-color-fg, #1f2937);
+  background: var(--broca-color-surface);
+  color: var(--broca-color-fg);
 }
 .broca-chat-info__refresh:disabled {
   opacity: 0.5;
@@ -386,14 +358,14 @@ onUnmounted(stopPolling)
   font-size: 12px;
 }
 .broca-chat-info__label {
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
 }
 .broca-chat-info__value {
-  color: var(--broca-color-fg, #1f2937);
+  color: var(--broca-color-fg);
   font-weight: 500;
 }
 .broca-chat-info__value.mono {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
   max-width: 140px;
   overflow: hidden;
@@ -417,9 +389,9 @@ onUnmounted(stopPolling)
 .broca-chat-info__mono {
   flex: 1;
   min-width: 0;
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
-  color: var(--broca-color-fg, #1f2937);
+  color: var(--broca-color-fg);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -429,9 +401,9 @@ onUnmounted(stopPolling)
 .broca-chat-info__copy {
   flex-shrink: 0;
   background: none;
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  border: 1px solid var(--broca-color-border);
   border-radius: 3px;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   cursor: pointer;
   font-size: 11px;
   padding: 0 3px;
@@ -442,7 +414,7 @@ onUnmounted(stopPolling)
 }
 .broca-chat-info__copy:hover {
   opacity: 1;
-  background: var(--broca-color-surface-raised, #f5f7fa);
+  background: var(--broca-color-surface-raised);
 }
 .broca-chat-info__copy.is-copied {
   opacity: 1;
@@ -459,21 +431,21 @@ onUnmounted(stopPolling)
   width: 100%;
   padding: 8px 10px;
   margin-top: 6px;
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  border: 1px solid var(--broca-color-border);
   border-radius: 6px;
-  background: var(--broca-color-surface, #fff);
-  color: var(--broca-color-fg, #1f2937);
+  background: var(--broca-color-surface);
+  color: var(--broca-color-fg);
   font-size: 12px;
   cursor: pointer;
   transition: background 0.15s;
 }
 .broca-chat-info__nav:hover {
-  background: var(--broca-color-surface-raised, #f5f7fa);
-  border-color: var(--broca-color-primary, #3b82f6);
+  background: var(--broca-color-surface-raised);
+  border-color: var(--broca-color-primary);
 }
 .broca-chat-info__badge {
   margin-left: auto;
-  background: var(--broca-color-primary, #3b82f6);
+  background: var(--broca-color-primary);
   color: #fff;
   font-size: 10px;
   font-weight: 600;
@@ -496,26 +468,26 @@ onUnmounted(stopPolling)
 }
 .broca-chat-info__status.is-alive {
   background: rgba(34, 197, 94, 0.15);
-  color: var(--broca-color-success, #22c55e);
+  color: var(--broca-color-success);
 }
 .broca-chat-info__status.is-starting {
   background: rgba(234, 179, 8, 0.15);
-  color: var(--broca-color-warning, #eab308);
+  color: var(--broca-color-warning);
 }
 .broca-chat-info__status.is-error {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--broca-color-danger, #ef4444);
+  color: var(--broca-color-danger);
 }
 .broca-chat-info__status.is-dead {
   background: rgba(156, 163, 175, 0.15);
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
 }
 
 /* Runner action buttons */
 .broca-chat-info__runner-actions {
   padding-top: 6px;
   margin-top: 4px;
-  border-top: 1px solid var(--broca-color-border, #e0e0e0);
+  border-top: 1px solid var(--broca-color-border);
 }
 /* `min-height: 0`：同 refresh，避免全局触控下限把 11px 的小按钮撑到 44px。 */
 .broca-chat-info__action-btn {
@@ -533,14 +505,14 @@ onUnmounted(stopPolling)
 }
 .broca-chat-info__action-btn.is-danger {
   background: rgba(239, 68, 68, 0.15);
-  color: var(--broca-color-danger, #ef4444);
+  color: var(--broca-color-danger);
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
 .broca-chat-info__action-btn.is-danger:hover {
   background: rgba(239, 68, 68, 0.25);
 }
 .broca-chat-info__action-btn.is-primary {
-  background: var(--broca-color-primary, #3b82f6);
+  background: var(--broca-color-primary);
   color: #fff;
 }
 .broca-chat-info__action-btn.is-primary:hover {

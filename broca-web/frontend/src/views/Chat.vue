@@ -432,7 +432,7 @@ const { removeSession } = useSessionDeletion({
 
 <style scoped>
 .broca-web-chat {
-  background: var(--broca-color-bg, #f9fafb);
+  background: var(--broca-color-bg);
 }
 .broca-web-chat__banner {
   display: flex;

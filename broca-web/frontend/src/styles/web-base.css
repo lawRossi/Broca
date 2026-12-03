@@ -38,9 +38,9 @@ html:where([data-broca-ui]) {
 :where([data-broca-ui]) body {
   min-height: 100dvh;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  font-family: var(--broca-font-sans, sans-serif);
-  color: var(--broca-color-fg, #334155);
-  background: var(--broca-color-bg, #f8fafc);
+  font-family: var(--broca-font-sans);
+  color: var(--broca-color-fg);
+  background: var(--broca-color-bg);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -52,7 +52,7 @@ html:where([data-broca-ui]) {
   font: inherit;
   /* iOS Safari zooms inputs whose font-size is below 16px. */
   font-size: max(16px, 1rem);
-  min-height: var(--broca-touch-min, 44px);
+  min-height: var(--broca-touch-min);
 }
 
 :where([data-broca-ui]) button {
@@ -65,11 +65,11 @@ html:where([data-broca-ui]) {
 }
 
 :where([data-broca-ui]) a {
-  color: var(--broca-color-primary-strong, #0369a1);
+  color: var(--broca-color-primary-strong);
 }
 
 :where([data-broca-ui]) :focus-visible {
-  outline: var(--broca-focus-ring, 0 0 0 2px var(--broca-color-surface), 0 0 0 4px var(--broca-color-focus));
+  outline: var(--broca-focus-ring);
 }
 
 :where([data-broca-ui]) [hidden] {

@@ -1,0 +1,7 @@
+/* 外部扩展的差异化样式：只覆盖**自己容器**上的组件级 token。
+ * `--broca-panel-*` 由 `UiPanel` 消费，自定义属性沿 DOM 继承下来，所以这几行
+ * 既不需要 fork 核心、也不会泄漏到内置面板（兄弟容器不在这棵子树里）。 */
+.panel-ext-root {
+  --broca-panel-bg: #ff0000;
+  --broca-panel-radius: 2px;
+}

@@ -386,7 +386,7 @@ function applyAssignee(): void {
   gap: var(--broca-space-4);
   max-width: 80rem;
   margin-inline: auto;
-  padding-bottom: var(--broca-space-10, 2.5rem);
+  padding-bottom: var(--broca-space-10);
 }
 .broca-tasks__header {
   display: flex;
@@ -405,7 +405,7 @@ function applyAssignee(): void {
 }
 .broca-tasks__title h1 {
   margin: 0;
-  font-size: var(--broca-text-xl, 1.25rem);
+  font-size: var(--broca-text-xl);
   font-weight: 700;
   color: var(--broca-color-fg);
 }
@@ -416,7 +416,7 @@ function applyAssignee(): void {
 }
 .broca-tasks__count {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 
 .broca-tasks__filters {
@@ -427,8 +427,8 @@ function applyAssignee(): void {
   padding: var(--broca-space-3) var(--broca-space-4);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
-  box-shadow: var(--broca-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.04));
+  border-radius: var(--broca-radius-lg);
+  box-shadow: var(--broca-shadow-sm);
 }
 .broca-tasks__search,
 .broca-tasks__assignee {
@@ -467,7 +467,7 @@ function applyAssignee(): void {
   padding: var(--broca-space-4) var(--broca-space-4) var(--broca-space-3);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 12px);
+  border-radius: var(--broca-radius-lg);
   cursor: pointer;
   transition:
     box-shadow 0.2s ease,
@@ -476,12 +476,12 @@ function applyAssignee(): void {
 }
 .broca-tasks__card:hover {
   transform: translateY(-1px);
-  box-shadow: var(--broca-shadow-md, 0 8px 20px rgba(0, 0, 0, 0.08));
+  box-shadow: var(--broca-shadow-md);
 }
 .broca-tasks__card.is-selected {
   border-color: var(--broca-color-primary);
-  background: var(--broca-color-primary-soft, rgba(14, 165, 233, 0.06));
-  box-shadow: 0 0 0 2px var(--broca-color-primary-soft, rgba(14, 165, 233, 0.25));
+  background: var(--broca-color-primary-soft);
+  box-shadow: 0 0 0 2px var(--broca-color-primary-soft);
 }
 .broca-tasks__side {
   display: flex;
@@ -525,7 +525,7 @@ function applyAssignee(): void {
   padding: 0;
   text-align: left;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   font-weight: 600;
   cursor: pointer;
 }
@@ -546,13 +546,13 @@ function applyAssignee(): void {
   border-radius: 999px;
   background: #fee2e2;
   color: #b91c1c;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   font-weight: 500;
 }
 .broca-tasks__desc {
   margin: 0;
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   line-height: 1.6;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -573,7 +573,7 @@ function applyAssignee(): void {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--broca-space-3);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-tasks__info-item {
@@ -589,7 +589,7 @@ function applyAssignee(): void {
   width: 1.5rem;
   height: 1.5rem;
   border-radius: 50%;
-  background: var(--broca-color-primary-soft, rgba(14, 165, 233, 0.14));
+  background: var(--broca-color-primary-soft);
   color: var(--broca-color-primary);
 }
 .broca-tasks__avatar--link {
@@ -599,10 +599,10 @@ function applyAssignee(): void {
 .broca-tasks__avatar--child {
   background: #dcfce7;
   color: #15803d;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-tasks__time {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   font-weight: 500;
 }
@@ -633,7 +633,7 @@ function applyAssignee(): void {
   align-items: center;
   justify-content: center;
   gap: var(--broca-space-1);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
   text-align: center;
 }
@@ -650,13 +650,13 @@ function applyAssignee(): void {
 }
 .broca-tasks__empty-title {
   margin: 0;
-  font-size: var(--broca-text-lg, 1.125rem);
+  font-size: var(--broca-text-lg);
   font-weight: 600;
   color: var(--broca-color-fg);
 }
 .broca-tasks__state-hint {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-tasks__empty-action {
   margin-top: var(--broca-space-3);
@@ -665,7 +665,7 @@ function applyAssignee(): void {
 .broca-tasks__pagination {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 
 .broca-tasks__bulk {
@@ -679,11 +679,11 @@ function applyAssignee(): void {
   gap: var(--broca-space-3);
   max-width: 90vw;
   padding: var(--broca-space-2) var(--broca-space-4);
-  border-radius: var(--broca-radius-lg, 12px);
+  border-radius: var(--broca-radius-lg);
   background: var(--broca-color-primary);
-  color: var(--broca-color-primary-contrast, #fff);
-  box-shadow: var(--broca-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.2));
-  font-size: var(--broca-text-sm, 0.875rem);
+  color: var(--broca-color-primary-contrast);
+  box-shadow: var(--broca-shadow-lg);
+  font-size: var(--broca-text-sm);
 }
 .broca-tasks__bulk :deep(.ui-checkbox) {
   color: inherit;
@@ -693,7 +693,7 @@ function applyAssignee(): void {
 }
 .broca-tasks__bulk-hint {
   opacity: 0.75;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 
 @media (max-width: 768px) {
@@ -721,7 +721,7 @@ function applyAssignee(): void {
     width: auto;
   }
   .broca-tasks__name {
-    font-size: var(--broca-text-base, 1rem);
+    font-size: var(--broca-text-base);
   }
   .broca-tasks__card {
     padding: var(--broca-space-3);

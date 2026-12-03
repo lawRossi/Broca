@@ -131,7 +131,7 @@
 | 对话页框选截图（`Ctrl/Cmd+Shift+X`） | `@broca/features` 的 `components/screenshot/` | 同上 | `extensions/screenshot/`（`loading: builtin`，贡献 `root` 遮罩 + 快捷键；`requires: ["clipboard", "screenCapture"]`） |
 | 消息搜索弹窗（头部 🔍） | `packages/features/src/components/ChatSearchDialog.vue` + `ChatWorkspace` 里的按钮 | `@broca/features` 共享弹窗 | `extensions/message-search/`（贡献 `dialogs` 槽 + `header-actions` 的 🔍 + `chatAction('search')`；后端 `/api/session/{id}/messages/search`） |
 | 文件浏览/预览页（`/files`） | `broca-web/frontend/src/views/Files.vue` → `packages/features/src/screens/FilesScreen.vue` | 同上 | `extensions/file-preview/`（贡献 `screen('files')` + `header-actions` 的 📂；后端 `/api/files/{info,preview,edit}`） |
-| 右侧栏消息统计卡片 | `packages/features/src/components/session/ChatInfoSidebar.vue` 的「Message Statistics」面板 | 同上 | `extensions/message-stats/`（贡献 `right` 槽；后端 `GET /api/session/{id}/stats` 也在扩展的 `backend/extension.py` 里，核心 session router 不再拥有 `/stats`） |
+| 右侧栏消息统计卡片 | `packages/features/src/components/session/ChatInfoSidebar.vue` 的「Message Statistics」面板 | 同上 | `extensions/message-stats/`（贡献 `right` 槽；后端 `GET /api/session/{id}/stats` 也在扩展的 `backend/extension.py` 里，核心 session router 不再拥有 `/stats`）。**面板形态（`.broca-chat-info__panel` / `__panel-title` / `__panel-body`）已收敛进 `@broca/ui` 的 `UiPanel`**（`--broca-panel-*`）：三块侧栏面板现在由同一个原语渲染，扩展只留自己的内容样式（见 [前端扩展开发指南](frontend-extension-development.md#4-新增组件--修改-token)） |
 
 四者的共同点：核心 `@broca/features` / app 里只剩**插槽与渲染位**，功能本体与后端路由都在扩展目录内，
 因此「停用扩展」能真的让入口、弹窗、整页与后端路由一起消失（设置 → 扩展）。

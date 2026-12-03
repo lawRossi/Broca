@@ -543,8 +543,8 @@ onUnmounted(() => {
   min-height: 0;
   overflow-y: auto;
   padding: 16px;
-  background: var(--broca-color-surface, #fff);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  background: var(--broca-color-surface);
+  border: 1px solid var(--broca-color-border);
   border-radius: 8px;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
   outline: none;
@@ -560,7 +560,7 @@ onUnmounted(() => {
 .broca-message-list__header {
   color: var(--broca-color-fg-muted);
   text-align: center;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   /* 固定高度：`Load more` ↔ `加载中...` ↔ `没有更多历史` 三种文案高度不同，
      切换时会顶动整列内容，看起来像翻页后又抖了一下。 */
   display: flex;
@@ -576,7 +576,7 @@ onUnmounted(() => {
 }
 .broca-message-list__no-more {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-message-list__items {
   display: flex;
@@ -599,7 +599,7 @@ onUnmounted(() => {
 }
 .broca-message-list__empty-text {
   margin: 0;
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
 }
 .broca-message-list__footer {
   color: var(--broca-color-fg-muted);

@@ -24,7 +24,7 @@
 ## 0. 三十秒速览
 
 ```bash
-pnpm gen:extension my-thing --name "我的扩展"     # 生成 11 个文件（内置）
+pnpm gen:extension my-thing --name "我的扩展"     # 生成 12 个文件（内置）
 pnpm gen:extension my-thing --name "我的扩展" --external   # 或者：运行期加载，不重编宿主
 pnpm install
 pnpm --filter @broca/ext-my-thing test           # 扩展自己的单测
@@ -101,7 +101,7 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 | `apiVersion` | ✅ | 正整数，**必须等于** `EXTENSION_API_VERSION`（当前 `1`）。不匹配时该扩展被判 `failed: host api mismatch (plugin X, host Y)`，**不注入、不激活**，其余扩展不受影响。这是唯一的版本协商点：加不兼容能力时必须递增它。 |
 | `loading` | ✅ | `"builtin"` = 随宿主编译（宿主静态 `import`）；`"external"` = Web 运行期注入（`public/extensions/` + `index.json`）。 |
 | `entry` | 仅 external | 相对路径、以 `.js` 结尾、不得含 `..` 或协议头。iife 产物，注入方式是普通 `<script>`。 |
-| `style` | ❌ | 相对路径、以 `.css` 结尾；加载器在注入脚本**之前**插入 `<link rel=stylesheet>`。CSS 加载失败不算失败（只 `console.warn`）。 |
+| `style` | ❌ | 相对路径、以 `.css` 结尾；加载器在注入脚本**之前**插入 `<link rel=stylesheet>`。CSS 加载失败不算失败（只 `console.warn`）。**CSS 里只允许 `var(--broca-*)`**：裸 hex / 裸 px 会被 `node scripts/frontend/verify-style-contract.mjs`（也在 `pnpm verify:static` 里）判红 —— 约束与写法见 [`docs/frontend-extension-development.md` §4](./frontend-extension-development.md#4-新增组件--修改-token)。 |
 | `requires` | ❌ | 能力位数组，取值只能来自 `@broca/ui` 的 `CAPABILITIES`：`nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard` / `screenCapture`。缺失的能力会让扩展进 `unsupported`（**不报错**，因为「这个宿主没有这个能力」是正常状态）：宿主**根本不会调用** `activate()`，所以不要用「激活时 `ctx.notify('warn', …)`」来报告能力不足 —— 那会在每次刷新时弹一条 toast（截图扩展踩过这个坑）。 |
 | `hosts` | ❌ | `["web"]` / `["vscode"]` / 两者，默认两者。当前宿主不在列表里 → `unsupported`。 |
 | `description` / `author` | ❌ | 纯展示。 |
@@ -507,7 +507,7 @@ window.__brocaExtensionGlobals = { vue, ui, features, protocol }
 ### 5 步（优先用脚手架，别手抄配置）
 
 ```bash
-# 1. 生成骨架（11 个文件；--external 换成运行期加载）
+# 1. 生成骨架（builtin 12 个文件 / --external 11 个；--external 换成运行期加载）
 pnpm gen:extension my-thing --name "我的扩展"
 # 2. 让 workspace 认识新包
 pnpm install
@@ -527,9 +527,16 @@ pnpm --filter @broca/ext-my-thing build && pnpm build:extensions
 | `--root <dir>` | `<repo>/extensions` | 生成到 `<dir>/<id>`（测试用临时目录） |
 | `--external` | 关 | `loading:"external"` + `entry:"./index.js"` + 只产出 `dist/index.js` |
 
-生成的文件固定 11 个：`extension.json`、`package.json`、`tsconfig.json`、`vite.config.ts`、
-`vitest.config.ts`、`README.md`、`src/frontend/{env.d.ts,index.ts,activate.ts,activate.test.ts}`、
-`backend/extension.py`。目标目录已存在时 `exit 1` 且**一个字节都不改**。
+生成的文件固定 12 个（`--external` 少一个 `src/frontend/EntryButton.vue`，见下）：`extension.json`、
+`package.json`、`tsconfig.json`、`vite.config.ts`、`vitest.config.ts`、`README.md`、
+`src/frontend/{env.d.ts,index.ts,activate.ts,activate.test.ts,EntryButton.vue}`、`backend/extension.py`。
+目标目录已存在时 `exit 1` 且**一个字节都不改**。
+
+`src/frontend/EntryButton.vue` 是**样式合规的参考实现**（只用 `var(--broca-*)`，不写裸 hex / px，
+含 `font:` 简写与内联 `style` 两个口子），并且内置扩展的 `activate.ts` 真的用它渲染入口按钮。
+外部扩展不生成它：`.vue` 编译后必然 import Vue 渲染辅助函数，而外部产物是自包含 iife ——
+那会打进第二份 Vue 运行时（`build-web-extensions.mjs` 的 `BUNDLED_VUE_RUNTIME` 断言会让构建失败），
+所以外部扩展用 `ctx.vue.h(...)`。
 
 ### CI 分档
 

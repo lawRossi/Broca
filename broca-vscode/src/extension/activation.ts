@@ -8,6 +8,8 @@ import {
   LastSessionStore,
   ORCHESTRATION_CATEGORY,
   decideSessionLanding,
+  isSameOrInsideWorkspace,
+  normalizeFsPath,
   pickFirstSessionId,
   pickWorkspaceSessionId,
 } from './sessionLanding'
@@ -42,8 +44,10 @@ export async function activate(context: vscode.ExtensionContext) {
   apiClient = new ApiClient(configManager, () => authManager.token)
   apiClient.onAuthError = handleAuthError
   // 任何一次「打开/切换会话」都记录到 globalState：下次点图标默认回到这里。
+  // 记录**按当前窗口的 workspace 分键**（`context.globalState` 整机共享，单键会让
+  // A 项目的记录被 B 项目的窗口读到 → 点图标打开别的项目的会话）。
   chatWebViewManager.onSessionOpened = (sessionId) => {
-    void lastSessionStore.write(sessionId)
+    void lastSessionStore.write(sessionId, currentWorkspacePath())
   }
 
   // activity bar 图标不再是「会话管理」：点图标 = 进 chat 页面。
@@ -154,6 +158,10 @@ async function openChatFromLauncher(): Promise<void> {
 /**
  * 「默认进哪个会话」的宿主实现。
  *
+ * 落点**只在当前窗口打开的文件夹内**（规则见 `sessionLanding.ts` 的模块注释）：
+ * `context.globalState` 与后端会话列表都是整机/全库范围的，不带 workspace 收敛就会出现
+ * 「点图标打开其他 workspace 的会话」。
+ *
  * 返回 `true` 表示确实有 chat 页面被打开或聚焦（调用方据此决定是否收起侧边栏）。
  */
 async function openLandingChat(): Promise<boolean> {
@@ -172,9 +180,14 @@ async function openLandingChat(): Promise<boolean> {
     }
   }
 
+  const workspacePath = currentWorkspacePath()
   let sessions: Session[]
   try {
-    const response = await apiClient.getSessions({ limit: LANDING_SESSION_LIMIT })
+    // 落点只在「当前窗口打开的文件夹」范围内找会话：`globalState` 是整机共享的，
+    // 拿全库最新 N 条再在前端过滤，会被其他项目的最新会话挤掉分页 —— 于是「当前项目
+    // 有会话却找不到」直接退回到别的项目的会话。后端 `/session/sessions` 的 `workspace`
+    // 参数就是「等于该目录或位于其下」，语义与 `isSameOrInsideWorkspace` 一致。
+    const response = await apiClient.getSessions({ limit: LANDING_SESSION_LIMIT, workspace: workspacePath })
     sessions = response?.sessions ?? []
   } catch (error: any) {
     // 接口失败 ≠ 没有会话，不要误报「一个会话都没有」
@@ -182,24 +195,27 @@ async function openLandingChat(): Promise<boolean> {
     return false
   }
 
-  // 记录可能指向已删除的会话：探测一次（列表外的最新 100 条也能覆盖），失效就清掉记录
-  const lastSessionId = lastSessionStore.read()
+  // 记录可能指向已删除的会话：探测一次（列表外的最新 100 条也能覆盖），失效就清掉记录。
+  // 同时校验会话归属 —— 老版本写下的单键记录（跨 workspace）也不能把用户带到别的项目。
+  const lastSessionId = lastSessionStore.read(workspacePath)
   let lastSessionValid = false
   if (lastSessionId) {
     try {
-      await apiClient.getSession(lastSessionId)
-      lastSessionValid = true
+      const lastSession = await apiClient.getSession(lastSessionId)
+      lastSessionValid = !workspacePath || isSameOrInsideWorkspace(lastSession?.workspace, workspacePath)
     } catch {
-      await lastSessionStore.clearIfMatches(lastSessionId)
+      lastSessionValid = false
     }
+    if (!lastSessionValid) await lastSessionStore.clearIfMatches(lastSessionId, workspacePath)
   }
 
-  const workspacePath = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath
   const landing = decideSessionLanding({
     lastSessionId,
     lastSessionValid,
     workspaceSessionId: pickWorkspaceSessionId(sessions, workspacePath),
     firstSessionId: pickFirstSessionId(sessions),
+    // 打开了文件夹就只在它内部落点：当前工作区没有会话时提示创建，而不是跨 workspace 兜底。
+    scopeToWorkspace: Boolean(workspacePath),
   })
 
   if (landing.type === 'session') {
@@ -207,11 +223,32 @@ async function openLandingChat(): Promise<boolean> {
     return true
   }
 
-  // 一个会话都没有 → 提示创建；打开创建弹窗时也收起侧边栏（否则会留一个空视图）
-  const action = await vscode.window.showInformationMessage('还没有任何会话，创建一个开始吧', '创建会话')
+  // 没有可落点的会话 → 提示创建；打开创建弹窗时也收起侧边栏（否则会留一个空视图）。
+  // 「本工作区没有会话」与「一个会话都没有」分开说，用户才知道为什么没进会话。
+  const message = workspacePath
+    ? `当前工作区（${workspaceLabel(workspacePath)}）还没有会话，创建一个开始吧`
+    : '还没有任何会话，创建一个开始吧'
+  const action = await vscode.window.showInformationMessage(message, '创建会话')
   if (action !== '创建会话') return false
   openCreateSessionDialog()
   return true
+}
+
+/**
+ * 当前窗口打开的文件夹（多根 workspace 取第一个，与创建会话面板的默认工作目录一致）。
+ * 没打开文件夹（空窗口）时返回 `undefined` —— 此时没有「workspace 范围」可言。
+ */
+function currentWorkspacePath(): string | undefined {
+  const folder = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath?.trim()
+  return folder || undefined
+}
+
+/** 提示语里给人看的 workspace 名字：优先用 VS Code 给的文件夹名，回退到路径末段。 */
+function workspaceLabel(workspacePath: string): string {
+  const name = vscode.workspace.workspaceFolders?.[0]?.name?.trim()
+  if (name) return name
+  const segments = normalizeFsPath(workspacePath).split('/').filter(Boolean)
+  return segments[segments.length - 1] || workspacePath
 }
 
 /** 打开创建会话弹窗；创建成功后（普通会话）直接进它的 chat 页面。 */

@@ -280,7 +280,7 @@ const voiceTitle = computed(() => {
   display: block;
 }
 .broca-audio-input__tool.is-recording {
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
 }
 
 /* 状态条挂在工具条上方：工具条本身是 absolute 定位的浮层（见 ChatInput 的
@@ -291,18 +291,18 @@ const voiceTitle = computed(() => {
   bottom: calc(100% + 6px);
   display: flex;
   align-items: center;
-  gap: var(--broca-space-2, 8px);
+  gap: var(--broca-space-2);
   max-width: 320px;
-  padding: var(--broca-space-1, 4px) var(--broca-space-2, 8px);
-  border-radius: var(--broca-radius-md, 8px);
+  padding: var(--broca-space-1) var(--broca-space-2);
+  border-radius: var(--broca-radius-md);
   font-size: 0.9em;
   white-space: nowrap;
   background: rgba(64, 158, 255, 0.08);
-  color: var(--broca-color-primary, #409eff);
+  color: var(--broca-color-primary);
 }
 .broca-audio-input__status.is-error {
   background: rgba(245, 108, 108, 0.1);
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
   white-space: normal;
 }
 .broca-audio-input__clear {
@@ -316,7 +316,7 @@ const voiceTitle = computed(() => {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--broca-color-primary, #409eff);
+  background: var(--broca-color-primary);
   animation: broca-audio-input-blink 1s ease-in-out infinite;
 }
 @keyframes broca-audio-input-blink {

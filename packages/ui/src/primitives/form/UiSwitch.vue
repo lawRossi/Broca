@@ -83,9 +83,9 @@ function toggle() {
   padding: 2px;
   border: none;
   border-radius: 999px;
-  background: var(--broca-color-border, #cdd3dc);
+  background: var(--broca-color-border);
   cursor: pointer;
-  transition: background var(--broca-transition-fast, 0.15s ease);
+  transition: background var(--broca-transition-fast);
 }
 .ui-switch--small {
   width: 34px;
@@ -96,13 +96,13 @@ function toggle() {
   height: 26px;
 }
 .ui-switch--on {
-  background: var(--broca-color-primary, #3b82f6);
+  background: var(--broca-color-primary);
 }
 .ui-switch--hover:not(.ui-switch--disabled) {
-  background: var(--broca-color-border-strong, #b6bdc7);
+  background: var(--broca-color-border-strong);
 }
 .ui-switch--on.ui-switch--hover:not(.ui-switch--disabled) {
-  background: var(--broca-color-primary-strong, #2563eb);
+  background: var(--broca-color-primary-strong);
 }
 .ui-switch:focus {
   outline: none;
@@ -115,7 +115,7 @@ function toggle() {
   cursor: not-allowed;
 }
 .ui-switch--error {
-  box-shadow: 0 0 0 1px var(--broca-color-danger, #ef4444);
+  box-shadow: 0 0 0 1px var(--broca-color-danger);
 }
 .ui-switch__thumb {
   box-sizing: border-box;
@@ -126,7 +126,7 @@ function toggle() {
   box-shadow:
     0 1px 2px rgba(15, 23, 42, 0.25),
     0 0 0 0.5px rgba(15, 23, 42, 0.06);
-  transition: transform var(--broca-transition-fast, 0.15s ease);
+  transition: transform var(--broca-transition-fast);
 }
 .ui-switch--small .ui-switch__thumb {
   width: 16px;

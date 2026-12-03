@@ -29,7 +29,13 @@
 | 一整个页面/弹窗/热键+遮罩 | **运行时扩展**（`screen` / `dialogs` 槽 / `root`） | `extensions/<id>/`（清单 + 入口 + 可选后端 router） | 截图、消息搜索、文件预览页 |
 | 替换平台原生实现 | **组件 token**（`component(token, impl)`，token 只能来自 `COMPONENT_TOKENS`） | app 的 `createBrocaPlugin({ components })` 或扩展 | VS Code 的 `DiffViewer`（app 注册）/ `AudioInput`（`extensions/voice-input` 注册） |
 | 换个配色/主题 | **`theme()` 贡献点** | `extensions/<id>/` 或 app 的 `themes` 参数 | 自定义主题 |
+| 侧栏里的一块「带标题卡片」 | **`@broca/ui` 原语 `<UiPanel>`**（标题 + `#actions` + 内容，形态由原语固定） | `extensions/<id>/src/frontend/`，`right` 槽里渲染 | 消息统计卡片（`extensions/message-stats`） |
+| 面板要长得和内置面板不一样 | **覆写组件级 token `--broca-panel-*`**（12 个，全部是对基础 token 的别名） | 扩展自己的作用域选择器 | `--broca-panel-bg: var(--broca-color-info-soft)` |
 | 平台是否具备某能力 | **能力位**（`PlatformContext.capabilities` + `<CapabilityGate>`） | 平台适配层 | `nativeAudio` / `clipboard` |
+
+> 面板形态（底色、边框、圆角、标题栏、分隔线、内边距、动作区高度）**只有一份实现**：
+> `packages/ui/src/primitives/data/UiPanel.vue`。不要复制 `ChatInfoSidebar` 的
+> `.broca-chat-info__panel` 那套 CSS —— 那正是本计划要消灭的「逐条同值复制」。
 
 判断口诀：**能进 `extensions/` 的产品功能就别进 `packages/features`** —— 放进去意味着它不能再被关掉，
 而「关掉即消失」正是扩展平台存在的意义（G2）。完整契约见 [扩展开发指南](extensions-development.md)。
@@ -184,6 +190,147 @@ workspace 是服务端字段，所以链路是「`session_id` 进 URL → `/api/
    pnpm verify:test
    pnpm verify:static
    ```
+
+### 「声明处」与「消费处」（D8）
+
+token 的**取值**只允许出现在声明处，组件的**样式**里不允许再写一遍默认值：
+
+| | 文件 | 允许出现 | 不允许出现 |
+|---|---|---|---|
+| **声明处** | `packages/ui/src/tokens/tokens.css`、`packages/ui/src/themes/*.css` | 基础值（`1.25rem` / `#c8ccd4`）、必要的 `1px` 边框宽度、`rgba()`、`var(--vscode-*)` | — |
+| **消费处** | `.vue` 的 `<style>`、`broca-web/frontend/src/**/*.css`、`extensions/*/src/**/*.css` | `var(--broca-*)`、`calc()`、白名单关键字（`transparent` / `currentColor` / `inherit` / `0` / 百分比） | `var(--broca-X, <fallback>)`、裸 hex / 裸 px |
+
+```css
+/* ✅ 消费处：只用 token */
+.broca-card { color: var(--broca-color-fg); padding: var(--broca-space-2) var(--broca-space-3); }
+
+/* ❌ 消费处：fallback 是死代码（tokens.css 必然已加载），只会掩盖 token 名写错 */
+.broca-card { color: var(--broca-color-fg, #303133); }
+
+/* ❌ 消费处：裸字面量 */
+.broca-card { padding: 8px 12px; }
+```
+
+`packages/ui/src/index.ts → tokens/index.ts → import './tokens.css'` 保证任何宿主（Web / VS Code webview / 扩展）都加载了声明处，所以 fallback **永远不生效** —— 唯一作用是让 `--broca-color-muted` 这类拼错的 token 静默降级到某个看似合理的值。
+
+### 局部变量：`--broca-local-*`
+
+组件内部的私有 CSS 变量（只在某个组件的 CSS 规则树里传递，不属于语义色板/尺度）必须用 `--broca-local-<owner>-<name>` 前缀：
+
+```css
+/* ✅ 局部变量：不会与语义 token 混淆，校验器只检查命名格式 */
+.broca-file-preview { --broca-local-file-preview-body-height: clamp(200px, calc(95vh - 200px), 760px); }
+.broca-file-preview__code { height: var(--broca-local-file-preview-body-height); }
+
+/* ❌ 局部变量误用语义前缀：看起来像语义 token，却不在 TOKEN_NAMES 里 */
+.broca-file-preview { --broca-file-preview-body-height: clamp(200px, calc(95vh - 200px), 760px); }
+```
+
+校验器对 `--broca-local-*` 只校验命名格式 `/^--broca-local-[a-z0-9-]+$/`，不做「必须在 `TOKEN_NAMES` 里」的成员校验；其它 `--broca-*` 引用一律必须能在 `TOKEN_NAMES` 找到。
+
+### 样式门禁：`verify-style-contract.mjs`（R1 / R2 / R3 / R4）
+
+「消费处只用 token」不靠自觉，靠 `pnpm verify:static` 里的一道门禁：
+
+```bash
+node scripts/frontend/verify-style-contract.mjs   # 单独跑；verify:static 会自动跑它
+```
+
+| 规则 | 抓什么 | 放行什么 |
+|---|---|---|
+| **R1 `bare-color`** | `color` / `background*` / `border*` / `box-shadow` / `fill` / `stroke` / `outline*` 里的 `#rgb`、`#rrggbb`、`#rrggbbaa`、`rgb()`、`rgba()`、`hsl()`、`hsla()` | `var(--broca-*)`、`transparent`、`currentColor`、`inherit` |
+| **R2 `bare-size`** | `font-size` / `padding*` / `margin*` / `gap` / `border-radius` / `line-height` 的值为裸 `<数字>px\|rem\|em`；**以及 `font:` 简写里的字号分量** | `var(--broca-*)`、`calc(var(--broca-…) * 1.5)`、百分比、`0`、无单位 `line-height` |
+| **R2 `bare-font-family`** | `font:` 简写的 family 不是 `var(--broca-font-*)` | `var(--broca-font-sans)` / `var(--broca-font-mono)` |
+| **R3 `inline-style`** | `<template>` 里的 `style="padding: 8px"` 一类内联裸值 | `style="--…"` 由 `verify-ui-tokens` 单独拦（那里是**禁止**的） |
+| **R4 baseline ratchet** | 新增违规 | `scripts/frontend/style-baseline.json` 里的历史遗留 |
+
+`font:` 简写与内联 `style` 单独成规则，是因为它们是这套约束仅有的两个**整条绕过**口子：
+
+```css
+/* ❌ R2 抓字号分量（family 也必须是 token） */
+.title { font: 600 12px/1.4 var(--broca-font-sans); }
+
+/* ✅ 仓库里通行的写法：字重 / 字号 / 行高 / 字体族全部 token 化 */
+.title { font: var(--broca-font-semibold) var(--broca-text-sm) / 1.4 var(--broca-font-sans); }
+```
+
+```vue
+<!-- ❌ R3：内联裸值同样计入「自己维护一份形状」 -->
+<div style="padding: 8px" />
+
+<!-- ✅ 写进 <style scoped>，用 token -->
+<div class="xx-body" />
+```
+
+**R4 是 ratchet（只降不升）**：`baseline` 收录的是历史遗留，命中不报错，因此门禁第一天就绿、可以直接挂进阻塞 CI。想提升上限必须显式 `--force`，且会在 stderr 留下记录：
+
+```bash
+node scripts/frontend/verify-style-contract.mjs --update-baseline           # 只允许条目减少
+node scripts/frontend/verify-style-contract.mjs --update-baseline --force   # 增加条目（欠债，需评审）
+```
+
+baseline 与 `verify-ui-tokens` **共用**同一个文件（按 `file` + `rule` + `text` 认条目，行号不参与），所以格式化重排不会让历史违规「复活」，两个脚本也各管各的条目。
+
+### 什么时候用组件级 token / `@broca/ui` 原语
+
+判据是**这个形状会不会被第二处需要**：
+
+| 需求 | 做法 |
+|---|---|
+| 通用控件（按钮、输入、下拉、开关、对话框…） | 用 `@broca/ui` 的 `UiXxx`，别在业务组件里重画 |
+| 「带标题栏的面板」（标题 + 动作区 + 内容） | 用 `@broca/ui` 的 `<UiPanel>`（结构由组件固定），**不要**照抄别处的面板 CSS |
+| 想让面板长得不一样 | 在自己的作用域覆写组件级 token `--broca-panel-*`（见下），不要复制一份骨架 |
+| 一次性布局（这个页面独有的栅格、间距） | 自己写，但只用 `var(--broca-*)` |
+| 某个值只在这个组件内部传递 | `--broca-local-<owner>-<name>`（上一节） |
+
+组件级 token（`--broca-panel-*`）是**对基础 token 的别名**：默认值都指向 `--broca-space-*` / `--broca-color-*` / `--broca-text-xs` / `--broca-font-semibold`，所以三套主题无需重复声明、随主题自动翻转。扩展的差异化就写在自己的选择器里：
+
+```vue
+<template>
+  <UiPanel title="Message Statistics" data-testid="message-stats-card">
+    <!-- 自己的内容；形态一行都不用写 -->
+  </UiPanel>
+</template>
+
+<style scoped>
+/* ✅ 只改自己那块面板的圆角与标题底色，内置面板不受影响 */
+[data-testid='message-stats-card'] {
+  --broca-panel-radius: var(--broca-radius-full);
+  --broca-panel-title-bg: var(--broca-color-info-soft);
+}
+
+/* ❌ 复制 `ChatInfoSidebar.vue` 的面板骨架：以后两侧必须同步改 */
+[data-testid='message-stats-card'] {
+  border: 1px solid var(--broca-color-border);
+  border-radius: var(--broca-radius-lg);
+  display: flex;
+}
+</style>
+```
+
+> 上面这段 ✅ 示例**就是** `smoke: documented panel override snippet behaves as documented` 的输入
+> （它把这段 CSS 原样注入真实页面，再量计算样式：圆角 `9999px`、标题底色 `rgb(244, 244, 245)`、
+> 相邻内置面板仍是 `8px`）。改文档请同时改那条用例，否则会出现「文档说得对、代码不这么干」。
+>
+> 12 个可覆写的 token：`--broca-panel-bg` / `-border-color` / `-radius` / `-title-bg` /
+> `-title-color` / `-title-border-color` / `-title-padding` / `-title-gap` / `-title-font-size` /
+> `-title-font-weight` / `-body-padding` / `-actions-height`。它们**全部是对基础 token 的别名**，
+> 所以三套主题不用重复声明；覆写其中一个不会牵动其它（这正是「只写差异化」的边界）。
+
+### 曾经的病灶（已收敛）：`MessageStatsCard` 复制 `ChatInfoSidebar`
+
+`extensions/message-stats/src/frontend/MessageStatsCard.vue` 曾经把 `.broca-chat-info__panel` /
+`__panel-title` / `__panel-body` 的取值**逐条复刻**一份（同样的边框、圆角、`8px 10px` 的
+padding、`12px` 标题字号、`600` 字重、`18px` 的图标按钮高度），靠注释约定「改一侧必须改另一侧」。
+漏改不会报错，只会让三块面板慢慢长歪。
+
+现在三块面板都由 `<UiPanel>` 渲染，扩展侧一行形态样式都不留，只剩自己的内容样式
+（`.broca-msg-stats__row` 等）。这个「相等」由两条用例守着，别把复制贴回来：
+
+- `smoke: ui-panel consumes panel tokens` —— 三块面板 14 个契约字段逐项等于契约表、彼此相等，
+  切 dark 后 5 个随主题字段一起变、9 个不变；
+- `smoke: extension can override panel tokens without forking core` —— 扩展覆写
+  `--broca-panel-bg` / `--broca-panel-radius` 生效，且相邻内置面板不受影响。
 
 ## 5. 新增主题
 
@@ -405,6 +552,8 @@ try {
 | 覆盖率阈值显式门禁（R3.4 起 exit 0；CI 中为非阻塞报告步骤） | `pnpm verify:coverage` |
 | typecheck + lint + 架构扫描 + 清单一致性 + `format:check`（5 个工作区包，根 `.prettierrc`） | `pnpm verify:static` |
 | 仅架构扫描 / 仅清单一致性 | `pnpm verify:arch` / `pnpm verify:inventory` |
+| 仅样式合约门禁（R1 裸颜色 / R2 裸尺寸含 `font` 简写 / R3 内联 style / R4 baseline ratchet） | `node scripts/frontend/verify-style-contract.mjs` |
+| 仅 token 引用校验（未知 token / 死 fallback / 主题契约） | `node scripts/frontend/verify-ui-tokens.mjs` |
 | 视觉 + axe + console + 计算样式 | `pnpm verify:visual:web` |
 | 完整门禁（静态 + 测试 + 构建 + 视觉） | `pnpm verify:all` |
 | 协议清单 / 字段表 / 主题 CSS 生成物检查 | `node scripts/frontend/gen-protocol-inventory.mjs --check`、`node scripts/frontend/gen-settings-field-map.mjs --check`、`node scripts/frontend/gen-ui-theme-css.mjs --check` |

@@ -174,7 +174,7 @@ function confirm(): void {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--broca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-family: var(--broca-font-mono);
   font-size: var(--broca-text-sm);
   color: var(--broca-color-fg-muted);
 }
@@ -205,7 +205,7 @@ function confirm(): void {
 }
 .broca-workspace-picker__item:hover,
 .broca-workspace-picker__item:focus-visible {
-  background: var(--broca-color-surface-raised, rgba(148, 163, 184, 0.16));
+  background: var(--broca-color-surface-raised);
   outline: none;
 }
 .broca-workspace-picker__name {

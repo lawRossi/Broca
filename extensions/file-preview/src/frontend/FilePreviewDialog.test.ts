@@ -390,9 +390,9 @@ describe('FilePreviewDialog layout contract', () => {
   }
 
   it('shares one content height between preview and editor (no jump when toggling)', () => {
-    expect(style).toContain('--broca-file-preview-body-height')
-    expect(rule('.broca-file-preview__code')).toContain('height: var(--broca-file-preview-body-height)')
-    expect(rule('.broca-file-preview__editor')).toContain('height: var(--broca-file-preview-body-height)')
+    expect(style).toContain('--broca-local-file-preview-body-height')
+    expect(rule('.broca-file-preview__code')).toContain('height: var(--broca-local-file-preview-body-height)')
+    expect(rule('.broca-file-preview__editor')).toContain('height: var(--broca-local-file-preview-body-height)')
     // 编辑框不允许手动 resize：拖动后高度又和预览不一致了
     expect(rule('.broca-file-preview__editor')).toContain('resize: none')
   })
@@ -432,7 +432,7 @@ describe('FilePreviewDialog layout contract', () => {
     expect(rule('.broca-file-preview__pre')).not.toContain('overflow')
     expect(rule('.broca-file-preview__code')).toContain('overflow: auto')
     // 媒体区同高，且不产生自己的滚动条
-    expect(rule('.broca-file-preview__media')).toContain('height: var(--broca-file-preview-body-height)')
+    expect(rule('.broca-file-preview__media')).toContain('height: var(--broca-local-file-preview-body-height)')
     expect(rule('.broca-file-preview__media')).not.toContain('overflow: auto')
   })
 
@@ -444,6 +444,6 @@ describe('FilePreviewDialog layout contract', () => {
     expect(mobile).toMatch(/\.broca-file-preview__pre\s*\{[^}]*white-space:\s*pre-wrap/)
     expect(mobile).toMatch(/\.broca-file-preview__editor\s*\{[^}]*font-size:\s*16px/)
     // 桌面端高度契约不变，窄屏只是覆盖变量
-    expect(mobile).toMatch(/--broca-file-preview-body-height:\s*clamp\(180px/)
+    expect(mobile).toMatch(/--broca-local-file-preview-body-height:\s*clamp\(180px/)
   })
 })

@@ -7,6 +7,7 @@
   --broca-color-fg: #e2e8f0;
   --broca-color-fg-muted: #94a3b8;
   --broca-color-border: #475569;
+  --broca-color-border-strong: #64748b;
   --broca-color-focus: #7dd3fc;
   --broca-color-overlay: rgba(0, 0, 0, 0.65);
   --broca-color-code-bg: #0b1120;
@@ -18,6 +19,8 @@
   --broca-color-warning: #fbbf24;
   --broca-color-danger: #f87171;
   --broca-color-info: #38bdf8;
+  --broca-color-info-soft: #0c4a6e;
+  --broca-color-info-strong: #7dd3fc;
 }
 
 @media (pointer: coarse) {

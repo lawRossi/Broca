@@ -26,8 +26,11 @@ import {
   type SmokeServer,
 } from '../visual/smoke.fixtures'
 import {
+  EXTERNAL_ID,
   installExternalExtension,
+  installPanelExtension,
   uninstallExternalExtension,
+  uninstallPanelExtension,
   writeIndex,
 } from './external.fixtures'
 
@@ -48,6 +51,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(() => {
+  uninstallPanelExtension()
   uninstallExternalExtension()
   server?.stop()
 })
@@ -140,4 +144,88 @@ test('activate_throw_is_isolated', async ({ page }) => {
   expect(errors.every((line) => !line.startsWith('pageerror:'))).toBe(true)
 
   installExternalExtension()
+})
+
+/**
+ * Phase 4 / Task 4.5 —— **G5：扩展只写差异化，形态从核心原语来**。
+ *
+ * 与 `smoke: extension can override panel tokens without forking core` 的分工：
+ * 那条用例用 `page.addStyleTag` 注入一段等价 CSS，证明的是**浏览器继承机制**
+ * （自定义属性从容器继承进 `UiPanel`）。这条用例走的是**真实加载路径**：
+ * `extension.json` 声明 `style` → loader 以 `<link>` 注入 → 注入顺序（样式先于入口脚本）
+ * → `activate` 里 `ctx.ui.UiPanel`（宿主交出来的同一份 `@broca/ui`）→ 宿主 `vite build`
+ * 从未见过这个扩展。两者缺一，G5 都可能是"看起来对了"。
+ *
+ * 三条断言（缺一不可）：
+ *   1. 覆盖**生效**：扩展面板 `rgb(255, 0, 0)` / `2px`，标题栏仍是默认值（只覆盖了两个 token）；
+ *   2. 邻居**不受影响**：内置侧栏面板仍是 `rgb(255, 255, 255)` / `8px`；
+ *   3. 覆盖**删除后恢复**：把 `style.css` 清空再刷新，回到默认值 —— 证明红底来自覆盖本身。
+ */
+const PANEL = '[data-testid="panel-ext"]'
+const PANEL_BODY = '[data-testid="panel-ext-body"]'
+const PANEL_TITLE = '[data-testid="panel-ext"] .ui-panel__title'
+// 核心面板根节点用 `:has()` 从标题 testid 反推（不给核心 DOM 添新 testid）。
+const CORE_SESSION_INFO = 'section.ui-panel:has([data-testid="panel-title-session-info"])'
+const CORE_RUNNER_STATUS = 'section.ui-panel:has([data-testid="panel-title-runner-status"])'
+
+async function styleOf(page: Page, selector: string, props: readonly string[]): Promise<Record<string, string>> {
+  return page
+    .locator(selector)
+    .first()
+    .evaluate((node, names) => {
+      const computed = getComputedStyle(node)
+      return Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)]))
+    }, props as string[])
+}
+
+test('external_extension_renders_core_UiPanel_and_overrides_panel_tokens', async ({ page }) => {
+  // 装第二个 fixture（索引指向它）。它自带 `style.css`，由 loader 负责注入。
+  installPanelExtension()
+  const errors = await openChat(page)
+
+  // 1. 扩展侧确实拿到了核心原语：DOM 结构就是 `UiPanel` 的，不是自己复刻的一份。
+  await page.locator(PANEL_BODY).waitFor()
+  await expect(page.locator(PANEL)).toHaveClass(/ui-panel/u)
+  await expect(page.locator(PANEL_TITLE)).toHaveText('External Panel')
+  await expect(page.locator(PANEL_BODY)).toHaveText('rendered by an external extension')
+
+  // 覆盖前先量一次"默认值"，避免把"本来就是红的"当成覆盖成功。
+  expect(await styleOf(page, CORE_SESSION_INFO, ['background-color', 'border-radius'])).toEqual({
+    'background-color': 'rgb(255, 255, 255)',
+    'border-radius': '8px',
+  })
+  // 2. 覆盖生效（值来自 loader 注入的 `style.css`，不是用例手写的样式）。
+  expect(await styleOf(page, PANEL, ['background-color', 'border-radius'])).toEqual({
+    'background-color': 'rgb(255, 0, 0)',
+    'border-radius': '2px',
+  })
+  // 只覆盖了两个 token：标题栏底色/文字色仍是面板默认形态（差异化，不是换了一套皮）。
+  expect(await styleOf(page, PANEL_TITLE, ['background-color', 'color'])).toEqual({
+    'background-color': 'rgb(245, 247, 250)',
+    color: 'rgb(48, 49, 51)',
+  })
+  // 3. 邻居不受影响：内置面板仍是默认值（覆盖没有泄漏成全局）。
+  expect(await styleOf(page, CORE_RUNNER_STATUS, ['background-color', 'border-radius'])).toEqual({
+    'background-color': 'rgb(255, 255, 255)',
+    'border-radius': '8px',
+  })
+
+  // 4. 删除覆盖（`style.css` 清空）→ 刷新 → 恢复默认：证明红底就是那段覆盖带来的。
+  installPanelExtension({ style: '' })
+  await page.reload({ waitUntil: 'networkidle' })
+  await page.locator(PANEL_BODY).waitFor()
+  expect(await styleOf(page, PANEL, ['background-color', 'border-radius'])).toEqual({
+    'background-color': 'rgb(255, 255, 255)',
+    'border-radius': '8px',
+  })
+
+  // 面板是核心原语渲染的，所以它天然遵守契约：与内置面板逐字段相等（形态只有一份）。
+  const contract = ['background-color', 'border-radius', 'overflow']
+  expect(await styleOf(page, PANEL, contract)).toEqual(await styleOf(page, CORE_SESSION_INFO, contract))
+
+  expect(errors, 'external panel flow: console errors').toEqual([])
+
+  // 磁盘状态还原：删掉 panel 目录，索引回到只剩 `hello-external`（afterAll 再统一清空）。
+  uninstallPanelExtension()
+  writeIndex([EXTERNAL_ID])
 })

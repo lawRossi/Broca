@@ -95,11 +95,11 @@ interface StatusCfg {
   label: string
 }
 const statusConfig: Record<string, StatusCfg> = {
-  idle: { color: 'var(--broca-color-success, #22c55e)', bg: 'rgba(34, 197, 94, 0.12)', label: '空闲' },
-  running: { color: 'var(--broca-color-primary, #3b82f6)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
-  busy: { color: 'var(--broca-color-primary, #3b82f6)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
-  connecting: { color: 'var(--broca-color-warning, #eab308)', bg: 'rgba(234, 179, 8, 0.12)', label: '连接中' },
-  disconnected: { color: 'var(--broca-color-fg-muted, #9ca3af)', bg: 'rgba(156, 163, 175, 0.12)', label: '断开' },
+  idle: { color: 'var(--broca-color-success)', bg: 'rgba(34, 197, 94, 0.12)', label: '空闲' },
+  running: { color: 'var(--broca-color-primary)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
+  busy: { color: 'var(--broca-color-primary)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
+  connecting: { color: 'var(--broca-color-warning)', bg: 'rgba(234, 179, 8, 0.12)', label: '连接中' },
+  disconnected: { color: 'var(--broca-color-fg-muted)', bg: 'rgba(156, 163, 175, 0.12)', label: '断开' },
 }
 function statusCfg(status?: string): StatusCfg {
   return statusConfig[status || 'disconnected'] || statusConfig.disconnected!
@@ -221,7 +221,7 @@ function formatCount(n?: number): string {
             <span class="broca-agent-sidebar__stat-icon" style="background: rgba(59, 130, 246, 0.12)">💬</span>
             <div class="broca-agent-sidebar__stat-text">
               <span class="broca-agent-sidebar__stat-label">调用次数</span>
-              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-primary, #3b82f6)">{{
+              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-primary)">{{
                 formatCount((agent as ExtendedAgent).total_llm_calls)
               }}</span>
             </div>
@@ -239,7 +239,7 @@ function formatCount(n?: number): string {
             <span class="broca-agent-sidebar__stat-icon" style="background: rgba(34, 197, 94, 0.12)">⬇️</span>
             <div class="broca-agent-sidebar__stat-text">
               <span class="broca-agent-sidebar__stat-label">输入 Token</span>
-              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-success, #22c55e)">{{
+              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-success)">{{
                 formatCount((agent as ExtendedAgent).total_input_tokens)
               }}</span>
             </div>
@@ -248,7 +248,7 @@ function formatCount(n?: number): string {
             <span class="broca-agent-sidebar__stat-icon" style="background: rgba(234, 179, 8, 0.12)">⬆️</span>
             <div class="broca-agent-sidebar__stat-text">
               <span class="broca-agent-sidebar__stat-label">输出 Token</span>
-              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-warning, #eab308)">{{
+              <span class="broca-agent-sidebar__stat-value" style="color: var(--broca-color-warning)">{{
                 formatCount((agent as ExtendedAgent).total_output_tokens)
               }}</span>
             </div>
@@ -282,13 +282,13 @@ function formatCount(n?: number): string {
   align-items: center;
   padding: 10px 12px;
   margin-bottom: 4px;
-  border-bottom: 1px solid var(--broca-color-border, #e0e0e0);
+  border-bottom: 1px solid var(--broca-color-border);
   flex-shrink: 0;
 }
 .broca-agent-sidebar__title {
   font-weight: 600;
   font-size: 13px;
-  color: var(--broca-color-fg, #1f2937);
+  color: var(--broca-color-fg);
 }
 .broca-agent-sidebar__header-actions {
   display: flex;
@@ -301,7 +301,7 @@ function formatCount(n?: number): string {
 .broca-agent-sidebar__icon-btn {
   background: none;
   border: none;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   cursor: pointer;
   font-size: 13px;
   padding: 2px 4px;
@@ -309,8 +309,8 @@ function formatCount(n?: number): string {
   line-height: 1;
 }
 .broca-agent-sidebar__icon-btn:hover {
-  background: var(--broca-color-surface-raised, #f5f7fa);
-  color: var(--broca-color-fg, #1f2937);
+  background: var(--broca-color-surface-raised);
+  color: var(--broca-color-fg);
 }
 .broca-agent-sidebar__close {
   display: none;
@@ -325,8 +325,8 @@ function formatCount(n?: number): string {
   min-width: 160px;
   max-height: 240px;
   overflow-y: auto;
-  background: var(--broca-color-surface, #fff);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  background: var(--broca-color-surface);
+  border: 1px solid var(--broca-color-border);
   border-radius: 6px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
   z-index: 200;
@@ -338,12 +338,12 @@ function formatCount(n?: number): string {
   gap: 6px;
   padding: 6px 12px;
   font-size: 12px;
-  color: var(--broca-color-fg, #1f2937);
+  color: var(--broca-color-fg);
   cursor: pointer;
   white-space: nowrap;
 }
 .broca-agent-sidebar__filter-item:hover {
-  background: var(--broca-color-surface-raised, #f5f7fa);
+  background: var(--broca-color-surface-raised);
 }
 .broca-agent-sidebar__filter-item input[type='checkbox'] {
   flex-shrink: 0;
@@ -372,7 +372,7 @@ function formatCount(n?: number): string {
   align-items: center;
   gap: 6px;
   padding: 24px;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   font-size: 12px;
 }
 .broca-agent-sidebar__empty-icon {
@@ -382,19 +382,19 @@ function formatCount(n?: number): string {
 
 /* ===== Agent card ===== */
 .broca-agent-sidebar__card {
-  background: var(--broca-color-surface, #fff);
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  background: var(--broca-color-surface);
+  border: 1px solid var(--broca-color-border);
   border-radius: 8px;
   padding: 15px 10px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .broca-agent-sidebar__card:hover {
-  border-color: var(--broca-color-primary, #3b82f6);
+  border-color: var(--broca-color-primary);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
 }
 .broca-agent-sidebar__card--main {
-  border-color: var(--broca-color-primary, #3b82f6);
+  border-color: var(--broca-color-primary);
   border-width: 1.5px;
 }
 
@@ -418,7 +418,7 @@ function formatCount(n?: number): string {
 .broca-agent-sidebar__name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--broca-color-fg, #1f2937);
+  color: var(--broca-color-fg);
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -426,7 +426,7 @@ function formatCount(n?: number): string {
 }
 .broca-agent-sidebar__role {
   font-size: 10px;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   display: block;
 }
 .broca-agent-sidebar__actions {
@@ -485,7 +485,7 @@ function formatCount(n?: number): string {
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.22);
   border-radius: 4px;
-  color: var(--broca-color-danger, #ef4444);
+  color: var(--broca-color-danger);
   cursor: pointer;
   transition:
     background 0.15s ease,
@@ -512,7 +512,7 @@ function formatCount(n?: number): string {
 /* Description (2-line clamp) */
 .broca-agent-sidebar__desc {
   font-size: 11px;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   margin: 6px 0 0;
   line-height: 1.4;
   display: -webkit-box;
@@ -530,7 +530,7 @@ function formatCount(n?: number): string {
   margin-top: 12px;
   padding: 6px 5px;
   border-radius: 6px;
-  background: var(--broca-color-surface-raised, #f5f7fa);
+  background: var(--broca-color-surface-raised);
 }
 .broca-agent-sidebar__stat {
   display: flex;
@@ -556,7 +556,7 @@ function formatCount(n?: number): string {
 }
 .broca-agent-sidebar__stat-label {
   font-size: 9px;
-  color: var(--broca-color-fg-muted, #6b7280);
+  color: var(--broca-color-fg-muted);
   line-height: 1.1;
 }
 /* Full counters (parity with the VS Code sidebar) — 10px mono keeps 10+ digits
@@ -564,7 +564,7 @@ function formatCount(n?: number): string {
 .broca-agent-sidebar__stat-value {
   font-size: 10px;
   font-weight: 600;
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   line-height: 1.2;
   letter-spacing: -0.03em;
   min-width: 0;

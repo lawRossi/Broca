@@ -113,6 +113,6 @@ const active = ref('general')
 }
 .broca-settings :deep(.ui-tabs__list button) {
   padding: var(--broca-space-2) var(--broca-space-3);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 </style>

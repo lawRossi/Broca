@@ -29,6 +29,6 @@ body,
   margin: 0;
   /* 抵消 VS Code 注入的 `body { padding: 0 20px }`（黑边的直接成因）。 */
   padding: 0;
-  background: var(--broca-color-bg, var(--vscode-editor-background, #f9fafb));
-  color: var(--broca-color-fg, var(--vscode-editor-foreground, #334155));
+  background: var(--broca-color-bg);
+  color: var(--broca-color-fg);
 }

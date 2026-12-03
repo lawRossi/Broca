@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
-import { nextTick } from 'vue'
+import { createCommentVNode, h, nextTick } from 'vue'
 import UiTable from './UiTable.vue'
 import UiTableColumn from './UiTableColumn.vue'
 import UiPagination from './UiPagination.vue'
@@ -10,6 +12,7 @@ import UiTabPane from './UiTabPane.vue'
 import UiProgress from './UiProgress.vue'
 import UiCollapse from './UiCollapse.vue'
 import UiCollapseItem from './UiCollapseItem.vue'
+import UiPanel from './UiPanel.vue'
 
 describe('UiTable', () => {
   const columns = `
@@ -191,5 +194,88 @@ describe('UiCollapse', () => {
     await header.trigger('keydown', { key: 'Enter' })
     expect(header.attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('[role="region"]').isVisible()).toBe(true)
+  })
+})
+
+/**
+ * `UiPanel` —— 「带标题栏的面板容器」这一形态的唯一实现（Phase 3 / Task 3.1）。
+ *
+ * jsdom 不解析 `var()`，所以这里只做**结构性**断言；14 个计算样式字段的契约由
+ * `broca-web/frontend/e2e/visual/smoke.spec.ts::smoke: ui-panel consumes panel tokens`
+ * 在真实浏览器里逐字段钉住。
+ */
+describe('UiPanel', () => {
+  it('renders title, actions and body', () => {
+    const wrapper = mount(UiPanel, {
+      props: { title: 'Session Info' },
+      slots: { default: () => h('p', { class: 'probe-body' }, 'body'), actions: () => h('button', 'refresh') },
+    })
+    expect(wrapper.find('.ui-panel__title').text()).toBe('Session Inforefresh')
+    expect(wrapper.find('.ui-panel__actions button').text()).toBe('refresh')
+    expect(wrapper.find('.ui-panel__body .probe-body').text()).toBe('body')
+  })
+
+  it('renders the title as a div by default and honours titleTag', () => {
+    const plain = mount(UiPanel, { props: { title: 'X' } })
+    expect(plain.find('.ui-panel__title').element.tagName).toBe('DIV')
+    const heading = mount(UiPanel, { props: { title: 'X', titleTag: 'h3' } })
+    expect(heading.find('.ui-panel__title').element.tagName).toBe('H3')
+  })
+
+  it('forwards the title slot and titleAttrs to the title bar', () => {
+    const wrapper = mount(UiPanel, {
+      props: { titleAttrs: { 'data-testid': 'panel-title-probe' } },
+      slots: { title: () => h('span', { class: 'probe-title' }, 'Probe Panel') },
+    })
+    const title = wrapper.find('.ui-panel__title')
+    expect(title.attributes('data-testid')).toBe('panel-title-probe')
+    expect(title.find('.probe-title').text()).toBe('Probe Panel')
+  })
+
+  it('omits the actions wrapper when the actions slot is empty', () => {
+    const emptyTemplate = mount(UiPanel, {
+      props: { title: 'X' },
+      slots: { actions: () => [] },
+    })
+    expect(emptyTemplate.find('.ui-panel__actions').exists()).toBe(false)
+    // `v-if` 落空渲染成注释节点，同样不能算「有 actions」。
+    const conditional = mount(UiPanel, {
+      props: { title: 'X' },
+      slots: { actions: () => [createCommentVNode('v-if')] },
+    })
+    expect(conditional.find('.ui-panel__actions').exists()).toBe(false)
+    const rendered = mount(UiPanel, {
+      props: { title: 'X' },
+      slots: { actions: () => h('button', 'go') },
+    })
+    expect(rendered.find('.ui-panel__actions').exists()).toBe(true)
+  })
+
+  it('applies the compact modifier as a class, not as inline values', () => {
+    const wrapper = mount(UiPanel, { props: { title: 'X', compact: true } })
+    expect(wrapper.classes()).toContain('ui-panel--compact')
+  })
+
+  it('consumes all twelve component-level --broca-panel-* tokens', () => {
+    // 源码层断言（jsdom 不解析 var()）：换成手写值就会漏掉某个 token。
+    // vitest-setup 会把 `ui` project 的 cwd 切到 packages/ui/（BROCA_TEST_PROJECT_ROOT）。
+    const source = readFileSync(resolve(process.cwd(), 'src/primitives/data/UiPanel.vue'), 'utf8')
+    const panelTokens = [...source.matchAll(/var\((--broca-panel-[\w-]+)\)/gu)].map((match) => match[1])
+    expect(new Set(panelTokens)).toEqual(
+      new Set([
+        '--broca-panel-bg',
+        '--broca-panel-border-color',
+        '--broca-panel-radius',
+        '--broca-panel-title-bg',
+        '--broca-panel-title-color',
+        '--broca-panel-title-border-color',
+        '--broca-panel-title-padding',
+        '--broca-panel-title-gap',
+        '--broca-panel-title-font-size',
+        '--broca-panel-title-font-weight',
+        '--broca-panel-body-padding',
+        '--broca-panel-actions-height',
+      ]),
+    )
   })
 })

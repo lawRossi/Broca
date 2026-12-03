@@ -205,12 +205,18 @@ activity bar 图标不再弹出「会话管理」树：`broca.sessionManager` �
 VS Code 的图标只能 reveal 视图、不能绑命令），图标被点开时宿主直接打开 / 聚焦 chat 面板，然后
 `workbench.action.closeSidebar` 收起侧边栏。会话的增删切换统一走 chat 页面内的会话抽屉。
 
-默认落点（`extension/sessionLanding.ts`，与 Web 端 `packages/features/src/stores/sessionLanding.ts` 对齐）：
+默认落点（`extension/sessionLanding.ts`，与 Web 端 `packages/features/src/stores/sessionLanding.ts` 对齐，
+但**按 workspace 收敛**）：
 
-1. 「上次打开的会话」（`context.globalState` 的 `broca_last_session_id`，chat 抽屉切换会话也会更新）且仍然存在 → 进它；
-2. 否则进当前 workspace 下的第一个会话（按路径边界匹配，`/ws/project2` 不算 `/ws/project`）；
-3. 否则进会话列表第一个；
-4. 一个会话都没有 → 提示创建会话，创建成功后（普通会话）直接进新会话。
+1. 本 workspace 的「上次打开的会话」（`context.globalState` 的 `broca_last_session_id:<归一化 workspace 路径>`，
+   chat 抽屉切换会话也会更新）且仍然存在、且会话 workspace 属于本目录 → 进它；
+2. 否则进当前 workspace 下的第一个会话（按路径边界匹配，`/ws/project2` 不算 `/ws/project`；列表由后端
+   `GET /session/sessions?workspace=…` 过滤，不受其他项目会话数量影响）；
+3. 当前 workspace 下一个会话都没有 → 提示「当前工作区（X）还没有会话」并给创建入口，**绝不跨 workspace 兜底**；
+4. 空窗口（没打开文件夹）→ 退回全局最新会话 / 提示创建。
+
+> 为什么要按 workspace 分键：`context.globalState` 是**整机共享**的，单键记录会让 A 项目里点过的会话被
+> B 项目的窗口读到 —— 表现为「点图标打开了别的项目的会话」。
 
 回归测试：`broca-vscode/src/extension/{sessionLanding,launcherView,activation}.test.ts`。
 

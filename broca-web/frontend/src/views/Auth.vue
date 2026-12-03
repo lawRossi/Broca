@@ -76,6 +76,6 @@ onMounted(async () => {
   font-size: 16px;
 }
 .broca-auth__error {
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
 }
 </style>

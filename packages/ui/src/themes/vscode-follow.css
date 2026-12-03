@@ -7,6 +7,9 @@
   --broca-color-fg: var(--vscode-editor-foreground, #cccccc);
   --broca-color-fg-muted: var(--vscode-descriptionForeground, #9d9d9d);
   --broca-color-border: var(--vscode-panel-border, var(--vscode-editorWidget-border, #454545));
+  /* 比 `--broca-color-border` 更强的一档：hover / 未选中开关的底色需要与面板边框区分开。
+     `contrastBorder` 只在高对比主题下存在，所以再退一级到 `panelBorder`。 */
+  --broca-color-border-strong: var(--vscode-contrastBorder, var(--vscode-panel-border, #6b6b6b));
   --broca-color-focus: var(--vscode-focusBorder, #007fd4);
   /* 遮罩必须半透明：`--vscode-editorWidget-background` 是**实色**，映射到 overlay 后
      `UiDrawer` / `UiDialog` 的 backdrop 完全不透明 —— 底层的任务/Job 列表被整块盖死，
@@ -23,4 +26,6 @@
   --broca-color-warning: var(--vscode-editorWarning-foreground, #cca700);
   --broca-color-danger: var(--vscode-errorForeground, #f14c4c);
   --broca-color-info: var(--vscode-notificationsInfoIcon-foreground, #3794ff);
+  --broca-color-info-soft: var(--vscode-inputValidation-infoBackground, #063b49);
+  --broca-color-info-strong: var(--vscode-notificationsInfoIcon-foreground, #3794ff);
 }

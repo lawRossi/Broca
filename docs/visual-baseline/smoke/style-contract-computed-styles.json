@@ -1,0 +1,178 @@
+{
+  "generatedBy": "playwright style-contract probe (production bundle, mocked backend)",
+  "note": "Pre-codemod snapshot for the style-contract plan (Phase 1). Regenerate only with SMOKE_UPDATE_STYLE_CONTRACT=1, and only when the diff is explained field by field. Phase 3 / Task 3.2: the three sidebar panels moved to @broca/ui UiPanel; the only tolerated changes are D7 #1 (borderRadius 6px -> 8px) and D7 #2 (title/body padding 8px 10px -> 8px 12px), edited by hand after a field-by-field diff report (18 fields, 3 panels x 2 themes).",
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "elements": {
+    "panel-session-info": {
+      "light": {
+        "panel.backgroundColor": "rgb(255, 255, 255)",
+        "panel.borderTopColor": "rgb(228, 231, 237)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(48, 49, 51)",
+        "title.backgroundColor": "rgb(245, 247, 250)",
+        "title.borderBottomColor": "rgb(228, 231, 237)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px"
+      },
+      "dark": {
+        "panel.backgroundColor": "rgb(30, 41, 59)",
+        "panel.borderTopColor": "rgb(71, 85, 105)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(226, 232, 240)",
+        "title.backgroundColor": "rgb(51, 65, 85)",
+        "title.borderBottomColor": "rgb(71, 85, 105)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px"
+      }
+    },
+    "panel-runner-status": {
+      "light": {
+        "panel.backgroundColor": "rgb(255, 255, 255)",
+        "panel.borderTopColor": "rgb(228, 231, 237)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(48, 49, 51)",
+        "title.backgroundColor": "rgb(245, 247, 250)",
+        "title.borderBottomColor": "rgb(228, 231, 237)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px",
+        "actions.height": "18px"
+      },
+      "dark": {
+        "panel.backgroundColor": "rgb(30, 41, 59)",
+        "panel.borderTopColor": "rgb(71, 85, 105)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(226, 232, 240)",
+        "title.backgroundColor": "rgb(51, 65, 85)",
+        "title.borderBottomColor": "rgb(71, 85, 105)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px",
+        "actions.height": "18px"
+      }
+    },
+    "panel-message-stats": {
+      "light": {
+        "panel.backgroundColor": "rgb(255, 255, 255)",
+        "panel.borderTopColor": "rgb(228, 231, 237)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(48, 49, 51)",
+        "title.backgroundColor": "rgb(245, 247, 250)",
+        "title.borderBottomColor": "rgb(228, 231, 237)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px"
+      },
+      "dark": {
+        "panel.backgroundColor": "rgb(30, 41, 59)",
+        "panel.borderTopColor": "rgb(71, 85, 105)",
+        "panel.borderTopWidth": "1px",
+        "panel.borderRadius": "8px",
+        "panel.overflow": "hidden",
+        "title.color": "rgb(226, 232, 240)",
+        "title.backgroundColor": "rgb(51, 65, 85)",
+        "title.borderBottomColor": "rgb(71, 85, 105)",
+        "title.borderBottomWidth": "1px",
+        "title.padding": "8px 12px",
+        "title.fontSize": "12px",
+        "title.fontWeight": "600",
+        "body.padding": "8px 12px"
+      }
+    },
+    "ui-button": {
+      "light": {
+        "button.backgroundColor": "rgb(64, 158, 255)",
+        "button.borderTopColor": "rgba(0, 0, 0, 0)",
+        "button.borderRadius": "4px",
+        "button.padding": "4px 8px",
+        "button.fontSize": "12px",
+        "button.fontWeight": "500",
+        "button.minHeight": "28px"
+      },
+      "dark": {
+        "button.backgroundColor": "rgb(56, 189, 248)",
+        "button.borderTopColor": "rgba(0, 0, 0, 0)",
+        "button.borderRadius": "4px",
+        "button.padding": "4px 8px",
+        "button.fontSize": "12px",
+        "button.fontWeight": "500",
+        "button.minHeight": "28px"
+      }
+    },
+    "ui-switch": {
+      "light": {
+        "switch.backgroundColor": "rgb(64, 158, 255)",
+        "switch.borderRadius": "999px",
+        "switch.height": "22px",
+        "switch.width": "40px",
+        "switch.minHeight": "0px"
+      },
+      "dark": {
+        "switch.backgroundColor": "rgb(56, 189, 248)",
+        "switch.borderRadius": "999px",
+        "switch.height": "22px",
+        "switch.width": "40px",
+        "switch.minHeight": "0px"
+      }
+    },
+    "job-card": {
+      "light": {
+        "card.backgroundColor": "rgb(255, 255, 255)",
+        "card.borderTopColor": "rgb(228, 231, 237)",
+        "card.borderRadius": "8px",
+        "card.padding": "12px 16px"
+      },
+      "dark": {
+        "card.backgroundColor": "rgb(30, 41, 59)",
+        "card.borderTopColor": "rgb(71, 85, 105)",
+        "card.borderRadius": "8px",
+        "card.padding": "12px 16px"
+      }
+    },
+    "file-preview-card": {
+      "light": {
+        "code.backgroundColor": "rgb(245, 247, 250)",
+        "code.borderTopColor": "rgb(228, 231, 237)",
+        "code.borderRadius": "4px",
+        "code.padding": "8px",
+        "code.fontFamily": "-apple-system, \"system-ui\", \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "code.fontSize": "16px",
+        "code.height": "655px"
+      },
+      "dark": {
+        "code.backgroundColor": "rgb(51, 65, 85)",
+        "code.borderTopColor": "rgb(71, 85, 105)",
+        "code.borderRadius": "4px",
+        "code.padding": "8px",
+        "code.fontFamily": "-apple-system, \"system-ui\", \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+        "code.fontSize": "16px",
+        "code.height": "655px"
+      }
+    }
+  }
+}

@@ -704,7 +704,7 @@ async function submit(): Promise<void> {
   padding: var(--broca-space-3);
   border: 1px solid var(--broca-color-border);
   border-radius: var(--broca-radius-md);
-  background: var(--broca-color-surface-raised, #f8fafc);
+  background: var(--broca-color-surface-raised);
 }
 .broca-agent-config__section-title {
   display: flex;
@@ -761,6 +761,6 @@ async function submit(): Promise<void> {
   gap: var(--broca-space-1);
 }
 .broca-agent-config__error {
-  color: var(--broca-color-danger, #f56c6c);
+  color: var(--broca-color-danger);
 }
 </style>

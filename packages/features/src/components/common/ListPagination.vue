@@ -100,14 +100,14 @@ function changeSize(event: Event): void {
   gap: var(--broca-space-3);
   padding: var(--broca-space-3) var(--broca-space-4);
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-pagination__sizes select {
   min-height: 1.75rem;
   margin-inline: var(--broca-space-1);
   padding: 0 var(--broca-space-1);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 6px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface);
   color: var(--broca-color-fg);
 }
@@ -121,10 +121,10 @@ function changeSize(event: Event): void {
   min-height: 1.75rem;
   padding: 0 var(--broca-space-2);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 6px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface);
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   cursor: pointer;
 }
 .broca-pagination__pager button:hover:not(:disabled) {
@@ -138,7 +138,7 @@ function changeSize(event: Event): void {
 .broca-pagination__pager button.is-active {
   border-color: var(--broca-color-primary);
   background: var(--broca-color-primary);
-  color: var(--broca-color-primary-contrast, #fff);
+  color: var(--broca-color-primary-contrast);
 }
 .broca-pagination__ellipsis {
   padding-inline: var(--broca-space-1);

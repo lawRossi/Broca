@@ -317,22 +317,22 @@ async function onModel(value: boolean): Promise<void> {
   gap: var(--broca-space-2);
   margin: 0;
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   word-break: break-all;
 }
 .broca-file-preview__badge {
   padding: 0 6px;
-  border-radius: var(--broca-radius-sm, 4px);
+  border-radius: var(--broca-radius-sm);
   background: var(--broca-color-surface-raised);
   color: var(--broca-color-fg);
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   white-space: nowrap;
 }
 .broca-file-preview__size {
   white-space: nowrap;
 }
 .broca-file-preview__dirty {
-  color: var(--broca-color-warning, #f5a524);
+  color: var(--broca-color-warning);
   white-space: nowrap;
 }
 .broca-file-preview__hint {
@@ -345,14 +345,14 @@ async function onModel(value: boolean): Promise<void> {
   margin: 0;
   padding: var(--broca-space-6) 0;
   text-align: center;
-  color: var(--broca-color-danger, #e5484d);
+  color: var(--broca-color-danger);
 }
 /*
  * 预览 / 编辑 / 媒体共用同一个内容区高度。
  *
  * 之前预览跟着内容高度走、编辑是 `min-height: 55vh` 的 textarea，于是点「编辑」
  * 弹窗会抽高——同一份文件在两个状态下高度不一致。现在统一成
- * `--broca-file-preview-body-height`，切换时高度不动；内容超出时由这一段自己
+ * `--broca-local-file-preview-body-height`，切换时高度不动；内容超出时由这一段自己
  * 滚动（**只有这一层** `overflow`，避免旧的「容器 + <pre>」双层滚动条）。
  *
  * 取值用「视口高度 - 弹窗固定开销」而不是百分比，这样它永远吃得下可用空间、
@@ -361,16 +361,16 @@ async function onModel(value: boolean): Promise<void> {
  * meta 行 30 ≈ 172px，这里预留 200px 留出安全余量。
  */
 .broca-file-preview {
-  --broca-file-preview-body-height: clamp(200px, calc(95vh - 200px), 760px);
+  --broca-local-file-preview-body-height: clamp(200px, calc(95vh - 200px), 760px);
 }
 .broca-file-preview__media {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: var(--broca-file-preview-body-height);
+  height: var(--broca-local-file-preview-body-height);
   box-sizing: border-box;
   padding: var(--broca-space-3);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface-raised);
 }
 .broca-file-preview__media img,
@@ -385,11 +385,11 @@ async function onModel(value: boolean): Promise<void> {
 .broca-file-preview__code {
   display: flex;
   gap: var(--broca-space-2);
-  height: var(--broca-file-preview-body-height);
+  height: var(--broca-local-file-preview-body-height);
   box-sizing: border-box;
   overflow: auto;
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface-raised);
   padding: var(--broca-space-2);
 }
@@ -403,8 +403,8 @@ async function onModel(value: boolean): Promise<void> {
   border-right: 1px solid var(--broca-color-border);
   background: var(--broca-color-surface-raised);
   color: var(--broca-color-fg-muted);
-  font-family: var(--broca-font-mono, monospace);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-family: var(--broca-font-mono);
+  font-size: var(--broca-text-xs);
   line-height: 1.5;
   text-align: right;
   user-select: none;
@@ -413,21 +413,21 @@ async function onModel(value: boolean): Promise<void> {
   margin: 0;
   flex: 1 1 auto;
   white-space: pre;
-  font-family: var(--broca-font-mono, monospace);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-family: var(--broca-font-mono);
+  font-size: var(--broca-text-sm);
   line-height: 1.5;
 }
 .broca-file-preview__editor {
   width: 100%;
-  height: var(--broca-file-preview-body-height);
+  height: var(--broca-local-file-preview-body-height);
   resize: none;
   padding: var(--broca-space-2);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface-raised);
   color: var(--broca-color-fg);
-  font-family: var(--broca-font-mono, monospace);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-family: var(--broca-font-mono);
+  font-size: var(--broca-text-sm);
   line-height: 1.5;
   box-sizing: border-box;
 }
@@ -435,15 +435,15 @@ async function onModel(value: boolean): Promise<void> {
   outline: var(--broca-focus-ring);
 }
 .broca-file-preview__truncated {
-  color: var(--broca-color-warning, #f5a524);
+  color: var(--broca-color-warning);
   white-space: nowrap;
 }
 /* 窄屏：路径独占一行并换行，长代码行换行显示而不是逼用户横向拖；
  * 行号栏在换行后不再与逻辑行对齐，所以直接隐藏（桌面端保持不变）。 */
 @media (max-width: 640px) {
   .broca-file-preview {
-    --broca-file-preview-body-height: clamp(180px, calc(100vh - 260px), 560px);
-    --broca-file-preview-body-height: clamp(180px, calc(100dvh - 260px), 560px);
+    --broca-local-file-preview-body-height: clamp(180px, calc(100vh - 260px), 560px);
+    --broca-local-file-preview-body-height: clamp(180px, calc(100dvh - 260px), 560px);
   }
   .broca-file-preview__meta {
     flex-wrap: wrap;

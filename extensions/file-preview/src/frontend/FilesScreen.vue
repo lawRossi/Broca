@@ -222,7 +222,7 @@ function openRow(file: FileRow): void {
 }
 .broca-files__title h1 {
   margin: 0;
-  font-size: var(--broca-text-xl, 1.25rem);
+  font-size: var(--broca-text-xl);
   font-weight: 600;
 }
 .broca-files__icon {
@@ -230,7 +230,7 @@ function openRow(file: FileRow): void {
 }
 .broca-files__subtitle {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-files__header-actions {
   display: flex;
@@ -256,7 +256,7 @@ function openRow(file: FileRow): void {
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 4px;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-files__crumb:hover {
   background: var(--broca-color-surface-raised);
@@ -267,7 +267,7 @@ function openRow(file: FileRow): void {
 .broca-files__search {
   padding: var(--broca-space-1) var(--broca-space-2);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-md, 8px);
+  border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface);
   color: var(--broca-color-fg);
   min-height: 2rem;
@@ -275,22 +275,22 @@ function openRow(file: FileRow): void {
 .broca-files__table-wrap {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 12px);
+  border-radius: var(--broca-radius-lg);
   overflow: hidden;
 }
 .broca-files__table {
   width: 100%;
   border-collapse: collapse;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-files__table thead th {
   text-align: left;
   padding: var(--broca-space-2) var(--broca-space-3);
   color: var(--broca-color-fg-muted);
   font-weight: 600;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   border-bottom: 1px solid var(--broca-color-border);
-  background: var(--broca-color-surface-raised, rgba(120, 140, 180, 0.06));
+  background: var(--broca-color-surface-raised);
 }
 .broca-files__table td {
   padding: var(--broca-space-2) var(--broca-space-3);
@@ -300,7 +300,7 @@ function openRow(file: FileRow): void {
   cursor: pointer;
 }
 .broca-files__row:hover {
-  background: var(--broca-color-surface-raised, rgba(120, 140, 180, 0.06));
+  background: var(--broca-color-surface-raised);
 }
 .broca-files__name {
   display: flex;
@@ -327,7 +327,7 @@ function openRow(file: FileRow): void {
   color: var(--broca-color-fg-muted);
 }
 .col-perm code {
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
 }
 .broca-files__empty {
   text-align: center;

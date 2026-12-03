@@ -13,6 +13,7 @@
   --broca-color-fg: #303133;
   --broca-color-fg-muted: #909399;
   --broca-color-border: #e4e7ed;
+  --broca-color-border-strong: #c8ccd4;
   --broca-color-focus: #409eff;
   --broca-color-overlay: rgba(15, 23, 42, 0.45);
   --broca-color-code-bg: #f5f7fa;
@@ -26,6 +27,8 @@
   --broca-color-warning: #e6a23c;
   --broca-color-danger: #f56c6c;
   --broca-color-info: #909399;
+  --broca-color-info-soft: #f4f4f5;
+  --broca-color-info-strong: #73767a;
 
   /* typography */
   --broca-font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -35,6 +38,7 @@
   --broca-text-base: 1rem;
   --broca-text-lg: 1.125rem;
   --broca-text-xl: 1.25rem;
+  --broca-text-2xl: 1.5rem;
   --broca-font-normal: 400;
   --broca-font-medium: 500;
   --broca-font-semibold: 600;
@@ -44,13 +48,16 @@
   --broca-space-2: 0.5rem;
   --broca-space-3: 0.75rem;
   --broca-space-4: 1rem;
+  --broca-space-5: 1.25rem;
   --broca-space-6: 1.5rem;
   --broca-space-8: 2rem;
+  --broca-space-10: 2.5rem;
   --broca-radius-sm: 2px;
   --broca-radius-md: 4px;
   --broca-radius-lg: 8px;
   --broca-radius-full: 9999px;
   --broca-touch-min: 32px;
+  --broca-control-height-sm: 18px;
   --broca-focus-ring: 0 0 0 2px var(--broca-color-surface), 0 0 0 4px var(--broca-color-focus);
 
   /* elevation and motion */
@@ -59,4 +66,23 @@
   --broca-shadow-lg: 0 10px 15px -3px rgba(0, 0, 0, 0.16);
   --broca-transition-fast: 150ms ease-in-out;
   --broca-transition-normal: 200ms ease-in-out;
+
+  /* component-level aliases: the titled-panel shape (`UiPanel`).
+   * Every value is an alias of a base token, so the three themes do NOT redeclare
+   * them — they flip with the base tokens automatically. Consumers may override
+   * any of them in their own scope (that is how an extension writes a delta
+   * instead of forking the primitive); see G5 in
+   * plans/frontend-style-contract-convergence-plan.md. */
+  --broca-panel-bg: var(--broca-color-surface);
+  --broca-panel-border-color: var(--broca-color-border);
+  --broca-panel-radius: var(--broca-radius-lg);
+  --broca-panel-title-bg: var(--broca-color-surface-raised);
+  --broca-panel-title-color: var(--broca-color-fg);
+  --broca-panel-title-border-color: var(--broca-color-border);
+  --broca-panel-title-padding: var(--broca-space-2) var(--broca-space-3);
+  --broca-panel-title-gap: var(--broca-space-2);
+  --broca-panel-title-font-size: var(--broca-text-xs);
+  --broca-panel-title-font-weight: var(--broca-font-semibold);
+  --broca-panel-body-padding: var(--broca-space-2) var(--broca-space-3);
+  --broca-panel-actions-height: var(--broca-control-height-sm);
 }

@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: var(--broca-space-2, 8px);
+  gap: var(--broca-space-2);
   padding: 10px 12px;
   color: #f5f6f8;
   background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
@@ -221,29 +221,29 @@ onBeforeUnmount(() => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-lightbox__counter {
   flex-shrink: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   opacity: 0.8;
 }
 .broca-lightbox__button {
   flex-shrink: 0;
-  min-width: var(--broca-touch-min, 32px);
-  min-height: var(--broca-touch-min, 32px);
+  min-width: var(--broca-touch-min);
+  min-height: var(--broca-touch-min);
   border: 0;
-  border-radius: var(--broca-radius-md, 6px);
+  border-radius: var(--broca-radius-md);
   background: rgba(255, 255, 255, 0.12);
   color: inherit;
-  font-size: var(--broca-text-xl, 1.25rem);
+  font-size: var(--broca-text-xl);
   line-height: 1;
   cursor: pointer;
 }
 .broca-lightbox__button:hover,
 .broca-lightbox__button:focus-visible {
   background: rgba(255, 255, 255, 0.24);
-  outline: var(--broca-focus-ring, 2px solid #7aa2ff);
+  outline: var(--broca-focus-ring);
 }
 .broca-lightbox__stage {
   position: absolute;
@@ -260,7 +260,7 @@ onBeforeUnmount(() => {
   width: auto;
   height: auto;
   object-fit: contain;
-  border-radius: var(--broca-radius-md, 6px);
+  border-radius: var(--broca-radius-md);
   background: rgba(255, 255, 255, 0.04);
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
   cursor: zoom-in;
@@ -283,7 +283,7 @@ onBeforeUnmount(() => {
   width: 40px;
   height: 64px;
   border: 0;
-  border-radius: var(--broca-radius-md, 6px);
+  border-radius: var(--broca-radius-md);
   background: rgba(255, 255, 255, 0.12);
   color: #f5f6f8;
   font-size: 1.8rem;
@@ -293,7 +293,7 @@ onBeforeUnmount(() => {
 .broca-lightbox__nav:hover,
 .broca-lightbox__nav:focus-visible {
   background: rgba(255, 255, 255, 0.24);
-  outline: var(--broca-focus-ring, 2px solid #7aa2ff);
+  outline: var(--broca-focus-ring);
 }
 .broca-lightbox__nav--prev {
   left: 10px;
@@ -309,9 +309,9 @@ onBeforeUnmount(() => {
   z-index: 2;
   display: flex;
   justify-content: center;
-  gap: var(--broca-space-3, 12px);
+  gap: var(--broca-space-3);
   color: rgba(245, 246, 248, 0.7);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   pointer-events: none;
 }
 </style>

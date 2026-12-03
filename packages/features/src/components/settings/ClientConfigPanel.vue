@@ -163,12 +163,12 @@ function save(): void {
   gap: var(--broca-space-3);
   padding: var(--broca-space-4);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 8px);
+  border-radius: var(--broca-radius-lg);
   background: var(--broca-color-surface);
 }
 .broca-settings-panel__section h3 {
   margin: 0;
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 600;
   color: var(--broca-color-fg);
 }
@@ -186,7 +186,7 @@ function save(): void {
 .broca-form__label {
   text-align: right;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 .broca-form__control {
   display: flex;
@@ -196,7 +196,7 @@ function save(): void {
 }
 .broca-form__hint {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-settings-panel__actions {
@@ -207,7 +207,7 @@ function save(): void {
 }
 .broca-settings-panel__dirty {
   margin-right: auto;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 /* The row label already names the field; drop ThemeSelector's own label text. */

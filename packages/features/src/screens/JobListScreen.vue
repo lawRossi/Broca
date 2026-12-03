@@ -305,7 +305,7 @@ function clearSession(): void {
   gap: var(--broca-space-4);
   max-width: 80rem;
   margin-inline: auto;
-  padding-bottom: var(--broca-space-10, 2.5rem);
+  padding-bottom: var(--broca-space-10);
 }
 .broca-jobs__header {
   display: flex;
@@ -324,7 +324,7 @@ function clearSession(): void {
 }
 .broca-jobs__title h1 {
   margin: 0;
-  font-size: var(--broca-text-xl, 1.25rem);
+  font-size: var(--broca-text-xl);
   font-weight: 700;
   color: var(--broca-color-fg);
 }
@@ -335,7 +335,7 @@ function clearSession(): void {
 }
 .broca-jobs__count {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 
 .broca-jobs__filters {
@@ -346,8 +346,8 @@ function clearSession(): void {
   padding: var(--broca-space-3) var(--broca-space-4);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
-  box-shadow: var(--broca-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.04));
+  border-radius: var(--broca-radius-lg);
+  box-shadow: var(--broca-shadow-sm);
 }
 .broca-jobs__search {
   position: relative;
@@ -381,18 +381,18 @@ function clearSession(): void {
   padding: var(--broca-space-3) var(--broca-space-4);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   cursor: pointer;
   transition:
     box-shadow 0.15s ease,
     border-color 0.15s ease;
 }
 .broca-jobs__card:hover {
-  box-shadow: var(--broca-shadow-md, 0 6px 16px rgba(0, 0, 0, 0.08));
+  box-shadow: var(--broca-shadow-md);
 }
 .broca-jobs__card.is-selected {
   border-color: var(--broca-color-primary);
-  box-shadow: 0 0 0 2px var(--broca-color-primary-soft, rgba(14, 165, 233, 0.25));
+  box-shadow: 0 0 0 2px var(--broca-color-primary-soft);
 }
 .broca-jobs__checkbox {
   padding-top: 2px;
@@ -426,7 +426,7 @@ function clearSession(): void {
   padding: 0;
   text-align: left;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-base, 1rem);
+  font-size: var(--broca-text-base);
   font-weight: 600;
   cursor: pointer;
 }
@@ -439,7 +439,7 @@ function clearSession(): void {
   flex-direction: column;
   gap: 2px;
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-jobs__meta > div {
@@ -457,12 +457,12 @@ function clearSession(): void {
   white-space: nowrap;
 }
 .broca-jobs__meta dd.is-upcoming {
-  color: var(--broca-color-warning, #d97706);
+  color: var(--broca-color-warning);
 }
 
 .broca-jobs__content {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -476,7 +476,7 @@ function clearSession(): void {
   gap: var(--broca-space-2);
 }
 .broca-jobs__created {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-jobs__actions {
@@ -491,20 +491,20 @@ function clearSession(): void {
   align-items: center;
   justify-content: center;
   gap: var(--broca-space-1);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
 }
 .broca-jobs__state--empty p {
   margin: 0;
 }
 .broca-jobs__state-hint {
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
 }
 
 .broca-jobs__pagination {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
 }
 
 .broca-jobs__bulk {
@@ -521,12 +521,12 @@ function clearSession(): void {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-primary);
   border-radius: 999px;
-  box-shadow: var(--broca-shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.16));
-  font-size: var(--broca-text-sm, 0.875rem);
+  box-shadow: var(--broca-shadow-lg);
+  font-size: var(--broca-text-sm);
 }
 .broca-jobs__bulk-hint {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 
 @media (max-width: 640px) {

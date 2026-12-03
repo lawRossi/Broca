@@ -3,10 +3,16 @@
 // component tests never need a CSS loader. CSS files remain the single source.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import * as prettier from 'prettier'
 
-const root = fileURLToPath(new URL('../../', import.meta.url))
+// `--root <dir>` runs the generator against a fixture tree (guard self-tests in
+// `scripts/frontend/__tests__/`), so destructive probes never touch this repo.
+const rootFlag = process.argv.indexOf('--root')
+const root =
+  rootFlag >= 0 && process.argv[rootFlag + 1]
+    ? resolve(process.argv[rootFlag + 1])
+    : fileURLToPath(new URL('../../', import.meta.url))
 const themeDir = join(root, 'packages/ui/src/themes')
 const target = join(themeDir, 'theme-css.generated.ts')
 const ids = ['light', 'dark', 'vscode-follow']

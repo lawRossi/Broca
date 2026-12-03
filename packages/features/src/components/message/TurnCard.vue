@@ -465,10 +465,10 @@ function openDiff(filePath: string): void {
 .broca-turn-card {
   /* 卡片内所有正文统一 14px（与明细模式正文一致）；只有 reasoning / 工具输出这类
    * mono 技术块仍保持更小的字号，见下方刻意保留的 11px。 */
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   border-radius: 8px;
   padding: 10px 14px;
-  border: 1px solid var(--broca-color-border, #e0e0e0);
+  border: 1px solid var(--broca-color-border);
   border-left-width: 4px;
   border-left-style: solid;
   /* The card must never grow to its table's content width (the table scrolls instead). */
@@ -476,10 +476,10 @@ function openDiff(filePath: string): void {
   min-width: 0;
   max-width: 100%;
   transition: all 0.2s ease;
-  background: var(--broca-color-surface, #fff);
+  background: var(--broca-color-surface);
 }
 .broca-turn-card:hover {
-  border-color: var(--broca-color-primary, #007acc);
+  border-color: var(--broca-color-primary);
 }
 .broca-turn-card:not(.broca-turn-card--consecutive) {
   margin-top: 12px;
@@ -490,13 +490,13 @@ function openDiff(filePath: string): void {
 
 /* Status border colors */
 .broca-turn-card--active {
-  border-left-color: var(--broca-color-primary, #5a8fc9);
+  border-left-color: var(--broca-color-primary);
 }
 .broca-turn-card--completed {
-  border-left-color: var(--broca-color-border, #b0b0b0);
+  border-left-color: var(--broca-color-border);
 }
 .broca-turn-card--error {
-  border-left-color: var(--broca-color-danger, #c95a5a);
+  border-left-color: var(--broca-color-danger);
 }
 
 /* Status dot */
@@ -508,13 +508,13 @@ function openDiff(filePath: string): void {
   flex-shrink: 0;
 }
 .broca-turn-card--active .broca-turn-card__status-dot {
-  background-color: var(--broca-color-primary, #5a8fc9);
+  background-color: var(--broca-color-primary);
 }
 .broca-turn-card--completed .broca-turn-card__status-dot {
-  background-color: var(--broca-color-border, #b0b0b0);
+  background-color: var(--broca-color-border);
 }
 .broca-turn-card--error .broca-turn-card__status-dot {
-  background-color: var(--broca-color-danger, #c95a5a);
+  background-color: var(--broca-color-danger);
 }
 .broca-turn-card__status-dot.is-pulse {
   animation: broca-pulse-dot 1.5s ease-in-out infinite;
@@ -548,17 +548,17 @@ function openDiff(filePath: string): void {
 .broca-turn-card__agent-name {
   flex: 1 1 auto;
   min-width: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .broca-turn-card--completed .broca-turn-card__agent-name {
-  color: var(--broca-color-primary, #5a8fc9);
+  color: var(--broca-color-primary);
 }
 .broca-turn-card--error .broca-turn-card__agent-name {
-  color: var(--broca-color-danger, #c95a5a);
+  color: var(--broca-color-danger);
 }
 .broca-turn-card__seq {
   color: var(--broca-color-fg-muted);
@@ -575,13 +575,13 @@ function openDiff(filePath: string): void {
   white-space: nowrap;
 }
 .broca-turn-card__status[data-status='active'] {
-  color: var(--broca-color-primary, #5a8fc9);
+  color: var(--broca-color-primary);
 }
 .broca-turn-card__status[data-status='completed'] {
-  color: var(--broca-color-success, #16a34a);
+  color: var(--broca-color-success);
 }
 .broca-turn-card__status[data-status='error'] {
-  color: var(--broca-color-danger, #c95a5a);
+  color: var(--broca-color-danger);
 }
 .broca-turn-card__time {
   color: var(--broca-color-fg-muted);
@@ -648,16 +648,16 @@ function openDiff(filePath: string): void {
   padding: 8px 0 8px 10px;
   border-left: 2px solid transparent;
   margin-top: 8px;
-  border-bottom: 1px solid var(--broca-color-border, #e0e0e0);
+  border-bottom: 1px solid var(--broca-color-border);
 }
 .broca-turn-card__user {
-  border-left-color: var(--broca-color-fg-muted, #8e8e8e);
+  border-left-color: var(--broca-color-fg-muted);
 }
 .broca-turn-card__summary {
-  border-left-color: var(--broca-color-warning, #c9a84c);
+  border-left-color: var(--broca-color-warning);
 }
 .broca-turn-card__final {
-  border-left-color: var(--broca-color-primary, #5a8fc9);
+  border-left-color: var(--broca-color-primary);
 }
 
 /* User message */
@@ -681,7 +681,7 @@ function openDiff(filePath: string): void {
 .broca-turn-card__user-item + .broca-turn-card__user-item {
   margin-top: 6px;
   padding-top: 6px;
-  border-top: 1px solid var(--broca-color-border, #e5e5e5);
+  border-top: 1px solid var(--broca-color-border);
 }
 .broca-turn-card__user-text {
   white-space: pre-wrap;
@@ -692,8 +692,8 @@ function openDiff(filePath: string): void {
 .broca-turn-card__user-pane--agent {
   padding: 6px 8px;
   border-radius: 6px;
-  border: 1px dashed var(--broca-color-border, #d0d7de);
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  border: 1px dashed var(--broca-color-border);
+  background: var(--broca-color-surface-raised);
 }
 .broca-turn-card__agent-label {
   font-weight: 500;
@@ -712,7 +712,7 @@ function openDiff(filePath: string): void {
   left: 0;
   right: 0;
   height: 2em;
-  background: linear-gradient(transparent, var(--broca-color-surface, #fff));
+  background: linear-gradient(transparent, var(--broca-color-surface));
   pointer-events: none;
 }
 .broca-turn-card__user-files {
@@ -731,10 +731,10 @@ function openDiff(filePath: string): void {
   border-radius: 6px;
 }
 .broca-turn-card__file-thumb-button:focus-visible {
-  outline: var(--broca-focus-ring, 2px solid #7aa2ff);
+  outline: var(--broca-focus-ring);
 }
 .broca-turn-card__file-thumb-button:hover .broca-turn-card__file-thumb {
-  border-color: var(--broca-color-primary, #7aa2ff);
+  border-color: var(--broca-color-primary);
 }
 .broca-turn-card__file-thumb {
   max-width: 160px;
@@ -743,16 +743,16 @@ function openDiff(filePath: string): void {
   height: auto;
   object-fit: contain;
   border-radius: 6px;
-  border: 1px solid var(--broca-color-border, #e0e0e0);
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  border: 1px solid var(--broca-color-border);
+  background: var(--broca-color-surface-raised);
 }
 .broca-turn-card__file-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  background: var(--broca-color-surface-raised, #f9fafb);
-  border: 1px solid var(--broca-color-border, #e5e7eb);
+  background: var(--broca-color-surface-raised);
+  border: 1px solid var(--broca-color-border);
   border-radius: 4px;
   color: var(--broca-color-fg-muted);
 }
@@ -817,7 +817,7 @@ function openDiff(filePath: string): void {
 /* Current call target path（原本错放在「执行摘要」里） */
 .broca-turn-card__tool-file {
   min-width: 0;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   color: var(--broca-color-fg-muted);
   /* 长绝对路径换行而不是撑宽卡片（移动端横向滚动条的教训）*/
   overflow-wrap: anywhere;
@@ -883,7 +883,7 @@ function openDiff(filePath: string): void {
 }
 .broca-turn-card__cf-file {
   padding: 1px 0 1px 8px;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
 }
 .broca-turn-card__cf-file-link {
   cursor: pointer;
@@ -907,7 +907,7 @@ function openDiff(filePath: string): void {
 }
 .broca-turn-card__agent-icon {
   flex-shrink: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   margin-top: 2px;
 }
 .broca-turn-card__final-content {
@@ -918,7 +918,7 @@ function openDiff(filePath: string): void {
   word-wrap: break-word;
   overflow-wrap: break-word;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   line-height: 1.6;
 }
 /* Markdown rhythm inside a 14px message body. Global h1–h6 are page-level
@@ -982,9 +982,9 @@ function openDiff(filePath: string): void {
 }
 .broca-turn-card__final-markdown :deep(th),
 .broca-turn-card__final-markdown :deep(td) {
-  padding: var(--broca-space-2, 8px) var(--broca-space-3, 12px);
+  padding: var(--broca-space-2) var(--broca-space-3);
   text-align: left;
-  border-bottom: 1px solid var(--broca-color-border, #e0e0e0);
+  border-bottom: 1px solid var(--broca-color-border);
   overflow-wrap: anywhere;
   word-break: break-word;
 }
@@ -1002,13 +1002,13 @@ function openDiff(filePath: string): void {
     overscroll-behavior-x: contain;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: thin;
-    scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+    scrollbar-color: var(--broca-color-border) transparent;
   }
   .broca-turn-card__final-markdown :deep(table)::-webkit-scrollbar {
     height: 6px;
   }
   .broca-turn-card__final-markdown :deep(table)::-webkit-scrollbar-thumb {
-    background: var(--broca-color-border, #cbd5e1);
+    background: var(--broca-color-border);
     border-radius: 999px;
   }
   .broca-turn-card__final-markdown :deep(th),
@@ -1028,17 +1028,17 @@ function openDiff(filePath: string): void {
   overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: thin;
-  scrollbar-color: var(--broca-color-border, #cbd5e1) transparent;
+  scrollbar-color: var(--broca-color-border) transparent;
 }
 .broca-turn-card__final-markdown :deep(pre)::-webkit-scrollbar {
   height: 6px;
 }
 .broca-turn-card__final-markdown :deep(pre)::-webkit-scrollbar-thumb {
-  background: var(--broca-color-border, #cbd5e1);
+  background: var(--broca-color-border);
   border-radius: 999px;
 }
 .broca-turn-card__final-markdown :deep(th) {
-  background: var(--broca-color-surface-raised, #f6f8fa);
+  background: var(--broca-color-surface-raised);
   color: var(--broca-color-fg);
   font-weight: 600;
 }
@@ -1054,7 +1054,7 @@ function openDiff(filePath: string): void {
   left: 0;
   right: 0;
   height: 3em;
-  background: linear-gradient(transparent, var(--broca-color-surface, #fff));
+  background: linear-gradient(transparent, var(--broca-color-surface));
   pointer-events: none;
 }
 
@@ -1090,14 +1090,14 @@ function openDiff(filePath: string): void {
 .broca-turn-card__reasoning-content {
   margin-top: 6px;
   padding: 8px 12px;
-  border-left: 3px solid var(--broca-color-warning, #b89500);
+  border-left: 3px solid var(--broca-color-warning);
   border-radius: 4px;
 }
 .broca-turn-card__reasoning-text {
   margin: 0;
-  font-family: var(--broca-font-mono, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 11px;
-  color: var(--broca-color-warning, #b89500);
+  color: var(--broca-color-warning);
   white-space: pre-wrap;
   word-break: break-word;
   line-height: 1.5;

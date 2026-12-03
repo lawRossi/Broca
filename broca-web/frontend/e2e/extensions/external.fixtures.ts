@@ -58,3 +58,38 @@ export function uninstallExternalExtension(): void {
   writeIndex([])
   rmSync(join(servedExtensionsDir, EXTERNAL_ID), { recursive: true, force: true })
 }
+
+/* ─────────────── G5：panel-external（通过核心原语渲染 + 覆盖 --broca-panel-*） ─────────────── */
+
+const panelFixtureDir = fileURLToPath(new URL('./fixtures/panel-external/', import.meta.url))
+
+/** 第二个 fixture：它渲染宿主原语 `ctx.ui.UiPanel`，并用注入的 CSS 覆盖面板 token。 */
+export const PANEL_EXTERNAL_ID = 'panel-external'
+
+export interface PanelFixtureOverrides {
+  /** 整份替换 `style.css`：`''` 等价于「覆盖被删除」，用来证明生效的是覆盖本身。 */
+  readonly style?: string
+}
+
+/**
+ * 装 `panel-external`（三个文件：manifest + 入口 + 样式）。
+ *
+ * 与 `hello-external` 同一落点（构建产物的 `extensions/`），理由见文件头：
+ * 不碰入库的 `public/extensions/index.json`，跑完 `git status` 依然干净。
+ * **`style` 必须由 manifest 声明、由 loader 注入** —— 用 `page.addStyleTag` 手写一段
+ * 等价 CSS 是另一回事（那测的是浏览器继承，不是「扩展经加载器拿到形态」）。
+ */
+export function installPanelExtension(overrides: PanelFixtureOverrides = {}): void {
+  const target = join(servedExtensionsDir, PANEL_EXTERNAL_ID)
+  mkdirSync(target, { recursive: true })
+  copyFileSync(join(panelFixtureDir, 'index.js'), join(target, 'index.js'))
+  copyFileSync(join(panelFixtureDir, 'extension.json'), join(target, 'extension.json'))
+  const style = overrides.style ?? readFileSync(join(panelFixtureDir, 'style.css'), 'utf8')
+  writeFileSync(join(target, 'style.css'), style)
+  writeIndex([PANEL_EXTERNAL_ID])
+}
+
+/** 卸掉 `panel-external`（不动索引，调用方自己决定索引该写什么）。 */
+export function uninstallPanelExtension(): void {
+  rmSync(join(servedExtensionsDir, PANEL_EXTERNAL_ID), { recursive: true, force: true })
+}

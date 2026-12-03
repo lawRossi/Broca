@@ -734,7 +734,7 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
   gap: var(--broca-space-3);
 }
 .broca-general__status {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   display: inline-flex;
   align-items: center;
@@ -750,21 +750,21 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
   gap: var(--broca-space-2);
 }
 .broca-general__path {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-general__path code {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
 }
 
 .broca-general__card {
   display: flex;
   flex-direction: column;
-  padding: var(--broca-space-5, 1.25rem);
+  padding: var(--broca-space-5);
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
-  box-shadow: var(--broca-shadow-sm, 0 1px 2px rgba(0, 0, 0, 0.04));
+  border-radius: var(--broca-radius-lg);
+  box-shadow: var(--broca-shadow-sm);
 }
 .broca-general__section {
   display: flex;
@@ -772,19 +772,19 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
   gap: var(--broca-space-3);
 }
 .broca-general__section--divided {
-  margin-top: var(--broca-space-5, 1.25rem);
-  padding-top: var(--broca-space-5, 1.25rem);
+  margin-top: var(--broca-space-5);
+  padding-top: var(--broca-space-5);
   border-top: 1px solid var(--broca-color-border);
 }
 .broca-general__section h3 {
   margin: 0;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   font-weight: 500;
   color: var(--broca-color-fg);
 }
 .broca-general__section-hint {
   margin: calc(-1 * var(--broca-space-1)) 0 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-general__row {
@@ -795,7 +795,7 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
 }
 .broca-general__label {
   padding-top: 0.35rem;
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   color: var(--broca-color-fg);
 }
 .broca-general__control {
@@ -813,16 +813,16 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
   width: 11.25rem;
 }
 .broca-general__unit {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-general__hint {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-general__hint--warn {
-  color: var(--broca-color-warning, #d97706);
+  color: var(--broca-color-warning);
 }
 
 @media (max-width: 640px) {

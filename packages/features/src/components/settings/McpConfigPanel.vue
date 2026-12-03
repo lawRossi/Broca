@@ -650,7 +650,7 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-3);
 }
 .broca-mcp__status {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
   display: inline-flex;
   align-items: center;
@@ -666,11 +666,11 @@ async function resetForm(): Promise<void> {
   gap: var(--broca-space-2);
 }
 .broca-mcp__path {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-mcp__path code {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
 }
 
 .broca-mcp__notice {
@@ -678,11 +678,11 @@ async function resetForm(): Promise<void> {
   align-items: flex-start;
   gap: var(--broca-space-2);
   padding: var(--broca-space-3) var(--broca-space-4);
-  background: var(--broca-color-info-soft, rgba(59, 130, 246, 0.08));
-  border: 1px solid var(--broca-color-info, #3b82f6);
-  border-radius: var(--broca-radius-lg, 10px);
-  font-size: var(--broca-text-xs, 0.75rem);
-  color: var(--broca-color-info-strong, #1d4ed8);
+  background: var(--broca-color-info-soft);
+  border: 1px solid var(--broca-color-info);
+  border-radius: var(--broca-radius-lg);
+  font-size: var(--broca-text-xs);
+  color: var(--broca-color-info-strong);
 }
 .broca-mcp__notice-icon {
   margin-top: 2px;
@@ -696,7 +696,7 @@ async function resetForm(): Promise<void> {
 }
 .broca-mcp__notice code,
 .broca-mcp__path code {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
 }
 
 .broca-mcp__empty {
@@ -704,14 +704,14 @@ async function resetForm(): Promise<void> {
   flex-direction: column;
   align-items: center;
   gap: var(--broca-space-1);
-  padding: var(--broca-space-10, 2.5rem) 0;
+  padding: var(--broca-space-10) 0;
   color: var(--broca-color-fg-muted);
 }
 .broca-mcp__empty p {
   margin: 0;
 }
 .broca-mcp__hint {
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-mcp__empty-action {
   margin-top: var(--broca-space-3);
@@ -725,7 +725,7 @@ async function resetForm(): Promise<void> {
 .broca-mcp__server {
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);
-  border-radius: var(--broca-radius-lg, 10px);
+  border-radius: var(--broca-radius-lg);
   overflow: hidden;
 }
 .broca-mcp__server-head {
@@ -745,12 +745,12 @@ async function resetForm(): Promise<void> {
   background: transparent;
   padding: 0;
   color: var(--broca-color-fg);
-  font-size: var(--broca-text-sm, 0.875rem);
+  font-size: var(--broca-text-sm);
   cursor: pointer;
   text-align: left;
 }
 .broca-mcp__server-name {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -761,7 +761,7 @@ async function resetForm(): Promise<void> {
 }
 .broca-mcp__server-caret {
   color: var(--broca-color-fg-muted);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
 }
 .broca-mcp__server-body {
   display: flex;
@@ -778,14 +778,14 @@ async function resetForm(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-1);
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
 }
 .broca-mcp__field--narrow {
   max-width: 16rem;
 }
 .broca-mcp__json :deep(textarea) {
-  font-family: var(--broca-font-mono, ui-monospace, monospace);
+  font-family: var(--broca-font-mono);
   font-size: 12px;
   line-height: 1.5;
 }
@@ -796,7 +796,7 @@ async function resetForm(): Promise<void> {
 }
 .broca-mcp__error {
   margin: 0;
-  font-size: var(--broca-text-xs, 0.75rem);
+  font-size: var(--broca-text-xs);
   color: var(--broca-color-danger);
 }
 </style>

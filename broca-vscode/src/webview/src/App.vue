@@ -601,7 +601,7 @@ function refreshPage(): void {
   flex-direction: column;
   height: 100%;
   overflow: hidden;
-  background: var(--broca-color-bg, #f9fafb);
+  background: var(--broca-color-bg);
 }
 /* 聊天屏自己内部滚动（三栏 + 底部输入框固定），其余屏交给下面的一层滚动容器。
  * 页面留白（padding）必须自己给：Web 端各页由 `.broca-view` 负责 `--broca-space-3`，

@@ -346,7 +346,7 @@ function submit(): void {
 }
 .broca-create-session__label {
   font-size: var(--broca-text-sm);
-  font-weight: var(--broca-font-medium, 500);
+  font-weight: var(--broca-font-medium);
   color: var(--broca-color-fg);
 }
 .broca-create-session__hint {
@@ -396,7 +396,7 @@ function submit(): void {
 }
 .broca-create-session__category-title {
   font-size: var(--broca-text-sm);
-  font-weight: var(--broca-font-semibold, 600);
+  font-weight: var(--broca-font-semibold);
 }
 .broca-create-session__category-hint {
   font-size: var(--broca-text-xs);
