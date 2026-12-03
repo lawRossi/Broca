@@ -20,7 +20,10 @@ import {
   ProtocolError,
   defineEvent,
   errorEnvelope,
+  httpWireFromEnvelope,
+  httpWireFromTransportFailure,
   nextRequestId,
+  normalizeHostHttpRequest,
   requestEnvelope,
   successEnvelope,
   serializeError,
@@ -35,6 +38,7 @@ import {
   restUplinkNames,
   webViewToExtensionChannels,
   type Envelope,
+  type HttpWireResult,
   type PushEnvelope,
   type RequestEnvelope,
   type ResponseEnvelope,
@@ -71,6 +75,13 @@ export interface ChannelHandlerInfo {
 // ---------------------------------------------------------------------------
 // Name resolution — every op/channel from the single protocol table
 // ---------------------------------------------------------------------------
+
+/**
+ * 扩展出网唯一通道（`platform.http` 的宿主端）。声明在协议表的
+ * `webViewToExtensionChannels` 里，但**不是** REST op：它由 `handleHttpRequest`
+ * 通用处理器回答，因此既不进 `restOperations`，也不进 `chatPanelOverrides`。
+ */
+export const HTTP_REQUEST_CHANNEL = 'httpRequest'
 
 /** Channel-bound REST ops (op name → channel name), derived from the protocol table. */
 const REST_CHANNEL_OPS = new Map<string, string>()
@@ -133,7 +144,10 @@ export function isRegisteredIncomingName(name: string): boolean {
  * alias here means the host never silently drops a well-formed REST op call.
  */
 export function isHostHandleableName(name: string): boolean {
-  return INCOMING_NAMES.has(name) || CHANNEL_BOUND_OPS.has(name)
+  // `httpRequest` is answered by the host-level `handleHttpRequest` handler. It is
+  // declared in the protocol channel table (so `INCOMING_NAMES` already contains it),
+  // but the explicit check keeps the answer independent of that table's keys.
+  return name === HTTP_REQUEST_CHANNEL || INCOMING_NAMES.has(name) || CHANNEL_BOUND_OPS.has(name)
 }
 
 /**
@@ -324,17 +338,31 @@ export function crewTarget(sessionId: string): string {
 // new REST op needs no host-side edit, and panel-scoped channels get explicit
 // overrides from `chatWebView.ts`.
 
-/** Minimal HTTP request shape accepted by `ApiClient.client` (axios compatible). */
-export interface HostHttpRequest {
-  readonly method: 'GET' | 'POST' | 'PUT' | 'DELETE'
+/**
+ * Minimal HTTP request shape accepted by `ApiClient.client` (axios compatible).
+ *
+ * Named `HostAxiosRequest` — **not** `HostHttpRequest` — because it is literally an
+ * axios config (built by `buildRestRequest` from a REST descriptor). The name
+ * `HostHttpRequest` belongs to `@broca/protocol`'s `platform.http` port, which is a
+ * different shape (`{method, path, query, body}`) with different semantics.
+ */
+export interface HostAxiosRequest {
+  readonly method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   readonly url: string
   readonly params?: Record<string, unknown>
   readonly data?: unknown
+  /** Per-request axios timeout (ms); `handleHttpRequest` forwards the port's budget. */
+  readonly timeout?: number
+  /**
+   * Ask `api.ts` to hand back the **whole** `{code,msg,data}` envelope untouched
+   * (no unwrap, no `code!==200` rejection) so `httpRequest` can report it verbatim.
+   */
+  readonly rawEnvelope?: boolean
 }
 
 /** Structural view of the axios instance exposed by `api.ts`. */
 export interface HostHttpClient {
-  request(config: HostHttpRequest): Promise<{ data: unknown }>
+  request(config: HostAxiosRequest): Promise<{ data: unknown; status?: number }>
 }
 
 /** Structural view of `api.ts`'s `ApiClient` — keeps the bridge free of `vscode`. */
@@ -393,7 +421,7 @@ export function restOpForEnvelopeName(name: string): RestOpName | undefined {
  * Path placeholders accept camelCase and snake_case params; leftovers become the
  * query string for GET and the JSON body for POST/PUT/DELETE.
  */
-export function buildRestRequest(op: RestOpName, params: unknown): HostHttpRequest {
+export function buildRestRequest(op: RestOpName, params: unknown): HostAxiosRequest {
   const descriptor = restOperations[op]
   const source: Record<string, unknown> =
     params && typeof params === 'object' ? { ...(params as Record<string, unknown>) } : {}
@@ -431,9 +459,17 @@ export function buildRestRequest(op: RestOpName, params: unknown): HostHttpReque
 export interface HostHandlerCoverage {
   /** Names answered through `api.ts` (REST ops + channel-bound ops). */
   readonly rest: readonly string[]
+  /**
+   * Names answered by the host-level HTTP passthrough (`handleHttpRequest`).
+   *
+   * Deliberately a **separate bucket**: `httpRequest` is a platform capability, not a
+   * REST op, so it must not inflate the `rest.length === 73` denominator that the
+   * contract tests pin to the REST uplink table.
+   */
+  readonly http: readonly string[]
   /** Names answered by panel/native overrides from `chatWebView.ts`. */
   readonly panel: readonly string[]
-  /** Declared incoming names with neither a REST route nor an override. */
+  /** Declared incoming names with neither a route nor an override. */
   readonly unwired: readonly string[]
 }
 
@@ -447,20 +483,77 @@ export interface HostCallHandlerOptions {
 export function hostHandlerCoverage(options: HostCallHandlerOptions): HostHandlerCoverage {
   const overrides = options.overrides ?? {}
   const rest: string[] = []
+  const http: string[] = []
   const panel: string[] = []
   const unwired: string[] = []
   for (const name of incomingChannelNames) {
     if (overrides[name]) panel.push(name)
+    else if (name === HTTP_REQUEST_CHANNEL) http.push(name)
     else if (restOpForEnvelopeName(name)) rest.push(name)
     else unwired.push(name)
   }
-  return { rest, panel, unwired }
+  return { rest, http, panel, unwired }
+}
+
+// ---------------------------------------------------------------------------
+// `httpRequest` — the host half of `platform.http` (extension outbound network)
+// ---------------------------------------------------------------------------
+
+/** Axios error shape we care about (a response means the transport worked). */
+interface AxiosLikeError {
+  readonly message?: unknown
+  readonly response?: { readonly status?: unknown; readonly data?: unknown }
+}
+
+/**
+ * Execute one `platform.http` request on behalf of an extension.
+ *
+ * Why the host does it: inside a VS Code webview an extension has **no network
+ * identity** — the Bearer token only exists in the extension host (`api.ts`). So the
+ * webview uplinks the request here and the host performs it with its own axios
+ * instance (baseURL `${serverUrl}/api`, auth interceptor, 401 handling).
+ *
+ * Why `rawEnvelope`: the backend envelope is `{code,msg,data}` and HTTP **200 with
+ * `code != 200` is legal**, so unwrapping here would lose the business code. With
+ * `rawEnvelope: true` the `api.ts` interceptor hands the whole body back and this
+ * handler converts it to the shared `HttpWireResult` — the same shape the Web adapter
+ * produces, so `readHttpWireResult` (webview side) is the single decision point.
+ *
+ * Always resolves: transport failures become `{code:0,status:0,message}` instead of
+ * rejecting, because the webview needs the failure **data**, not an `UNKNOWN_OP`.
+ * An invalid request never reaches the wire — `normalizeHostHttpRequest` throws
+ * `ProtocolError('VALIDATION_ERROR')` before `api.client.request` is called.
+ */
+export async function handleHttpRequest(api: HostApiLike, params: unknown): Promise<HttpWireResult> {
+  // Same validation the Web adapter runs (`@broca/protocol/ports/http.ts`), so both
+  // ends reject the same illegal paths with the same message.
+  const request = normalizeHostHttpRequest(params)
+  try {
+    const response = await api.client.request({
+      method: request.method,
+      url: request.path,
+      params: request.query,
+      data: request.body,
+      timeout: request.timeoutMs,
+      rawEnvelope: true,
+    })
+    return httpWireFromEnvelope(response.status ?? 200, response.data)
+  } catch (error) {
+    // The transport answered (4xx/5xx): still an envelope, still worth reporting
+    // verbatim — `readHttpWireResult` decides success from `status` + `code`.
+    const failure = error as AxiosLikeError
+    const status = failure?.response?.status
+    if (typeof status === 'number') return httpWireFromEnvelope(status, failure.response?.data)
+    // No response at all (DNS / refused / timeout / CORS): transport failure, status 0.
+    return httpWireFromTransportFailure(serializeError(error).message)
+  }
 }
 
 /**
  * Build the real `callHandler` for `ChannelBridge`.
  *
  *  - override (panel-scoped channel) → chatWebView handler
+ *  - `httpRequest` (host capability) → `handleHttpRequest` (raw envelope wire)
  *  - REST op / channel-bound op      → real `api.ts` request (descriptor driven)
  *  - unknown name                    → structured `UNKNOWN_OP` (never a 15s hang)
  */
@@ -470,6 +563,10 @@ export function createHostCallHandler(options: HostCallHandlerOptions): CallHand
   return async (name, params, ctx) => {
     const override = overrides[name]
     if (override) return await override(params, ctx)
+
+    // Host capability, not a REST op: must win over `restOpForEnvelopeName` so an op
+    // (now or later) never swallows the reserved name.
+    if (name === HTTP_REQUEST_CHANNEL) return await handleHttpRequest(api, params)
 
     const op = restOpForEnvelopeName(name)
     if (op) {

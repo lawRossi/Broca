@@ -19,8 +19,27 @@ import router from '@/router'
 import { apiClient } from './apiClient'
 import { webFeedback } from './feedback'
 import { webHostBridge } from './hostBridge'
+import { webHttpPort } from './httpPort'
 import { createWebRealtime } from './realtimeAdapter'
 import { webStorage } from './storage'
+
+/**
+ * Screen capture is a *host* capability, not a per-extension guess.
+ *
+ * `getDisplayMedia` only exists in a secure context (https / localhost), so an install
+ * served over `http://<LAN-IP>` legitimately cannot capture. Declaring it here lets
+ * `extension.json`'s `requires: ["screenCapture"]` gate the screenshot extension in one
+ * place: the extension is then reported as `unsupported` in 设置 → 扩展 instead of
+ * activating, contributing nothing and warning on every boot.
+ *
+ * Probe at platform-creation time — the flag must describe the page that is loading, and
+ * `navigator.mediaDevices` never appears later in a non-secure context.
+ */
+function canCaptureScreen(): boolean {
+  if (typeof navigator === 'undefined') return false
+  const media = navigator.mediaDevices as MediaDevices | undefined
+  return typeof media?.getDisplayMedia === 'function'
+}
 
 export function createWebPlatform(): PlatformContext {
   return {
@@ -29,6 +48,9 @@ export function createWebPlatform(): PlatformContext {
     // the protocol port only exposes timeout/signal. Cast at the adapter boundary.
     apiClient: apiClient as unknown as PlatformContext['apiClient'],
     realtime: createWebRealtime(),
+    // 扩展出网唯一端口（Task 1.2）：复用 `http` 实例（Bearer / 401 / 静默窗口），
+    // 带 `envelope` 开关把整信封交给 `readHttpWireResult` 判定。
+    http: webHttpPort,
     storage: webStorage,
     feedback: webFeedback,
     hostBridge: webHostBridge,
@@ -38,6 +60,7 @@ export function createWebPlatform(): PlatformContext {
       treeView: false,
       diffEditor: false,
       clipboard: true,
+      screenCapture: canCaptureScreen(),
     },
   }
 }
@@ -164,4 +187,4 @@ export function resetWebPlatformForTests(): void {
   installed = false
 }
 
-export { apiClient, webFeedback, webHostBridge, webStorage, createWebRealtime }
+export { apiClient, webFeedback, webHostBridge, webStorage, webHttpPort, createWebRealtime }

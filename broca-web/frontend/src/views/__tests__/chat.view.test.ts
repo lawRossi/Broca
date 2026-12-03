@@ -130,7 +130,6 @@ vi.mock('@broca/features', async () => {
         'turns',
         'agents',
         'session',
-        'stats',
         'displayMode',
         'mobile',
         'busy',
@@ -164,7 +163,7 @@ vi.mock('@broca/features', async () => {
     AgentSidebar: shell('AgentSidebar', 'agent-sidebar'),
     ChatInfoSidebar: defineComponent({
       name: 'ChatInfoSidebar',
-      props: ['session', 'stats', 'mobile'],
+      props: ['session', 'mobile'],
       template: `<div data-testid="chat-info"><slot name="actions" /><slot /></div>`,
     }),
     AgentConfigDialog: shell('AgentConfigDialog', 'agent-config'),
@@ -270,7 +269,6 @@ vi.mock('@broca/features', async () => {
           get session() {
             return mock.sessionStore.sessions[0]
           },
-          stats: null,
           displayMode: 'detail',
           get mobile() {
             return chatStore.isMobile

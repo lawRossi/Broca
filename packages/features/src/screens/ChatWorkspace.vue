@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Agent, Message, MessageFileRef, Session, SessionStats, StoragePort } from '@broca/protocol'
+import type { Agent, Message, MessageFileRef, Session, StoragePort } from '@broca/protocol'
 import { computed } from 'vue'
 import { UiButton } from '@broca/ui'
 import ChatInput from '../components/input/ChatInput.vue'
@@ -21,7 +21,6 @@ const props = withDefaults(
     turns?: readonly TurnSummary[]
     agents?: readonly Agent[]
     session?: Session
-    stats?: SessionStats | null
     displayMode?: DisplayMode
     mobile?: boolean
     busy?: boolean
@@ -67,7 +66,6 @@ const props = withDefaults(
     turns: () => [],
     agents: () => [],
     session: undefined,
-    stats: null,
     displayMode: 'detail',
     mobile: false,
     busy: false,
@@ -368,7 +366,7 @@ const agentNames = computed<Record<string, string>>(() =>
         :style="{ display: showRight() }"
       >
         <slot name="right">
-          <ChatInfoSidebar :session="session" :stats="stats" :mobile="mobile" />
+          <ChatInfoSidebar :session="session" :mobile="mobile" />
         </slot>
       </aside>
     </div>

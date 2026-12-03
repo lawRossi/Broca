@@ -19,8 +19,6 @@ import type {
   GeneralConfig,
   JobDetail,
   JobQueryParams,
-  JobUpdateRequest,
-  JobExecutionsResponse,
   JobsResponse,
   LLMModel,
   LLMProvider,
@@ -29,15 +27,11 @@ import type {
   McpConfig,
   MessagesResponse,
   RunnerInfo,
-  RunnerStats,
   Session,
   SessionQueryParams,
   SessionsResponse,
-  SessionStats,
   TaskCreateRequest,
   TaskDetail,
-  TaskChildrenResponse,
-  TaskCommentsResponse,
   TaskQueryParams,
   TaskSearchParams,
   TaskUpdateRequest,
@@ -99,18 +93,6 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, passthrough: true },
   },
-  searchSessionMessages: {
-    method: 'GET',
-    path: '/session/${sessionId}/messages/search',
-    silent: false,
-    bindings: { http: true, channel: webViewChannel('searchMessages') },
-  },
-  getSearchFilters: {
-    method: 'GET',
-    path: '/session/${sessionId}/messages/search/filters',
-    silent: false,
-    bindings: { http: true, channel: webViewChannel('getSearchFilters') },
-  },
   createSession: {
     method: 'POST',
     path: '/session/sessions',
@@ -135,12 +117,6 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, passthrough: true },
   },
-  getSessionStats: {
-    method: 'GET',
-    path: '/session/${sessionId}/stats',
-    silent: false,
-    bindings: { http: true, channel: webViewChannel('fetchSessionStats') },
-  },
   getSessionTurns: {
     method: 'GET',
     path: '/session/${sessionId}/turns',
@@ -150,13 +126,6 @@ export const restOperations = {
   getFileDiff: {
     method: 'GET',
     path: '/session/${sessionId}/turns/${turnId}/file-diff',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
-  getRunners: { method: 'GET', path: '/session/runners', silent: false, bindings: { http: true, passthrough: true } },
-  getRunnerStats: {
-    method: 'GET',
-    path: '/session/runners/stats',
     silent: false,
     bindings: { http: true, passthrough: true },
   },
@@ -317,7 +286,6 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, channel: webViewChannel('fetchCommands') },
   },
-  getCommand: { method: 'GET', path: '/commands/${name}', silent: false, bindings: { http: true, passthrough: true } },
   uploadFile: {
     method: 'POST',
     path: '/files/upload',
@@ -331,7 +299,6 @@ export const restOperations = {
     bindings: { http: true, channel: webViewChannel('listFiles') },
   },
   completeFiles: { method: 'GET', path: '/files/complete', silent: false, bindings: { http: true, passthrough: true } },
-  getFileInfo: { method: 'GET', path: '/files/info', silent: false, bindings: { http: true, passthrough: true } },
   previewFile: { method: 'GET', path: '/files/preview', silent: false, bindings: { http: true, passthrough: true } },
   getHomeDirectory: { method: 'GET', path: '/files/home', silent: false, bindings: { http: true, passthrough: true } },
   getJobs: {
@@ -346,19 +313,12 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, channel: webViewChannel('fetchJobDetail') },
   },
-  getJobExecutions: {
-    method: 'GET',
-    path: '/job/${jobId}/executions',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
   executeJobNow: {
     method: 'POST',
     path: '/job/${jobId}/execute',
     silent: false,
     bindings: { http: true, channel: webViewChannel('executeJob') },
   },
-  updateJob: { method: 'PUT', path: '/job/${jobId}', silent: false, bindings: { http: true, passthrough: true } },
   deleteJob: {
     method: 'DELETE',
     path: '/job/${jobId}',
@@ -407,38 +367,17 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, channel: webViewChannel('deleteTask') },
   },
-  getTaskComments: {
-    method: 'GET',
-    path: '/task/${taskId}/comments',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
   addTaskComment: {
     method: 'POST',
     path: '/task/${taskId}/comments',
     silent: false,
     bindings: { http: true, channel: webViewChannel('addTaskComment') },
   },
-  getTaskChildren: {
-    method: 'GET',
-    path: '/task/${taskId}/children',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
   searchTasks: { method: 'GET', path: '/task/search', silent: false, bindings: { http: true, passthrough: true } },
   login: { method: 'POST', path: '/auth/login', silent: false, bindings: { http: true, httpOnly: true } },
   getUserInfo: { method: 'GET', path: '/user/info', silent: false, bindings: { http: true, httpOnly: true } },
   addUserInfo: { method: 'POST', path: '/user/add_info', silent: false, bindings: { http: true, httpOnly: true } },
   localLogin: { method: 'POST', path: '/auth/local-login', silent: false, bindings: { http: true, httpOnly: true } },
-  // `/files/edit` 把路径放在 query（`PUT /files/edit?path=…` + body `{content}`）。PUT 没有
-  // 「非 body 参数」的传输通道，路径必须写进本表，否则 `path` 会被当成 body 字段而丢失
-  // （后端 422）。这曾是「编辑能力回退」之外的一处暗坑：op 存在但从来没人调过。
-  editFile: {
-    method: 'PUT',
-    path: '/files/edit?path=${encodeURIComponent(path)}',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
   // Phase 3 / Task 3.4 补齐：Web 端 api/agent.ts 实际调用、但 1.2b 首批登记遗漏的
   // 两个「只读列表」端点（此前仅在 rest.test.ts 的 KNOWN_UNREGISTERED 白名单中）。
   getAvailableTools: { method: 'GET', path: '/tools', silent: false, bindings: { http: true, passthrough: true } },
@@ -508,31 +447,12 @@ export interface RestParamsMap {
   getSession: { session_id: string }
   getSessionAgents: { session_id: string }
   getSessionMessages: { session_id: string; skip?: number; limit?: number }
-  /**
-   * Same server-side filters the `main`-branch Web dialog sends: keyword +
-   * message_type / sender_id / tool_name, newest-or-oldest ordering, and
-   * skip/limit pagination. Extra keys become the GET query string on both hosts.
-   */
-  searchSessionMessages: {
-    session_id: string
-    keyword?: string
-    message_type?: string
-    sender_id?: string
-    tool_name?: string
-    order?: 'asc' | 'desc'
-    skip?: number
-    limit?: number
-  }
-  getSearchFilters: { session_id: string }
   createSession: CreateSessionParams
   updateSession: UpdateSessionParams & { session_id: string }
   deleteSession: { session_id: string }
   deleteSessions: { session_ids: string[] }
-  getSessionStats: { session_id: string }
   getSessionTurns: { session_id: string; skip?: number; limit?: number }
   getFileDiff: { session_id: string; turn_id: string; path: string }
-  getRunners: undefined
-  getRunnerStats: undefined
   getRunnerStatus: { session_id: string }
   restartRunner: { session_id: string }
   stopRunner: { session_id: string }
@@ -560,7 +480,6 @@ export interface RestParamsMap {
   updateAgentConfig: { session_id: string; agent_id: string; config_content: Record<string, unknown> }
   getAgentConfigs: undefined
   getCommands: undefined
-  getCommand: { name: string }
   /** multipart 上传：api 侧传 FormData（协议 types/ 无 DOM 类型，故以自由记录表达） */
   uploadFile: Record<string, unknown>
   /**
@@ -569,7 +488,6 @@ export interface RestParamsMap {
    */
   listFiles: { path?: string; session_id?: string }
   completeFiles: { base?: string; prefix?: string }
-  getFileInfo: { path: string; session_id?: string }
   /**
    * `session_id` 只做**会话工作区边界**：带了就要求 `path` 落在该会话 workspace 内（403 越界），
    * 不带则与改造前一致（消息附件预览走的就是这条不带会话的路径）。
@@ -578,9 +496,7 @@ export interface RestParamsMap {
   getHomeDirectory: undefined
   getJobs: JobQueryParams
   getJobDetail: { job_id: string }
-  getJobExecutions: { job_id: string; skip?: number; limit?: number }
   executeJobNow: { job_id: string }
-  updateJob: JobUpdateRequest & { job_id: string }
   deleteJob: { job_id: string }
   pauseJob: { job_id: string }
   resumeJob: { job_id: string }
@@ -589,15 +505,12 @@ export interface RestParamsMap {
   createTask: TaskCreateRequest
   updateTask: TaskUpdateRequest & { task_id: string }
   deleteTask: { task_id: string }
-  getTaskComments: { task_id: string }
   addTaskComment: CommentCreateRequest & { task_id: string }
-  getTaskChildren: { task_id: string }
   searchTasks: TaskSearchParams
   login: LoginForm
   getUserInfo: undefined
   addUserInfo: UserInfo
   localLogin: undefined
-  editFile: { content: string; path: string; session_id?: string }
   getAvailableTools: undefined
   getAvailableSkills: undefined
   listExtensions: undefined
@@ -644,18 +557,6 @@ interface FileCompleteResponse {
   truncated?: boolean
 }
 
-interface FileInfoResponse extends FileEntry {
-  created_time: number
-  accessed_time: number
-  writable: boolean
-  executable: boolean
-  inode: number
-  device: number
-  hard_links: number
-  uid: number
-  gid: number
-}
-
 interface FilePreviewResponse {
   path: string
   size: number
@@ -667,14 +568,6 @@ interface FilePreviewResponse {
   message?: string
   truncated: boolean
   total_lines?: number
-}
-
-interface FileEditResponse {
-  path: string
-  size: number
-  modified_time: number
-  backup_created: boolean
-  backup_path?: string
 }
 
 interface UploadResponse {
@@ -720,17 +613,12 @@ export interface RestResponseMap {
   getSession: Session
   getSessionAgents: Agent[]
   getSessionMessages: MessagesResponse
-  searchSessionMessages: MessagesResponse
-  getSearchFilters: { tool_names: string[] }
   createSession: CreateSessionResponse
   updateSession: Session
   deleteSession: void
   deleteSessions: void
-  getSessionStats: SessionStats
   getSessionTurns: TurnsResponse
   getFileDiff: { diff: string; file_path: string }
-  getRunners: RunnerInfo[]
-  getRunnerStats: RunnerStats
   getRunnerStatus: RunnerInfo
   restartRunner: { session_id: string; pid: number; status: string }
   stopRunner: void
@@ -758,18 +646,14 @@ export interface RestResponseMap {
   updateAgentConfig: AgentConfigResponse
   getAgentConfigs: AgentConfigResponse[]
   getCommands: CommandsResponse
-  getCommand: CommandInfoResponse
   uploadFile: UploadResponse
   listFiles: FileListResponse
   completeFiles: FileCompleteResponse
-  getFileInfo: FileInfoResponse
   previewFile: FilePreviewResponse
   getHomeDirectory: { home_dir: string }
   getJobs: JobsResponse
   getJobDetail: JobDetail
-  getJobExecutions: JobExecutionsResponse
   executeJobNow: void
-  updateJob: void
   deleteJob: void
   pauseJob: void
   resumeJob: void
@@ -778,15 +662,12 @@ export interface RestResponseMap {
   createTask: { task: Task }
   updateTask: void
   deleteTask: void
-  getTaskComments: TaskCommentsResponse
   addTaskComment: { comment: TaskComment }
-  getTaskChildren: TaskChildrenResponse
   searchTasks: TasksResponse
   login: AuthResult
   getUserInfo: UserInfo
   addUserInfo: UserInfo
   localLogin: AuthResult
-  editFile: FileEditResponse
   getAvailableTools: { tools: string[] }
   getAvailableSkills: { skills: string[] }
   listExtensions: ExtensionListResponse

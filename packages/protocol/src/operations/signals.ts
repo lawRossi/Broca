@@ -82,9 +82,6 @@ export const webviewSignals = {
   runnerStatus: defineSignal<unknown>('runnerStatus', 'extension→webview', {
     channel: 'runnerStatus',
   }),
-  sessionStats: defineSignal<unknown>('sessionStats', 'extension→webview', {
-    channel: 'sessionStats',
-  }),
   crewEvent: defineSignal<unknown>('crewEvent', 'extension→webview', {
     channel: 'crewEvent',
   }),

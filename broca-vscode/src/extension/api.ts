@@ -1,5 +1,19 @@
 import axios, { type AxiosInstance } from 'axios'
 import type { ConfigManager } from './config'
+
+declare module 'axios' {
+  interface AxiosRequestConfig {
+    /**
+     * 原样返回信封：成功拦截器不再解包、也不再因 `code !== 200` 拒绝，调用方拿到
+     * 整个 `{code,msg,data}` body 以及 `response.status`（传输层状态）。
+     *
+     * 存在的理由：扩展出网通道（`bridge.ts::handleHttpRequest`）必须把后端的业务码
+     * 无损带回 webview —— 后端允许 **HTTP 200 + `code != 200`**，无条件解包会把
+     * "成功的失败响应"变成"成功"。401 的自动登出分支不受影响（它只在错误拦截器里）。
+     */
+    rawEnvelope?: boolean
+  }
+}
 import type {
   Session,
   SessionsResponse,
@@ -9,7 +23,6 @@ import type {
   RunnerInfo,
   Agent,
   AgentConfig,
-  SessionStats,
   MessagesResponse,
   TurnsResponse,
   LLMProvider,
@@ -22,9 +35,6 @@ import type {
   CrewConfigFile,
   CrewConfigDetail,
   CommandInfo,
-  SearchParams,
-  SearchFilters,
-  SearchMessagesResponse,
 } from './types'
 
 export class ApiClient {
@@ -59,6 +69,10 @@ export class ApiClient {
     // Response interceptor: unwrap ApiResponse { code, data, msg } → modify response.data in place
     this.client.interceptors.response.use(
       (response) => {
+        // `rawEnvelope` callers (extension `httpRequest` channel) need the whole body
+        // and the transport status; unwrapping or rejecting here would destroy the
+        // business code. See the module declaration above for the full rationale.
+        if ((response.config as { rawEnvelope?: boolean } | undefined)?.rawEnvelope === true) return response
         const body = response.data
         // If the backend wraps in { code: 200, data: { ... }, msg: "..." }
         if (body && typeof body === 'object' && 'code' in body) {
@@ -188,13 +202,6 @@ export class ApiClient {
       params: workspace ? { workspace } : {},
     })
     return response.data.skills || []
-  }
-
-  // ==================== Stats API ====================
-
-  async getSessionStats(sessionId: string): Promise<SessionStats> {
-    const response = await this.client.get(`/session/${sessionId}/stats`)
-    return response.data
   }
 
   // ==================== Message API ====================
@@ -382,28 +389,6 @@ export class ApiClient {
       filename,
       content,
     })
-    return response.data
-  }
-
-  // ==================== Search API ====================
-
-  async searchSessionMessages(sessionId: string, params?: SearchParams): Promise<SearchMessagesResponse> {
-    const response = await this.client.get(`/session/${sessionId}/messages/search`, {
-      params: {
-        keyword: params?.keyword,
-        message_type: params?.message_type,
-        sender_id: params?.sender_id,
-        tool_name: params?.tool_name,
-        order: params?.order ?? 'desc',
-        skip: params?.skip ?? 0,
-        limit: params?.limit ?? 20,
-      },
-    })
-    return response.data
-  }
-
-  async getSearchFilters(sessionId: string): Promise<SearchFilters> {
-    const response = await this.client.get(`/session/${sessionId}/messages/search/filters`)
     return response.data
   }
 }

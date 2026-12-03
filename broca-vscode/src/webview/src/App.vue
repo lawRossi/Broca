@@ -6,7 +6,7 @@
  */
 import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { UiButton, UiConfirmHost, UiToastHost } from '@broca/ui'
-import type { CreateSessionParams, Message, SessionStats } from '@broca/protocol'
+import type { CreateSessionParams, Message } from '@broca/protocol'
 import {
   AgentConfigDialog,
   AgentQueryDialog,
@@ -147,8 +147,10 @@ const currentSession = useCurrentSession({
   loading: () => sessions.loading,
   fetchSession: async (sessionId) => await platform.apiClient.call('getSession', { session_id: sessionId }),
 })
-/** 消息统计（VS Code 目前不统计，保持 null 与 Web 的 `undefined` 同义）。 */
-const sessionStats = computed<SessionStats | null>(() => null)
+/**
+ * 消息统计不再是宿主 props：卡片由 `@broca/ext-message-stats` 贡献到右侧栏 `right` 槽，
+ * 自己经 `platform.http` 打 `/session/{id}/stats` 取数（两端同一份实现），这里只保留会话元数据。
+ */
 /**
  * 聊天屏的绑定层（与 Web 共用，对齐 crew 的 `useCrewWorkspace`）。
  *
@@ -159,7 +161,6 @@ const sessionStats = computed<SessionStats | null>(() => null)
  */
 const shell = useChatShell({
   session: currentSession,
-  stats: sessionStats,
   flush: true,
   // 整个 `NavigationRef` 原样交给导航端口：只取 `screen` 会丢掉 `params`
   // （共享屏幕的「切换会话」会带 `{ source, session_id }`）。
@@ -467,7 +468,6 @@ function refreshPage(): void {
       <template #right>
         <ChatInfoSidebar
           :session="currentSession ?? undefined"
-          :stats="sessionStats"
           :mobile="shell.isMobile"
           @navigate="(target) => goToShellScreen(navigation, target, { session_id: chat.sessionId })"
         />

@@ -14,8 +14,9 @@
 | 需求 | 用哪个 | 不要做什么 |
 |---|---|---|
 | **布局差异**（某页多一个 banner、message 区域额外按钮、Crew toolbar） | **slot**：`ChatWorkspace` 的 `header/banner/left/right/dialogs/message-actions/turn-footer/diff-viewer`，动态 `tool-${name}`；`SettingsWorkspace` 的 `*-extra`；`CrewWorkspace` 的 `#crew-toolbar` | 不要复制整块屏幕到 app 或新增平台专用屏幕 |
+| **聊天页右侧栏多一块面板**（会话信息侧栏里的卡片） | **slot `right`**：渲染位在 `ChatInfoSidebar` 的 `.broca-chat-info__content` 里（Runner Status 之后、`#actions` 之前），scope = `{ sessionId, runnerAlive, refreshTick }`，见 `extensions/message-stats` | 不要往 `ChatInfoSidebar` 里再加一块产品面板（进了 `packages/features` 就关不掉） |
 | **平台原生能力**（VS Code diff editor / 原生选择器 / 语音） | **注册表 token**：`DiffViewer`/`AudioInput`/`FilePicker`/`Feedback`/`SessionPanel`/`HostActions`，在 `createBrocaPlugin({ components })` 注册；**语音的 `AudioInput` 已由内置扩展 `extensions/voice-input` 实现**（扩展侧用 `ctx.contributions.component('AudioInput', …)`，不再由 app 注册） | 不要在共享组件里 `import 'vscode'` 或写平台分支；token 列表不可私增 |
-| **能力有无**（按钮是否显示） | **CapabilityGate** + `PlatformContext.capabilities`：`nativeAudio`/`nativeFilePicker`/`treeView`/`diffEditor`/`clipboard` | 不要用 `<button v-if="platform === 'vscode'">`，能力位由平台上下文声明 |
+| **能力有无**（按钮是否显示） | **CapabilityGate** + `PlatformContext.capabilities`：`nativeAudio`/`nativeFilePicker`/`treeView`/`diffEditor`/`clipboard`/`screenCapture` | 不要用 `<button v-if="platform === 'vscode'">`，能力位由平台上下文声明 |
 | **通用 UI / token** | 直接用 `@broca/ui` 的 `Ui*` 与 `TOKEN_NAMES` 中的 `--broca-*` CSS 变量 | 不要新增 Element Plus 或本地同款组件 |
 
 ### 何时用 slot / 运行时扩展 / 组件 token
@@ -24,7 +25,7 @@
 
 | 想要的东西 | 用哪个机制 | 放哪里 | 例子 |
 |---|---|---|---|
-| 某页多一个按钮/横幅/浮层 | **slot 贡献点**（`ctx.contributions.slot`） | `extensions/<id>/src/frontend/`，或 core 组件里的 `<ExtensionSlot :name>` 渲染位 | 聊天页右上角的 🔍（`header-actions`）、📂 |
+| 某页多一个按钮/横幅/浮层 | **slot 贡献点**（`ctx.contributions.slot`） | `extensions/<id>/src/frontend/`，或 core 组件里的 `<ExtensionSlot :name>` 渲染位 | 聊天页右上角的 🔍（`header-actions`）、📂；右侧栏的消息统计卡片（`right`） |
 | 一整个页面/弹窗/热键+遮罩 | **运行时扩展**（`screen` / `dialogs` 槽 / `root`） | `extensions/<id>/`（清单 + 入口 + 可选后端 router） | 截图、消息搜索、文件预览页 |
 | 替换平台原生实现 | **组件 token**（`component(token, impl)`，token 只能来自 `COMPONENT_TOKENS`） | app 的 `createBrocaPlugin({ components })` 或扩展 | VS Code 的 `DiffViewer`（app 注册）/ `AudioInput`（`extensions/voice-input` 注册） |
 | 换个配色/主题 | **`theme()` 贡献点** | `extensions/<id>/` 或 app 的 `themes` 参数 | 自定义主题 |
@@ -121,6 +122,12 @@ workspace 是服务端字段，所以链路是「`session_id` 进 URL → `/api/
 
 ## 2. 新增 REST op
 
+> **先判断这个 op 该不该存在。** 协议表是**宿主所有**的封闭注册表：只有「两个 app 都要调、
+> 且属于宿主自己的接口」才配一条 op。**扩展私有端点不要加 op** —— 用 `platform.http`
+> 在扩展里直接打自己的后端（见 §6 的 `http` 端口）。加一条扩展私有 op 的代价是 7 处改动
+> （`rest` + `events` + `signals` + 类型 + 两份清单 + 文档），`getSessionStats` 就是被这个
+> 结构逼进去、后来又被 `platform.http` 替换掉的先例。
+
 1. 在 `packages/protocol/src/operations/rest.ts` 的 `restOperations` 增加描述符：
 
    ```ts
@@ -199,9 +206,9 @@ workspace 是服务端字段，所以链路是「`session_id` 进 URL → `/api/
 
 ## 6. 平台适配（Web / VS Code webview）
 
-1. 实现 `PlatformContext` 六个端口：`apiClient`、`realtime`、`storage`、`feedback`、`hostBridge`、`capabilities`。Web 实现 `broca-web/frontend/src/platform/*`，VS Code webview 实现 `broca-vscode/src/webview/src/platform/*`；Extension Host 侧只消费 `@broca/protocol` 的 bridge/envelope。
+1. 实现 `PlatformContext` **七个**端口：`apiClient`、`realtime`、`hostBridge`、`http`、`storage`、`feedback`、`capabilities`（`platform` 是平台标识，不是端口，`PlatformContext` 共 8 个成员）。Web 实现 `broca-web/frontend/src/platform/*`，VS Code webview 实现 `broca-vscode/src/webview/src/platform/*`；Extension Host 侧只消费 `@broca/protocol` 的 bridge/envelope。`http` 的契约见下一小节 —— 它是扩展取**自己的**数据的唯一出网通道，缺了它就只能改共享协议表。
 2. 装配入口只允许一个 `providePlatform()` / `createBrocaPlugin()` 调用点：Web `ensureWebPlatform()` + `webPlatformNavigation(router)`；webview `createWebviewApp()` + `createWebviewNavigation(screen)`。
-3. 能力位在 create 时声明（Web：`nativeAudio/nativeFilePicker/treeView/diffEditor=false, clipboard=true`；webview 全 true），共享组件通过 `CapabilityGate` 消费。
+3. 能力位在 create 时声明（Web：`nativeAudio/nativeFilePicker/treeView/diffEditor=false, clipboard=true, screenCapture=getDisplayMedia 是否存在`；webview 除 `screenCapture` 外全 true），共享组件通过 `CapabilityGate` 消费。
    - **`createBrocaPlugin()` 不需要再传 `capabilities`**：插件从 `platform.capabilities` 自动派生 `CapabilityGate` 的 provider。历史上（Phase 4 前）三个 webview 入口都没有传，导致能力位恒为 false、原生附件/语音入口全部隐藏；R3.2 改为派生后由 `packages/features/src/capabilities.wiring.test.ts` + `broca-vscode/src/webview/src/platform/capabilities.test.ts` 双向锁定（声明为 true → 入口可见；plugin 未派生 → 用例失败）。
 4. 新增宿主能力时先加 token 或 capability 位，再改平台实现；不得在共享包中 import 平台模块。
 5. **输入框端口必须由宿主显式接线**（共享 `ChatInput` 只有一份实现，缺一个端口就是「按钮在、功能死」）：
@@ -245,7 +252,152 @@ workspace 是服务端字段，所以链路是「`session_id` 进 URL → `/api/
    pnpm build:all
    ```
 
-## 7. 验证命令速查
+### `http` 端口：扩展取**自己的**数据的唯一出网通道
+
+> 契约：`packages/protocol/src/ports/http.ts`（纯函数 + 类型，零平台依赖）；两端适配器：
+> `broca-web/frontend/src/platform/http.ts`、`broca-vscode/src/webview/src/platform/http.ts`
+> 与宿主执行端 `broca-vscode/src/extension/api.ts`。
+
+**为什么有它**：`apiClient.call('<op>')` 打的是**宿主所有的封闭注册表**
+（`packages/protocol/src/operations/rest.ts`）。扩展要取一个自己的数据（会话统计 / 消息搜索 /
+保存文件），就必须往那张共享表里塞一条 op —— 而一条扩展私有接口因此膨胀成 7 处改动
+（`rest` + `events` + `signals` + 类型 + 两份清单 + 文档），`getSessionStats` 就是被这个结构逼进去的。
+`http` 让扩展私有端点**归扩展自己**，共享协议表不再知道它。
+
+**签名**（逐字来自 `packages/protocol/src/ports/http.ts`）：
+
+```ts
+interface HttpPort {
+  request<T = unknown>(request: HostHttpRequest): Promise<T>
+  get<T = unknown>(path: string, options?: HttpOptions): Promise<T>
+  post<T = unknown>(path: string, body?: unknown, options?: HttpOptions): Promise<T>
+  put<T = unknown>(path: string, body?: unknown, options?: HttpOptions): Promise<T>
+  patch<T = unknown>(path: string, body?: unknown, options?: HttpOptions): Promise<T>
+  delete<T = unknown>(path: string, options?: HttpOptions): Promise<T>
+}
+
+/** get/delete 的第 2 个参数、post/put/patch 的第 3 个参数 */
+interface HttpOptions {
+  /** 查询串；`null` / `undefined` 表示「这个过滤器没选」，会被丢掉（不发 `?k=null`）。 */
+  readonly query?: Readonly<Record<string, string | number | boolean | null | undefined>>
+  /** 默认 12000，夹取到 [1000, 12000]（上限的理由见下）。 */
+  readonly timeoutMs?: number
+  /** 失败不弹全局 toast（Web 生效，VS Code 无 toast 故忽略）。 */
+  readonly silent?: boolean
+}
+```
+
+`path` 是**相对宿主后端的路径**，**不带 `/api` 前缀**（宿主拼 baseURL）：Web 上
+`get('/session/s1/stats')` 打的是 `GET /api/session/s1/stats`，VS Code 上是
+`${serverUrl}/api/session/s1/stats`、由扩展宿主代为执行（Bearer 只存在于宿主侧）。非法形态由
+`normalizeHostHttpRequest` 统一拒绝，两端同一条规则、同一段文案：绝对 URL、`//evil`、
+含 `..` 段、含 `#`，以及非 GET/POST/PUT/PATCH/DELETE 的方法。
+
+**三个可复制的例子**
+
+1）会话统计 —— 下面是 `extensions/message-stats/src/frontend/MessageStatsCard.vue` 里
+`fetchStats()` 的**逐字副本**（`scripts/frontend/__tests__/docs-http-example.test.mjs` 会比对
+这段与真实源码，改一边不改另一边就红）：
+
+```ts
+async function fetchStats(): Promise<void> {
+  const id = props.sessionId
+  const http = platform?.http
+  if (!id || !http) return
+  loading.value = true
+  try {
+    stats.value = await http.get<SessionStats>(`/session/${id}/stats`, { silent: true })
+  } catch {
+    /* 静默：统计失败不影响聊天（迁移前的行为，保留旧值而不是清空） */
+  } finally {
+    loading.value = false
+  }
+}
+```
+
+失败要**静默**（保留旧值 + 复位 loading），10 秒轮询失败时尤其不能每 10 秒弹一次错。
+
+2）消息搜索 —— `extensions/message-search` 的端点（`GET /session/{id}/messages/search`）：
+
+```ts
+const result = await platform.http.get<MessageSearchResult>(`/session/${id}/messages/search`, {
+  query: { keyword, message_type: type || null, tool_name: tool || null, skip, limit: 50, order: 'desc' },
+})
+// 筛选下拉的来源是同一前缀下的另一个端点
+const filters = await platform.http.get<SearchFilters>(`/session/${id}/messages/search/filters`)
+```
+
+3）保存文件 —— `extensions/file-preview` 的 `PUT /files/edit?path=…`（body 是 `{content}`）：
+
+```ts
+await platform.http.put<void>('/files/edit', { content }, { query: { path, session_id: sessionId } })
+```
+
+**错误语义**：失败一律抛 `HttpError`（`packages/protocol/src/ports/http.ts`），两端返回
+**逐字段相同**的三元组 —— 判定逻辑只有 `readHttpWireResult` 一份实现：
+
+| 字段 | 含义 |
+|---|---|
+| `code` | **业务码** = 后端信封的 `code`（后端允许 `HTTP 200 + code≠200`，所以状态码不足以判定成功）。没有信封时退化为传输层 `status` |
+| `status` | **传输层状态码**（`200` = 请求到达；`404`/`500` = 后端应答）。请求根本没到后端时是 `0`（网络不可达 / 超时 / 被 CORS 拦下），此时 `code` 也是 `0` |
+| `message` | 后端信封的 `msg`；后端没给时是确定性兜底文案：`status` 非 0 → `HTTP <status>`，`status` 为 0 → `request failed before reaching the host` |
+
+```ts
+import { HttpError } from '@broca/protocol'
+
+try {
+  await platform.http.get('/session/s1/stats')
+} catch (error) {
+  if (error instanceof HttpError && error.status === 404) return null   // 会话没了
+  throw error                                                          // 其它错误照旧抛给宿主
+}
+```
+
+非法请求（见上面的 path 规则）抛的是 `HttpError(400, 0, 'invalid http request: …')`：
+`code=400`（请求在到达传输层之前就被拒），`status=0`。
+
+**超时**：`timeoutMs` 默认 `12000`，并**夹取**到 `[1000, 12000]`（`HTTP_TIMEOUT_MS` /
+`HTTP_TIMEOUT_MIN_MS`）。上限刻意小于 VS Code 的信封超时 15s（`packages/protocol/src/ports/envelope.ts`
+的 `EnvelopeDispatcher.request`）—— 若允许 `timeoutMs >= 15000`，慢请求会同时踩到「宿主 HTTP 超时」
+与「信封超时」两条计时器，错误可能是 `HttpError` 也可能是 `TIMEOUT`，那是不可测的 flake。夹到
+12000 让 **HTTP 超时永远先触发**，于是「慢请求」这个场景只有一种可断言的结局。
+
+**禁止裸网络**：`extensions/**` 里出现 `fetch(` / `axios` / `XMLHttpRequest` / `EventSource`
+一律判失败，`pnpm verify:arch` 会以**文件路径**为违规项退出非零（`scripts/frontend/verify-arch.mjs`
+的 `1-zero-network` 段）。`new WebSocket` 只有一个白名单：`extensions/voice-input/` —— ASR 是
+流式协议，本端口明确不支持 WebSocket / 流式响应。
+
+## 7. 第三方 API 与出网策略
+
+**一问一答**：扩展要调第三方 API（飞书 / GitHub / 内部服务）怎么办？
+
+> **走扩展自己的后端**（`backend/extension.py` 的 `router`，宿主统一挂在 `/api` 下），
+> 前端只 `platform.http.get('/<你的前缀>/...')` 打自己的宿主。**不要**在浏览器里直接
+> 打第三方域名。
+
+三条理由，按重要性排序：
+
+1. **CORS 不存在了**。浏览器直连第三方域名要过对方的 CORS 策略（多数不给你开），还要把
+   token 暴露在页面里；走后端是服务端到服务端，没有 CORS，凭据留在**扩展自己的配置文件**
+   （`extensions/<id>/configs.json`，`ctx` 读不到、前端 bundle 也读不到）。
+2. **两端同一份语义**。VS Code webview 没有可用的网络身份（Bearer 只在扩展宿主手里），
+   Web 同源代码虽然能自己 `fetch`，但那会让「同一份扩展代码在两端跑」当场破功 —— 端口
+   本来就是为这件事存在的。
+3. **可审计**。出网只发生在宿主后端，日志、超时、重试、限流都在一处；前端 bundle 里没有
+   任何第三方 URL，`pnpm verify:arch` 也禁止裸网络（见 §6）。
+
+先例：**`extensions/feishu-bridge`** —— 它在后端用 `lark-oapi` 建**出向 WebSocket 长连接**
+收飞书消息，凭据在 `configs.json`，前端只查 `GET /api/feishu-bridge/status`。它连端口都不用，
+因为方向是「服务端主动拉」；同理，需要调第三方 REST 的扩展应该在自己的 `backend/extension.py`
+里 `httpx` 一次，再把结果以 `/api/<prefix>/...` 暴露给前端。
+
+> **这层是约定，不是沙箱**：端口把目的地钉死为宿主后端 `/api`，但扩展仍是**同源同权限**代码
+> —— 它能读 DOM、拿 token、发任何同源请求，`platform.http` 对 `/api` 也**全量开放**（连
+> `DELETE /session/{id}` 这类破坏性端点都能打）。这是**已知且接受**的边界：本端口买到的是
+> 一致性 + 可审计，不是安全隔离。完整的安全边界说明见
+> [`docs/extensions-development.md`](extensions-development.md) §8。
+
+## 8. 验证命令速查
 
 | 目的 | 命令 |
 |---|---|
@@ -257,7 +409,7 @@ workspace 是服务端字段，所以链路是「`session_id` 进 URL → `/api/
 | 完整门禁（静态 + 测试 + 构建 + 视觉） | `pnpm verify:all` |
 | 协议清单 / 字段表 / 主题 CSS 生成物检查 | `node scripts/frontend/gen-protocol-inventory.mjs --check`、`node scripts/frontend/gen-settings-field-map.mjs --check`、`node scripts/frontend/gen-ui-theme-css.mjs --check` |
 
-## 8. 回归测试与隔离约定
+## 9. 回归测试与隔离约定
 
 - 每个 bug 修复必须新增或更新一个能先失败、修复后通过的用例；用例名保留原有行为描述（尤其 C01–C14 与迁移前的断言）。
 - 测试不得读真实 `~/.broca/`、不得监听真实端口；使用临时 fake home（`scripts/frontend/vitest-setup.mjs` 提供）与 mock 传输。`pnpm verify:arch` 静态扫描测试源码中的真实 home/端口字面量。

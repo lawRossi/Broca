@@ -53,6 +53,7 @@ function platform(capabilities: Partial<PlatformContext['capabilities']> = {}): 
     apiClient: { call: vi.fn(async () => ({ extensions: [] })) } as unknown as PlatformContext['apiClient'],
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
+    http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
     feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
     capabilities: {
@@ -61,6 +62,7 @@ function platform(capabilities: Partial<PlatformContext['capabilities']> = {}): 
       treeView: false,
       diffEditor: false,
       clipboard: false,
+      screenCapture: false,
       ...capabilities,
     },
   }

@@ -14,6 +14,24 @@ from httpx import AsyncClient
 from broca.session.models import Message, MessageRole, MessageType
 
 
+def _extension_module(extension_id: str):
+    """取出生产装配里**已经加载**的扩展后端模块。
+
+    `app/api/__init__.py` 在 import 时就通过 `ExtensionHost` 把扩展 router 挂到了
+    `/api` 之下，所以这些端点在本套件里是"真装配"的；但扩展在 import 时把
+    `get_session_service` 等工厂绑定进了**自己的**模块命名空间，patch
+    `app.api.session.*` 对它毫无影响（症状：500 或静默打真实 DB）。
+    因此必须按扩展 id 找到那个已加载的模块，再 patch 它的属性。
+    """
+    from app.extensions.host import get_extension_host
+
+    for entry in get_extension_host().load():
+        if entry.id == extension_id:
+            assert entry.module is not None, f"{extension_id} 加载失败: {entry.error}"
+            return entry.module
+    raise AssertionError(f"扩展未加载: {extension_id}（检查 extensions.json 的启停状态）")
+
+
 class TestCreateSessionAPI:
     """Test POST /api/session/sessions."""
 
@@ -386,14 +404,18 @@ class TestSessionMessagesAPI:
 
 
 class TestSessionSearchAPI:
-    """Test GET /api/session/{session_id}/messages/search."""
+    """Test GET /api/session/{session_id}/messages/search.
+
+    路由属于 `extensions/message-search`（Phase 3 迁移），因此 patch 的必须是扩展模块。
+    """
 
     @pytest.mark.asyncio
     async def test_search_messages(self, async_client: AsyncClient, auth_headers: dict, sample_session):
         """Search messages should return results."""
+        ext = _extension_module("message-search")
         with (
-            patch("app.api.session.get_session_service") as mock_get_session_service,
-            patch("app.api.session.get_message_service") as mock_get_message_service,
+            patch.object(ext, "get_session_service") as mock_get_session_service,
+            patch.object(ext, "get_message_service") as mock_get_message_service,
         ):
             mock_session_svc = MagicMock()
             mock_session_svc.get = AsyncMock(return_value=sample_session)
@@ -429,9 +451,10 @@ class TestSessionSearchAPI:
             session_id="test-session-001",
             data={"content": "hello"},
         )
+        ext = _extension_module("message-search")
         with (
-            patch("app.api.session.get_session_service") as mock_get_session_service,
-            patch("app.api.session.get_message_service") as mock_get_message_service,
+            patch.object(ext, "get_session_service") as mock_get_session_service,
+            patch.object(ext, "get_message_service") as mock_get_message_service,
         ):
             mock_session_svc = MagicMock()
             mock_session_svc.get = AsyncMock(return_value=sample_session)
@@ -455,9 +478,10 @@ class TestSessionSearchAPI:
     @pytest.mark.asyncio
     async def test_search_filters(self, async_client: AsyncClient, auth_headers: dict, sample_session):
         """Search filters should return available options."""
+        ext = _extension_module("message-search")
         with (
-            patch("app.api.session.get_session_service") as mock_get_session_service,
-            patch("app.api.session.get_message_service") as mock_get_message_service,
+            patch.object(ext, "get_session_service") as mock_get_session_service,
+            patch.object(ext, "get_message_service") as mock_get_message_service,
         ):
             mock_session_svc = MagicMock()
             mock_session_svc.get = AsyncMock(return_value=sample_session)
@@ -478,15 +502,20 @@ class TestSessionSearchAPI:
 
 
 class TestSessionStatsAPI:
-    """Test GET /api/session/{session_id}/stats."""
+    """Test GET /api/session/{session_id}/stats.
+
+    路由属于 `extensions/message-stats`（右侧栏卡片与取数一起迁出核心），URL 与迁移前
+    完全一致（扩展声明 `backend.prefix = "/session"`）。
+    """
 
     @pytest.mark.asyncio
     async def test_get_stats(self, async_client: AsyncClient, auth_headers: dict, sample_session):
         """Get session stats."""
+        ext = _extension_module("message-stats")
         with (
-            patch("app.api.session.get_session_service") as mock_get_session_service,
-            patch("app.api.session.get_message_service") as mock_get_message_service,
-            patch("app.api.session.RunnerManager") as mock_runner_manager_cls,
+            patch.object(ext, "get_session_service") as mock_get_session_service,
+            patch.object(ext, "get_message_service") as mock_get_message_service,
+            patch.object(ext, "RunnerManager") as mock_runner_manager_cls,
         ):
             mock_session_svc = MagicMock()
             mock_session_svc.get = AsyncMock(return_value=sample_session)

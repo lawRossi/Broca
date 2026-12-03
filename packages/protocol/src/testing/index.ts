@@ -22,6 +22,8 @@ import type { ErrorCode } from '../ports/envelope.ts'
 import { resolveOperationBinding, resolveRestBinding } from '../ports/bindings.ts'
 import type { Platform } from '../ports/bindings.ts'
 import type { PlatformContext } from '../ports/platform.ts'
+import { HttpError, normalizeHostHttpRequest } from '../ports/http.ts'
+import type { HostHttpRequest, HttpMethod, HttpPort, NormalizedHostHttpRequest } from '../ports/http.ts'
 
 export type MockMode = 'success' | 'error' | 'timeout'
 
@@ -31,12 +33,65 @@ export interface MockOptions {
   readonly capabilities?: Partial<PlatformContext['capabilities']>
 }
 
+/** One recorded `PlatformContext['http']` request (already normalized). */
+export interface MockHttpCall extends NormalizedHostHttpRequest {
+  readonly method: HttpMethod
+}
+
+export interface MockHttpPort extends HttpPort {
+  /** Every request that reached the mock, in order. Rejected (invalid) requests are **not** recorded. */
+  readonly calls: readonly MockHttpCall[]
+}
+
+/**
+ * `createMockPlatform()` 的返回值：多了可断言的 `http.calls`。
+ *
+ * 仍然 assignable 给 `PlatformContext`，所以既有调用点不需要改；只有需要断言"扩展真的
+ * 走了 `platform.http` 而不是 `apiClient.call`"的用例才去看 `calls`。
+ */
+export interface MockPlatformContext extends PlatformContext {
+  readonly http: MockHttpPort
+}
+
 function assert(condition: unknown, message: string): void {
   if (!condition) throw new Error(message)
 }
 
+function createMockHttp(mode: MockMode): MockHttpPort {
+  const calls: MockHttpCall[] = []
+  const run = (request: HostHttpRequest): unknown => {
+    // 走真实校验：非法 path 在 mock 里也要被拒绝，否则「扩展拿它测非法输入」会假绿。
+    const normalized = normalizeHostHttpRequest(request)
+    calls.push(normalized)
+    if (mode === 'error') throw new HttpError(500, 500, `mock http error for ${normalized.path}`)
+    if (mode === 'timeout') throw new HttpError(0, 0, `mock http timeout for ${normalized.path}`)
+    return { ok: true, method: normalized.method, path: normalized.path, query: normalized.query }
+  }
+  return {
+    calls,
+    async request<T = unknown>(request: HostHttpRequest): Promise<T> {
+      return run(request) as T
+    },
+    async get<T = unknown>(path: string, options?: Parameters<HttpPort['get']>[1]): Promise<T> {
+      return run({ ...options, method: 'GET', path }) as T
+    },
+    async post<T = unknown>(path: string, body?: unknown, options?: Parameters<HttpPort['post']>[2]): Promise<T> {
+      return run({ ...options, method: 'POST', path, body }) as T
+    },
+    async put<T = unknown>(path: string, body?: unknown, options?: Parameters<HttpPort['put']>[2]): Promise<T> {
+      return run({ ...options, method: 'PUT', path, body }) as T
+    },
+    async patch<T = unknown>(path: string, body?: unknown, options?: Parameters<HttpPort['patch']>[2]): Promise<T> {
+      return run({ ...options, method: 'PATCH', path, body }) as T
+    },
+    async delete<T = unknown>(path: string, options?: Parameters<HttpPort['delete']>[1]): Promise<T> {
+      return run({ ...options, method: 'DELETE', path }) as T
+    },
+  }
+}
+
 /** In-memory PlatformContext: no network, no DOM, no VS Code API. */
-export function createMockPlatform(options: MockOptions = {}): PlatformContext {
+export function createMockPlatform(options: MockOptions = {}): MockPlatformContext {
   const mode = options.mode ?? 'success'
   const apiClient: PlatformContext['apiClient'] = {
     async call(name, params) {
@@ -95,6 +150,7 @@ export function createMockPlatform(options: MockOptions = {}): PlatformContext {
         subscribe: () => () => {},
       },
     },
+    http: createMockHttp(mode),
     storage: {
       get<T>(key: string): T | null {
         return (memory.get(key) as T | undefined) ?? null
@@ -122,6 +178,8 @@ export function createMockPlatform(options: MockOptions = {}): PlatformContext {
       treeView: true,
       diffEditor: true,
       clipboard: true,
+      // 测试默认不提供屏幕捕获（jsdom 没有 `getDisplayMedia`）；需要时用 `options.capabilities` 覆盖。
+      screenCapture: false,
       ...options.capabilities,
     },
   }
@@ -579,3 +637,5 @@ function generateAdapterCases(options: GenerateOptions, factory: ContractAdapter
 
 // Realtime 端口跨端契约（Web 适配器 / VS Code 适配器跑同一套用例）。
 export * from './realtime.ts'
+// Http 端口跨端契约（同一份用例表驱动 Web 适配器与 VS Code webview 适配器）。
+export * from './http.ts'

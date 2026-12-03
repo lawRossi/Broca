@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import type { Session, SessionStats } from '@broca/protocol'
+import type { Session } from '@broca/protocol'
 import { usePlatform } from '@broca/protocol'
 import { useChatStore } from '../../stores/chat'
+import ExtensionSlot from '../../extensions/ExtensionSlot.vue'
 
 const props = withDefaults(
   defineProps<{
     session?: Session
-    stats?: SessionStats | null
     sessionId?: string
     mobile?: boolean
   }>(),
-  { session: undefined, stats: null, sessionId: '', mobile: false },
+  { session: undefined, sessionId: '', mobile: false },
 )
 
 const emit = defineEmits<{
@@ -21,7 +21,8 @@ const emit = defineEmits<{
 }>()
 
 // Optional: the sidebar works standalone (props-only) in unit tests; when a
-// PlatformContext / chat store is available it self-fetches stats & runner info.
+// PlatformContext / chat store is available it self-fetches the task/job counts
+// and the runner status.
 let platform: ReturnType<typeof usePlatform> | null = null
 try {
   platform = usePlatform()
@@ -35,8 +36,6 @@ try {
   chat = null
 }
 
-const stats = ref<SessionStats | null>(props.stats)
-const statsLoading = ref(false)
 const taskCount = ref(0)
 const jobCount = ref(0)
 const countsLoading = ref(false)
@@ -45,33 +44,21 @@ let pollTimer: ReturnType<typeof setInterval> | null = null
 const effectiveSessionId = computed(() => props.sessionId || props.session?.session_id || chat?.sessionId)
 const workspace = computed(() => props.session?.workspace || '')
 
-function num(map: Record<string, number> | undefined, ...keys: string[]): number {
-  if (!map) return 0
-  for (const key of keys) {
-    if (map[key] != null) return map[key]
-  }
-  return 0
-}
-const userMessages = computed(() => num(stats.value?.messages_by_type, 'MessageType.USER_MESSAGE', 'USER_MESSAGE'))
-const assistantMessages = computed(() =>
-  num(stats.value?.messages_by_type, 'MessageType.AGENT_RESPONSE', 'AGENT_RESPONSE'),
-)
-const toolCalls = computed(() => num(stats.value?.messages_by_type, 'MessageType.TOOL_CALL', 'TOOL_CALL'))
-const toolErrors = computed(() => stats.value?.tool_call_errors ?? 0)
+/**
+ * 「刷新」计数器（`refreshAll` 递增）。
+ *
+ * 「消息统计」卡片已整体迁出到 `@broca/ext-message-stats`（`right` 槽贡献）。扩展拿不到
+ * 宿主的内部方法，所以把「现在该重拉一次」这件事实体成一个**通用**数字信号随 scope
+ * 传给槽内容：谁需要跟随宿主的刷新按钮，谁就 watch 它。核心不认识任何扩展的语义。
+ */
+const refreshTick = ref(0)
 
-async function fetchStats(): Promise<void> {
-  const id = effectiveSessionId.value
-  const api = platform?.apiClient
-  if (!id || !api) return
-  statsLoading.value = true
-  try {
-    stats.value = (await api.call('getSessionStats', { session_id: id })) as SessionStats
-  } catch {
-    /* silent */
-  } finally {
-    statsLoading.value = false
-  }
-}
+/** `right` 槽的输入（扩展侧按 props 声明接收；key 名对不上就等于没传）。 */
+const panelScope = computed(() => ({
+  sessionId: effectiveSessionId.value,
+  runnerAlive: chat?.runnerAlive ?? false,
+  refreshTick: refreshTick.value,
+}))
 
 async function fetchCounts(): Promise<void> {
   const id = effectiveSessionId.value
@@ -148,7 +135,8 @@ async function copyText(text: string, which: 'id' | 'ws'): Promise<void> {
 }
 
 function refreshAll(): void {
-  fetchStats()
+  // 扩展面板（消息统计等）跟随刷新：递增计数器即可，核心不认识任何具体扩展。
+  refreshTick.value += 1
   fetchCounts()
   fetchRunnerStatus()
   emit('refresh')
@@ -158,7 +146,6 @@ function startPolling(): void {
   stopPolling()
   pollTimer = setInterval(() => {
     if (chat?.runnerAlive) {
-      fetchStats()
       fetchCounts()
     }
   }, 10000)
@@ -174,7 +161,6 @@ watch(
   effectiveSessionId,
   (id, prev) => {
     if (id && id !== prev) {
-      fetchStats()
       fetchCounts()
       fetchRunnerStatus()
     }
@@ -184,7 +170,6 @@ watch(
 
 onMounted(() => {
   if (effectiveSessionId.value) {
-    fetchStats()
     fetchCounts()
     fetchRunnerStatus()
   }
@@ -198,7 +183,7 @@ onUnmounted(stopPolling)
     <div class="broca-chat-info__content">
       <!-- Session Info -->
       <section class="broca-chat-info__panel">
-        <div class="broca-chat-info__panel-title">Session Info</div>
+        <div class="broca-chat-info__panel-title" data-testid="panel-title-session-info">Session Info</div>
         <div class="broca-chat-info__panel-body">
           <div class="broca-chat-info__field">
             <span class="broca-chat-info__label">Session ID</span>
@@ -244,7 +229,7 @@ onUnmounted(stopPolling)
 
       <!-- Runner Status -->
       <section class="broca-chat-info__panel">
-        <div class="broca-chat-info__panel-title">
+        <div class="broca-chat-info__panel-title" data-testid="panel-title-runner-status">
           <span>Runner Status</span>
           <button
             class="broca-chat-info__refresh"
@@ -304,32 +289,12 @@ onUnmounted(stopPolling)
         </div>
       </section>
 
-      <!-- Message Statistics -->
-      <section class="broca-chat-info__panel">
-        <div class="broca-chat-info__panel-title"><span>Message Statistics</span></div>
-        <div class="broca-chat-info__panel-body">
-          <div class="broca-chat-info__stat">
-            <span class="broca-chat-info__label">User Messages</span
-            ><span class="broca-chat-info__value mono">{{ userMessages }}</span>
-          </div>
-          <div class="broca-chat-info__stat">
-            <span class="broca-chat-info__label">Assistant Responses</span
-            ><span class="broca-chat-info__value mono">{{ assistantMessages }}</span>
-          </div>
-          <div class="broca-chat-info__stat">
-            <span class="broca-chat-info__label">Tool Calls</span
-            ><span class="broca-chat-info__value mono">{{ toolCalls }}</span>
-          </div>
-          <div class="broca-chat-info__stat">
-            <span class="broca-chat-info__label">Tool Call Errors</span>
-            <span class="broca-chat-info__value mono" :class="{ 'is-error': toolErrors > 0 }">{{ toolErrors }}</span>
-          </div>
-          <div v-if="statsLoading" class="broca-chat-info__stat-loading">
-            <span class="broca-chat-info__spinner" aria-hidden="true" />
-            <span>刷新中...</span>
-          </div>
-        </div>
-      </section>
+      <!-- 右侧栏面板扩展点（`right` 槽）。
+           「消息统计」卡片已整体迁入 `@broca/ext-message-stats`：本文件只保留这个渲染位，
+           槽内 scope 的三个 key（`sessionId` / `runnerAlive` / `refreshTick`）就是扩展唯一的
+           输入通道。空槽**不渲染任何元素、也不产生包裹节点**（`ExtensionSlot` 的契约），
+           所以没装扩展时这里的 DOM 与迁移前完全一致。 -->
+      <ExtensionSlot name="right" :scope="panelScope" />
 
       <div v-if="$slots.actions" class="broca-chat-info__actions" data-testid="chat-info-actions">
         <slot name="actions" />
@@ -435,11 +400,6 @@ onUnmounted(stopPolling)
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.broca-chat-info__value.is-error {
-  color: var(--broca-color-danger, #ef4444);
-  font-weight: 700;
-}
-
 /* Session ID / Workspace groups */
 .broca-chat-info__field {
   padding: 4px 0;
@@ -587,38 +547,7 @@ onUnmounted(stopPolling)
   filter: brightness(0.95);
 }
 
-/* Message statistics */
-.broca-chat-info__stat {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 0;
-  font-size: 12px;
-}
-.broca-chat-info__stat .broca-chat-info__label {
-  flex: 1;
-}
-.broca-chat-info__stat-loading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 0;
-  font-size: 11px;
-  color: var(--broca-color-fg-muted, #6b7280);
-}
-.broca-chat-info__spinner {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--broca-color-border, #e0e0e0);
-  border-top-color: var(--broca-color-fg-muted, #6b7280);
-  border-radius: 50%;
-  animation: broca-info-spin 0.6s linear infinite;
-}
-@keyframes broca-info-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+/* Message statistics 面板已迁入 `@broca/ext-message-stats`（样式随之迁走）。 */
 
 .broca-chat-info__actions {
   display: flex;

@@ -27,6 +27,7 @@ const VSCODE_FLAGS: CapabilityFlags = {
   treeView: true,
   diffEditor: true,
   clipboard: true,
+  screenCapture: false,
 }
 const WEB_FLAGS: CapabilityFlags = {
   nativeAudio: false,
@@ -34,6 +35,7 @@ const WEB_FLAGS: CapabilityFlags = {
   treeView: false,
   diffEditor: false,
   clipboard: true,
+  screenCapture: false,
 }
 
 function platformWith(capabilities: CapabilityFlags): PlatformContext {

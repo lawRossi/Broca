@@ -262,6 +262,11 @@ async function uploadToS3(file: File, cfg: S3Config, customPath?: string): Promi
     Key: path,
     Body: body,
     ContentType: file.type,
+    // Path contains a unique suffix per upload → bytes at a given key never
+    // change. Cloudflare R2 custom domains only cache when the object carries
+    // Cache-Control; without it every <img> load is cf-cache-status: DYNAMIC
+    // and pays a full round-trip to the bucket (seconds per image).
+    CacheControl: 'public, max-age=31536000, immutable',
   })
 
   await client.send(command)

@@ -35,9 +35,19 @@ function platform(): PlatformContext {
     apiClient: {} as PlatformContext['apiClient'],
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
+    http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
     feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
-    capabilities: {} as PlatformContext['capabilities'],
+    // Real flags, not a cast: `requires` is enforced before activation, so an empty object
+    // would silently gate every extension that declares one.
+    capabilities: {
+      nativeAudio: false,
+      nativeFilePicker: false,
+      treeView: false,
+      diffEditor: false,
+      clipboard: true,
+      screenCapture: true,
+    },
   }
 }
 
@@ -141,6 +151,51 @@ describe('createExtensionHost — activation', () => {
 
     expect(host.registry.roots()).toHaveLength(1)
     expect(host.registry.contributionsFor('header-actions')).toHaveLength(1)
+  })
+
+  /**
+   * `requires` used to be enforced by the *external* loader only, so a **built-in** whose
+   * capabilities the host lacks activated anyway: it registered nothing and reported through
+   * `ctx.notify('warn', …)` — the screenshot extension did exactly that on every boot of an
+   * insecure origin (http over a LAN IP), including for users who had disabled it.
+   */
+  it('marks an extension whose `requires` the host lacks as unsupported and never activates it', async () => {
+    const host = createHost({
+      platform: { ...platform(), capabilities: { ...platform().capabilities, screenCapture: false } },
+    })
+    const { module, activate } = fullModule()
+
+    await expect(host.activate(module, manifest({ requires: ['clipboard', 'screenCapture'] }))).resolves.toBe(false)
+
+    expect(activate).not.toHaveBeenCalled()
+    expect(host.registry.extensionIds()).toEqual([])
+    expect(host.states.value[0]).toMatchObject({ id: 'alpha', status: 'unsupported', error: 'missing screenCapture' })
+  })
+
+  it('an explicit toggle cannot bypass a missing capability', async () => {
+    const host = createHost({
+      platform: { ...platform(), capabilities: { ...platform().capabilities, screenCapture: false } },
+    })
+    await host.activate(fullModule().module, manifest({ requires: ['screenCapture'] }))
+
+    await host.setEnabled('alpha', true)
+
+    expect(host.states.value[0]?.status).toBe('unsupported')
+    expect(host.registry.extensionIds()).toEqual([])
+  })
+
+  it('activates normally when every required capability is declared', async () => {
+    const host = createHost({
+      platform: {
+        ...platform(),
+        capabilities: { ...platform().capabilities, clipboard: true, screenCapture: true },
+      },
+    })
+
+    await expect(
+      host.activate(fullModule().module, manifest({ requires: ['clipboard', 'screenCapture'] })),
+    ).resolves.toBe(true)
+    expect(host.states.value[0]?.status).toBe('active')
   })
 })
 

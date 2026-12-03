@@ -93,6 +93,24 @@ describe('ExtensionsPanel', () => {
 
     expect(wrapper.find('[data-testid="extension-status"]').text()).toBe('不适用')
     expect(wrapper.find('[data-testid="extension-error"]').text()).toContain('能力')
+    // 没有缺失能力清单时不编造一个（`error: null` = 后端/加载器只说「不支持」）。
+    expect(wrapper.find('[data-testid="extension-error"]').text()).not.toContain('缺少')
+  })
+
+  /**
+   * 回归：截图扩展在 http（非安全上下文）下 `requires: ["screenCapture"]` 不满足，宿主把它标成
+   * `unsupported`。行内必须说清**缺哪个**能力 —— 只说「不具备所需能力」，用户无从知道
+   * https/localhost 才是解药。
+   */
+  it('names the missing capability an unsupported extension requires', () => {
+    const wrapper = mount(ExtensionsPanel, {
+      props: { extensions: [row({ status: 'unsupported', error: 'missing screenCapture' })] },
+    })
+
+    const text = wrapper.find('[data-testid="extension-error"]').text()
+    expect(text).toContain('缺少')
+    expect(text).toContain('screenCapture')
+    expect(text).not.toContain('missing')
   })
 
   it('renders「未发现扩展」for an empty list', () => {

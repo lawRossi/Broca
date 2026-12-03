@@ -86,21 +86,22 @@ describe('Task 3.4 Web platform adapters', () => {
     expect(put).toHaveBeenCalledWith(descriptor.path.replace('${sessionId}', 's-1'), { description: 'd' }, {})
   })
 
-  it('sends the editFile path in the URL and only content in the body', async () => {
-    // `/files/edit` 的 path 是 query 参数（后端 `PUT /files/edit?path=…` + body `{content}`）。
-    // PUT 没有非 body 参数的传输通道，所以 path 必须由描述符带进 URL；否则它会作为 body
-    // 字段发出去、后端收不到 query 而 422 —— 这正是「编辑能力回退」里的暗坑。
-    const { apiClient } = await import('@/platform/apiClient')
-    await apiClient.call('editFile', { path: '/ws/a b.md', content: 'hi' })
-    expect(put).toHaveBeenCalledWith('/files/edit?path=%2Fws%2Fa%20b.md', { content: 'hi' }, {})
-  })
+  // Phase 3 / Task 3.4：`editFile` 已从协议表删除（`file-preview` 扩展改走 `platform.http.put`
+  // 的 `query` 选项），随之删掉「路径写进 URL」那条用例 —— 它断言的是**描述符模板里内嵌
+  // query** 这个机制，而现在没有任何 REST op 再用这种形态（`grep "path: '.*?" rest.ts` 无输出）。
+  // 同一机制的正向证据搬到了端口侧：`packages/protocol/src/ports/http.ts` 的 `query` 归一 +
+  // `broca-web/frontend/src/platform/http.ts` 适配器用例，以及 `extensions/file-preview` 的
+  // `save_puts_content_with_encoded_path` / `encodes_special_paths`。
 
-  it('resolves getRunners through the protocol table (RunnerStats)', async () => {
+  // Phase 4 / Task 4.1：`getRunners` 已从协议表删除（零消费者）。这条覆盖（「经协议表解析
+  // path + `undefined` 参数 → `params: {}`，响应原样透传」）改用仍在用的 `getSessions` 保留，
+  // 断言强度不变 —— 只是把 op 名换成活的。
+  it('resolves getSessions through the protocol table (SessionsResponse)', async () => {
     const { apiClient } = await import('@/platform/apiClient')
-    const stats = { total_runners: 1, max_concurrent: 2, available_slots: 1, by_status: {}, runners: [] }
-    get.mockResolvedValueOnce(stats)
-    await expect(apiClient.call('getRunners', undefined)).resolves.toEqual(stats)
-    expect(get).toHaveBeenCalledWith(restOperations.getRunners.path, { params: {} })
+    const sessions = { sessions: [{ session_id: 's-1' }], total: 1 }
+    get.mockResolvedValueOnce(sessions)
+    await expect(apiClient.call('getSessions', undefined)).resolves.toEqual(sessions)
+    expect(get).toHaveBeenCalledWith(restOperations.getSessions.path, { params: {} })
   })
 
   it('uses registry event names for socket transport', async () => {

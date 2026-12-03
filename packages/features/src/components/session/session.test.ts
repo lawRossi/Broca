@@ -346,15 +346,22 @@ describe('shared sidebars', () => {
     expect(stats.findAll('.broca-agent-sidebar__stat')).toHaveLength(4)
   })
 
-  it('renders session stats, session id and emits refresh/navigate', async () => {
-    const wrapper = mount(ChatInfoSidebar, {
-      props: {
-        session: sessions[0],
-        stats: { total_messages: 12, messages_by_type: { USER_MESSAGE: 12 }, tool_call_errors: 1 },
-      },
-    })
-    expect(wrapper.text()).toContain('12')
+  it('renders session id / runner panel and emits refresh/navigate (no stats card in core)', async () => {
+    const wrapper = mount(ChatInfoSidebar, { props: { session: sessions[0] } })
+
     expect(wrapper.text()).toContain('s-1')
+    // 「消息统计」卡片已迁入 `@broca/ext-message-stats`（`right` 槽贡献）：
+    // 没有扩展宿主时这里**一个统计行都不该有**，否则就是核心残留。
+    expect(wrapper.text()).not.toContain('Message Statistics')
+    expect(wrapper.text()).not.toContain('Tool Call Errors')
+    // 渲染位本身必须在（扩展要靠它把卡片挂进侧栏）。
+    expect(wrapper.findComponent({ name: 'ExtensionSlot' }).exists()).toBe(true)
+    // 卡片头用**稳定 testid** 作锚（真实页面门禁 I04 按 `[data-testid^="panel-title-"]`
+    // 取三张卡片头）。改名/删掉这里，I04 就不再覆盖第三张卡片 —— 这条断言是它在 jsdom
+    // 侧的对应物，跑得快、失败信息直白。
+    expect(wrapper.find('[data-testid="panel-title-session-info"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="panel-title-runner-status"]').exists()).toBe(true)
+
     await wrapper.find('[data-testid="info-refresh"]').trigger('click')
     expect(wrapper.emitted('refresh')).toHaveLength(1)
     await wrapper.find('[data-testid="info-tasks"]').trigger('click')

@@ -5,15 +5,16 @@
  * 而 Web 端有 `screens.test.ts` 盯住「🔍/📂 不是核心模板的一部分」，VS Code 端却
  * 一条断言都没有 —— 恰好是「两项功能在 VS Code 静默消失」最不容易被发现的地方。
  *
- * 这里用**真实的四个内置扩展**在 `host: 'vscode'` 的 ExtensionHost 上激活，然后断言
+ * 这里用**真实的五个内置扩展**在 `host: 'vscode'` 的 ExtensionHost 上激活，然后断言
  * 贡献点归属（不做 SFC 挂载：本 project 的 SFC 挂载不予支持，见 `app.wiring.test.ts` 头注）：
  *
  * | 断言 | 守的是哪条 |
  * |---|---|
  * | `header-actions` 里唯一贡献来自 `message-search` | 🔍 在 VS Code 由扩展提供，扩展一停就消失 |
+ * | `right` 里唯一贡献来自 `message-stats` | 右侧栏的统计卡片由扩展提供，停用后侧栏少一块而不是留空壳 |
  * | `dialogs` 里唯一贡献来自 `message-search`（+ `chatAction('search')` 可派发） | 弹窗与打开动作同生共死 |
  * | 没有任何 `open-files` 贡献 | VS Code 从来就没有文件浏览页（`file-preview` 只服务 web） |
- * | 没有 `getDisplayMedia` 时截图扩展不产生 root 贡献 + 一条 warn | 与迁移前 `isScreenshotSupported()` 的行为一致（vscode webview 不提供屏幕捕获） |
+ * | 没有 `screenCapture` 能力时截图扩展被标为 `unsupported`、不产生 root 贡献 | webview 不提供屏幕捕获：设置页说明「不适用」，启动期不再 warn |
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import * as vue from 'vue'
@@ -33,6 +34,7 @@ import { extension as screenshotExtension, manifest as screenshotManifest } from
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
 import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
+import { extension as messageStatsExtension, manifest as messageStatsManifest } from '@broca/ext-message-stats'
 
 /** 宿主自己消费的 `@broca/ui` 成员（与 `webview/src/main.ts` 一致，不是整包名字空间）。 */
 const uiPort = {
@@ -70,9 +72,10 @@ async function activateBuiltins(): Promise<void> {
   await host.activate(messageSearchExtension, messageSearchManifest)
   await host.activate(filePreviewExtension, filePreviewManifest)
   await host.activate(voiceInputExtension, voiceInputManifest)
+  await host.activate(messageStatsExtension, messageStatsManifest)
 }
 
-describe('VS Code webview: 四项功能的贡献点归属', () => {
+describe('VS Code webview: 五项功能的贡献点归属', () => {
   it('the 🔍 entry and the search dialog are message-search contributions', async () => {
     await activateBuiltins()
     const registry = host.registry
@@ -151,7 +154,20 @@ describe('VS Code webview: 四项功能的贡献点归属', () => {
     expect(host.componentRegistry.get('AudioInput')).toBeUndefined()
   })
 
-  it('screenshot registers nothing when the host cannot capture the screen', async () => {
+  it('the right-sidebar stats card is a message-stats contribution (both hosts)', async () => {
+    await activateBuiltins()
+    const registry = host.registry
+
+    const right = registry.contributionsFor('right')
+    expect(right).toHaveLength(1)
+    expect(right[0]).toMatchObject({ extensionId: 'message-stats', id: 'message-stats-card' })
+
+    // 停用即从侧栏消失（核心不再内建这块面板，所以「停用」在界面上是可观测的）。
+    registry.removeExtension('message-stats')
+    expect(registry.contributionsFor('right')).toHaveLength(0)
+  })
+
+  it('screenshot is reported as unsupported (not activated) when the host cannot capture the screen', async () => {
     // jsdom 与真实 vscode webview 一样没有 `navigator.mediaDevices.getDisplayMedia`
     expect(navigator.mediaDevices?.getDisplayMedia).toBeUndefined()
 
@@ -159,7 +175,11 @@ describe('VS Code webview: 四项功能的贡献点归属', () => {
     const registry = host.registry
     // 截图扩展：不产生 root 贡献（不可能出现的 overlay 不进页面树）
     expect(registry.roots().some((entry) => entry.extensionId === 'screenshot')).toBe(false)
-    // 但扩展本身是 active 的（这是「宿主能力不足」，不是「扩展坏了」）
-    expect(host.states.value.find((entry) => entry.id === 'screenshot')?.status).toBe('active')
+    // 也不再是「激活了但什么都不贡献」：`requires: ["screenCapture"]` 在宿主侧被拦住，
+    // 设置页据此显示「不适用」，且启动期不再 warn（原来是每次刷新一条 toast）。
+    expect(host.states.value.find((entry) => entry.id === 'screenshot')).toMatchObject({
+      status: 'unsupported',
+      error: 'missing screenCapture',
+    })
   })
 })

@@ -20,7 +20,7 @@
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `src/frontend/FilesPage.vue`                            | 整页容器：`path` prop（宿主从 `?path=` 读出）+ `NavigationPort`；`listFiles` 取数、目录切换、保存后刷新 |
 | `src/frontend/FilesScreen.vue`                          | 列表 / 面包屑 / 搜索 / 能力门禁的 📁「选择目录」（共享屏，逐字搬入）                                    |
-| `src/frontend/FilePreviewDialog.vue` + `filePreview.ts` | 预览 / 编辑弹窗（文本 UTF-8、媒体 base64、`editFile` 保存）与纯函数层                                   |
+| `src/frontend/FilePreviewDialog.vue` + `filePreview.ts` | 预览 / 编辑弹窗（文本 UTF-8、媒体 base64、保存走 `platform.http`）与纯函数层                            |
 | `src/frontend/FilesEntryButton.vue`                     | 聊天页右上角 📂（`slot('header-actions')`）                                                             |
 | `src/frontend/activate.ts`                              | 贡献点注册 + 宿主门禁                                                                                   |
 
@@ -43,6 +43,24 @@
   `packages/features/src/screens/ChatWorkspace.vue` 与本包 `FilesEntryButton.vue`
   各有一份**同值副本**（后者保证挂载点变化时不丢样式）。改一处必须改另一处，
   `data-testid="open-files"` / `title` / `aria-label` 也不许改（e2e 与视觉基线靠它们定位）。
+
+## 数据来源
+
+**保存走 `platform.http`**（Task 3.3），**列表 / 预览仍走共享协议表 op**：
+
+| 能力 | 通道                                                                                                                            | 后端路由                                |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
+| 列表 | `platform.apiClient.call('listFiles', …)`（`FilesPage.vue`）                                                                    | `GET /files/list`                       |
+| 预览 | `platform.apiClient.call('previewFile', …)`（`FilePreviewDialog.vue` 的 `load()`）                                              | `GET /files/preview`                    |
+| 保存 | `platform.http.put('/files/edit', { content }, { query: { path, ...sessionParams() } })`（`FilePreviewDialog.vue` 的 `save()`） | `PUT /files/edit?path=…[&session_id=…]` |
+
+- `listFiles` / `previewFile` 是**核心也在消费的共享面**（聊天页附件、任务详情等），因此留在
+  协议表里不迁；`getFileInfo` 在本扩展零消费者。
+- 保存曾占用共享 op 表的 `editFile`，现已迁到端口：路径原值放 `query`，序列化由端口负责
+  （自己再 `encodeURIComponent` 就是双重编码）；`session_id` **必须**跟着走 —— 后端
+  `_guard_session_workspace()` 只在给了会话时才生效，漏掉它等于静默关掉「不许爬出会话
+  工作区」的 403 边界（见 `backend/extension.py:35-51`）。
+- 后端路由由本扩展的 `backend/extension.py` 提供（`/files/{info,preview,edit}`），**URL 一字不改**。
 
 ## 安装 / 开关
 

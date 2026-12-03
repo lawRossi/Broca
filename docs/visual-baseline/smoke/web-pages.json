@@ -25,10 +25,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -53,10 +53,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -86,10 +86,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -115,7 +115,6 @@
         "GET /api/extensions",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
         "GET /api/session/s-1/runner/status",
@@ -276,10 +275,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -304,10 +303,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -337,10 +336,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -366,7 +365,6 @@
         "GET /api/extensions",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
         "GET /api/session/s-1/runner/status",
@@ -527,10 +525,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -555,10 +553,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -588,10 +586,10 @@
         "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
-        "GET /api/session/s-1/runner/status"
+        "GET /api/session/s-1/runner/status",
+        "GET /api/session/s-1/stats"
       ]
     },
     {
@@ -617,7 +615,6 @@
         "GET /api/extensions",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
-        "GET /api/session/s-1/stats",
         "GET /api/task/tasks?session_id=s-1&limit=1",
         "GET /api/job/jobs?session_id=s-1&limit=1",
         "GET /api/session/s-1/runner/status",

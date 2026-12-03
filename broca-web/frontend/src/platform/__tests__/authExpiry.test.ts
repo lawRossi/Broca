@@ -88,7 +88,15 @@ function provideWebLikePlatform(): void {
     storage: webStorage,
     feedback: webFeedback,
     hostBridge: {} as never,
-    capabilities: { nativeAudio: false, nativeFilePicker: false, treeView: false, diffEditor: false, clipboard: true },
+    http: {} as never,
+    capabilities: {
+      nativeAudio: false,
+      nativeFilePicker: false,
+      treeView: false,
+      diffEditor: false,
+      clipboard: true,
+      screenCapture: false,
+    },
   })
 }
 

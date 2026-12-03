@@ -231,7 +231,21 @@ export function apiPayload(pathname: string, overrides: ApiPayloadOverrides = {}
     const turns = overrides.turns ?? []
     return { turns, total: turns.length, skip: 0, limit: 50 }
   }
-  if (/\/session\/[^/]+\/stats$/u.test(pathname)) return { total_tokens: 0, prompt_tokens: 0, completion_tokens: 0 }
+  // `SessionStats` 的真实形状是 `{ total_messages, messages_by_type, tool_call_errors }`
+  // （`packages/protocol/src/types/session.ts`）。旧 fixture 给的是 `{ total_tokens, ... }`
+  // ——形状错了卡片不崩、只静默全 0，"数字正确"因此永远无法被页面门禁断言。数值给非零，
+  // 且 `messages_by_type` 的 key 用后端真实的枚举名（`MessageType.*`）。
+  if (/\/session\/[^/]+\/stats$/u.test(pathname)) {
+    return {
+      total_messages: 12,
+      messages_by_type: {
+        'MessageType.USER_MESSAGE': 3,
+        'MessageType.AGENT_RESPONSE': 4,
+        'MessageType.TOOL_CALL': 5,
+      },
+      tool_call_errors: 1,
+    }
+  }
   // RunnerInfo 的形状来自协议（`status: 'alive'`），不是 `{alive:true}`：
   // 形状错了 `runnerAlive` 恒为 false，输入框会被判成「进程未运行」而整块禁用。
   if (/\/session\/[^/]+\/runner\/status$/u.test(pathname)) {

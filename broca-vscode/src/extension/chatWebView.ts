@@ -1085,15 +1085,6 @@ export class ChatWebViewManager {
     }
   }
 
-  private async handleFetchSessionStats(sessionId: string, panel: vscode.WebviewPanel) {
-    try {
-      const stats = await this.apiClient.getSessionStats(sessionId)
-      this.postToPanel(panel, { type: 'sessionStats', payload: stats } as ExtensionToWebView)
-    } catch (error: any) {
-      console.error('Failed to fetch session stats:', error)
-    }
-  }
-
   private async handleGetSession(sessionId: string, panel: vscode.WebviewPanel) {
     try {
       const session = await this.apiClient.getSession(sessionId)
@@ -1225,6 +1216,11 @@ export class ChatWebViewManager {
           Key: path,
           Body: buffer,
           ContentType: payload.fileType,
+          // Path is unique per upload (timestamp + random id) → bytes at a
+          // given key never change. Cloudflare R2 custom domains only cache
+          // objects that carry Cache-Control; without it every <img> load is
+          // cf-cache-status: DYNAMIC and pays a full round-trip to the bucket.
+          CacheControl: 'public, max-age=31536000, immutable',
         }),
       )
 
@@ -1701,13 +1697,14 @@ export class ChatWebViewManager {
     html = this.transformResourcePaths(webview, webviewDist, html)
 
     // Inject initial data as a JSON script tag (CSP-safe, no inline JS)
-    const token = this.authManager.token
+    // 注意：**不注入 auth token**。webview 只发信封，所有出网请求都由宿主侧 `api.ts`
+    // 代执行（`platform.http` → `httpRequest` channel），因此 webview 侧既不需要、
+    // 也不应该持有一份凭据副本 —— 那是纯粹多出来的泄漏面。
     const serverUrl = this.configManager.get('serverUrl')
     const wsUrl = this.configManager.get('wsUrl')
 
     const initData: Record<string, any> = {
       sessionId,
-      token: token || '',
       serverUrl: serverUrl || 'http://localhost:9000',
       wsUrl: wsUrl || 'http://localhost:6868',
       // 当前打开的项目路径：创建会话弹窗拿它当工作目录默认值（webview 里读不到 VS Code API）。
@@ -1776,13 +1773,12 @@ export class ChatWebViewManager {
 
     html = this.transformResourcePaths(webview, webviewDist, html)
 
-    const token = this.authManager.token
+    // 同上：crew 面板也不注入 token（取数全走宿主侧 `api.ts`）。
     const serverUrl = this.configManager.get('serverUrl')
     const wsUrl = this.configManager.get('wsUrl')
 
     const initData = {
       sessionId,
-      token: token || '',
       serverUrl: serverUrl || 'http://localhost:9000',
       wsUrl: wsUrl || 'http://localhost:6868',
     }
@@ -1974,58 +1970,6 @@ export class ChatWebViewManager {
       this.postToPanel(panel, {
         type: 'files',
         payload: { base: '', prefix: payload?.prefix || '', completions: [], total: 0 },
-      } as ExtensionToWebView)
-    }
-  }
-
-  // ==================== Search handlers ====================
-
-  private async handleSearchMessages(
-    panel: vscode.WebviewPanel,
-    sessionId: string,
-    payload: {
-      keyword?: string
-      message_type?: string
-      sender_id?: string
-      tool_name?: string
-      order?: string
-      skip?: number
-      limit?: number
-    },
-  ) {
-    try {
-      const result = await this.apiClient.searchSessionMessages(sessionId, {
-        keyword: payload.keyword,
-        message_type: payload.message_type,
-        sender_id: payload.sender_id,
-        tool_name: payload.tool_name,
-        order: (payload.order as 'desc' | 'asc') || 'desc',
-        skip: payload.skip ?? 0,
-        limit: payload.limit ?? 20,
-      })
-      this.postToPanel(panel, {
-        type: 'searchMessages',
-        payload: result,
-      } as ExtensionToWebView)
-    } catch (error: any) {
-      this.postToPanel(panel, {
-        type: 'error',
-        payload: { message: extractErrorMessage(error, '搜索消息失败') },
-      } as ExtensionToWebView)
-    }
-  }
-
-  private async handleGetSearchFilters(panel: vscode.WebviewPanel, sessionId: string) {
-    try {
-      const result = await this.apiClient.getSearchFilters(sessionId)
-      this.postToPanel(panel, {
-        type: 'searchFilters',
-        payload: result,
-      } as ExtensionToWebView)
-    } catch (error: any) {
-      this.postToPanel(panel, {
-        type: 'error',
-        payload: { message: extractErrorMessage(error, '获取搜索筛选选项失败') },
       } as ExtensionToWebView)
     }
   }

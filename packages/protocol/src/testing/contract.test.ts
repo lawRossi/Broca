@@ -3,6 +3,7 @@ import { restOperations, restUplinkName } from '../operations/rest.ts'
 import type { RestOpName } from '../operations/rest.ts'
 import { allChannelDefinitions } from '../operations/events.ts'
 import { ERROR_CODES, ProtocolError } from '../ports/envelope.ts'
+import { HttpError } from '../ports/http.ts'
 import {
   createMockPlatform,
   expectedChannelWire,
@@ -204,5 +205,38 @@ describe('adapter-driven generator (R2.1)', () => {
       expect(drivenOps.has(op), `${op} missing from generated cases`).toBe(true)
       expect(expectedChannelWire(op)).toBe(restUplinkName(op) ?? op)
     }
+  })
+})
+
+describe('mock platform http port', () => {
+  it('mock_http_records_calls', async () => {
+    const ctx = createMockPlatform()
+    await ctx.http.get('/session/s42/stats', { query: { limit: 5 }, silent: true })
+    await ctx.http.put('/files/edit', { content: 'x' }, { query: { path: '/a b.txt' } })
+    expect(ctx.http.calls).toHaveLength(2)
+    expect(ctx.http.calls[0]).toMatchObject({
+      method: 'GET',
+      path: '/session/s42/stats',
+      query: { limit: '5' },
+      silent: true,
+      timeoutMs: 12000,
+    })
+    expect(ctx.http.calls[1]).toMatchObject({
+      method: 'PUT',
+      path: '/files/edit',
+      query: { path: '/a b.txt' },
+      body: { content: 'x' },
+    })
+  })
+
+  it('mock http rejects invalid paths instead of pretending success', async () => {
+    const ctx = createMockPlatform()
+    await expect(ctx.http.get('https://evil.example/x')).rejects.toThrow(/invalid http request/)
+    expect(ctx.http.calls).toHaveLength(0)
+  })
+
+  it('mock http honours the error/timeout modes with an HttpError', async () => {
+    await expect(createMockPlatform({ mode: 'error' }).http.get('/x')).rejects.toBeInstanceOf(HttpError)
+    await expect(createMockPlatform({ mode: 'timeout' }).http.get('/x')).rejects.toBeInstanceOf(HttpError)
   })
 })

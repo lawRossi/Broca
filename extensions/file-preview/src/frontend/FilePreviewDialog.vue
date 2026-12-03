@@ -5,7 +5,8 @@
  * 背景：`9df7101 项目结构调整` 把旧 Web 的 `FilePreview.vue` 与 `FileBrowser.vue`
  * 的编辑能力一起丢掉了，于是「预览不了内容」、也「改不了文件」。这里按当前架构
  * 重建：取数走共享 `previewFile` 协议（文本 UTF-8 / 媒体 base64），保存走
- * `editFile` 协议，渲染走 `UiDialog` + 设计令牌，无第三方 UI 依赖。
+ * `platform.http`（`PUT /files/edit`，扩展私有接口不占共享 op 表），渲染走
+ * `UiDialog` + 设计令牌，无第三方 UI 依赖。
  *
  * 滚动条：整块内容只由 `UiDialog` 的 body 负责纵向滚动（旧实现给代码块和 `<pre>`
  * 各加了一层 `overflow:auto`，于是出现「双滚动条」）；代码块只保留横向滚动，
@@ -181,8 +182,10 @@ async function cancelEdit(): Promise<void> {
 
 async function save(): Promise<void> {
   const path = props.path
-  const api = platform?.apiClient
-  if (!path || !api || saving.value) return
+  // 保存走 `platform.http`（扩展私有接口不再占用共享 op 表的 `editFile` 条目）；
+  // 取数仍走 `previewFile`，那是核心也在消费的共享面。
+  const http = platform?.http
+  if (!path || !http || saving.value) return
   // 与后端限制一致（10MB）：先在前端拦一次，避免白跑一趟。
   const size = new TextEncoder().encode(draft.value).length
   if (size > 10 * 1024 * 1024) {
@@ -194,12 +197,15 @@ async function save(): Promise<void> {
   saving.value = true
   error.value = ''
   try {
-    const res = (await api.call('editFile', { path, content: draft.value, ...sessionParams() })) as
-      | {
-          size?: number
-          modified_time?: number
-        }
-      | undefined
+    // `query` 里的 `path` 传**原值**：序列化（`URLSearchParams`）归端口，自己再
+    // `encodeURIComponent` 一次就是双重编码（`%2520`），服务端解出来是字面量 `%20`。
+    // `session_id` 必须跟着走 —— 后端 `_guard_session_workspace` 只在给了它时才生效，
+    // 漏掉就等于静默关掉「不许爬出会话工作区」的 403 边界。
+    const res = (await http.put<{ size?: number; modified_time?: number }>(
+      '/files/edit',
+      { content: draft.value },
+      { query: { path, ...sessionParams() } },
+    )) as { size?: number; modified_time?: number } | undefined
     text.value = draft.value
     editing.value = false
     totalSize.value = res?.size ?? size

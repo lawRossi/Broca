@@ -6,15 +6,29 @@ import type { Message, PlatformContext, ResponseEnvelope, Unsubscribe } from '@b
 
 export type TestHandler = (payload: unknown) => void
 
+/** One recorded `platform.http` call. */
+export interface TestHttpCall {
+  readonly method: string
+  readonly path: string
+  readonly body: unknown
+}
+
 export interface TestPlatform extends PlatformContext {
   /** Emit a transport event to every handler registered for `name`. */
   emitEvent(name: string, payload: unknown): void
   handlers(name: string): Set<TestHandler>
+  /** Calls made through the in-memory `platform.http` port. */
+  readonly httpCalls: readonly TestHttpCall[]
 }
 
 export function createTestPlatform(): TestPlatform {
   const events = new Map<string, Set<TestHandler>>()
   const memory = new Map<string, unknown>()
+  const httpCalls: TestHttpCall[] = []
+  const recordHttpCall = (method: string, path: string, body: unknown): never => {
+    httpCalls.push({ method, path, body })
+    return null as never
+  }
   const storage: PlatformContext['storage'] = {
     get<T>(key: string): T | null {
       return (memory.get(key) as T | undefined) ?? null
@@ -56,6 +70,30 @@ export function createTestPlatform(): TestPlatform {
       },
     },
     realtime,
+    // `platform.http` 的内存实现：不联网，记录每次调用，供 store 用例断言"扩展真的走了端口"。
+    // 这里不 import `@broca/protocol/testing`（arch guard：features 只允许包根 import），
+    // 所以端口桩在本文件里自带一份。
+    http: {
+      async request(request) {
+        return recordHttpCall(request.method, request.path, request.body)
+      },
+      async get(path) {
+        return recordHttpCall('GET', path, undefined)
+      },
+      async post(path, body) {
+        return recordHttpCall('POST', path, body)
+      },
+      async put(path, body) {
+        return recordHttpCall('PUT', path, body)
+      },
+      async patch(path, body) {
+        return recordHttpCall('PATCH', path, body)
+      },
+      async delete(path) {
+        return recordHttpCall('DELETE', path, undefined)
+      },
+    },
+    httpCalls,
     hostBridge: {
       async openFile() {},
       async viewDiff() {},
@@ -96,6 +134,7 @@ export function createTestPlatform(): TestPlatform {
       treeView: false,
       diffEditor: false,
       clipboard: true,
+      screenCapture: false,
     },
     emitEvent(name, payload) {
       for (const handler of [...(events.get(name) ?? [])]) handler(payload)

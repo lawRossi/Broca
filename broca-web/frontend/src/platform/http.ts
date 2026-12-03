@@ -20,6 +20,16 @@ declare module 'axios' {
   interface AxiosRequestConfig {
     /** Silent mode: no error toast (background polling / local login). */
     silent?: boolean
+    /**
+     * 原样信封：成功拦截器把**整个** `{code,msg,data}` body（连同 `response.status`）
+     * 交回调用方，不解包、不因 `code !== 200` 拒绝。
+     *
+     * 为什么必须有这个开关：后端信封允许 **HTTP 200 + `code != 200`**，而本实例的默认
+     * 行为是 `data.data` 解包 —— 于是"业务失败"在扩展看来会变成"成功但没有数据"。
+     * 只有 `HttpPort`（`platform/httpPort.ts`）用它：拿到整信封后交给
+     * `readHttpWireResult` 统一判定，toast 也由端口按 `silent` 决定。
+     */
+    envelope?: boolean
   }
 }
 
@@ -32,6 +42,11 @@ function extractErrorMsg(data: unknown): string {
 
 function isSilent(config: InternalAxiosRequestConfig | undefined): boolean {
   return Boolean((config as { silent?: boolean } | undefined)?.silent)
+}
+
+/** `HttpPort` 请求：交回整个信封，由端口统一判定（见 `envelope` 的模块声明）。 */
+function isEnvelope(config: InternalAxiosRequestConfig | undefined): boolean {
+  return Boolean((config as { envelope?: boolean } | undefined)?.envelope)
 }
 
 function isLocalLogin(config: InternalAxiosRequestConfig | undefined): boolean {
@@ -83,6 +98,13 @@ http.interceptors.response.use(
   (response: AxiosResponse) => {
     const { data, config } = response
     const silent = isSilent(config)
+    if (isEnvelope(config)) {
+      // A real HTTP answer proves the session again (same side effect as the unwrap
+      // path below). No toast and no rejection here: the whole envelope goes back to
+      // `HttpPort`, which owns both decisions (`readHttpWireResult` + `silent`).
+      clearSessionExpired()
+      return response
+    }
     if (data?.code === 200) {
       // A real answer means whatever session we carry is valid again.
       clearSessionExpired()

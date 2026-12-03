@@ -55,7 +55,7 @@ Web 与 VS Code 的截图能力由**内置扩展 `extensions/screenshot` 提供�
 | `capture.ts` | `getDisplayMedia` 抓帧（用完即 `track.stop()`）、裁剪、`ClipboardItem` 写入、下载降级 |
 | `geometry.ts` | 无 DOM 的纯几何：选区归一化/裁剪、`contain` 适配、CSS px → 源像素映射 |
 
-约束：`getDisplayMedia` 需要安全上下文（HTTPS 或 `localhost`）。VS Code webview 等不支持捕获的宿主下 `isScreenshotSupported()` 为 `false`，组件既不渲染也不劫持 `Ctrl+Shift+X`（该组合在 VS Code 中是扩展视图）。宿主也可复用 `useScreenshot()` 自行挂触发按钮，产出物始终是剪贴板图片。
+约束：`getDisplayMedia` 需要安全上下文（HTTPS 或 `localhost`）。该能力由宿主声明为 `capabilities.screenCapture`（Web：探测 `getDisplayMedia` 是否存在；VS Code webview：`false`），截图扩展在 `extension.json` 里以 `requires: ["clipboard", "screenCapture"]` 声明依赖：**能力缺失时宿主不会激活它**，因此组件既不渲染也不劫持 `Ctrl+Shift+X`（该组合在 VS Code 中是扩展视图），并且**不会**在每次刷新时弹「当前环境不支持截图」——设置 → 扩展里会显示该扩展「不适用」及缺失的能力名。宿主也可复用 `useScreenshot()` 自行挂触发按钮（那条路径在无法捕获时会提示原因），产出物始终是剪贴板图片。
 
 ### 语音输入（内置扩展 `voice-input`）
 

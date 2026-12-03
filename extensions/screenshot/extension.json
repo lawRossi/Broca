@@ -7,5 +7,5 @@
   "hosts": ["web", "vscode"],
   "description": "Ctrl/Cmd+Shift+X 框选截图：PNG 直接写进剪贴板并提示（不自动插入输入框）",
   "author": "broca",
-  "requires": ["clipboard"]
+  "requires": ["clipboard", "screenCapture"]
 }

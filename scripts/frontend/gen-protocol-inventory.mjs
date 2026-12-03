@@ -286,7 +286,13 @@ if (matrixRows.some((row) => row.uplink_mode === 'missing')) {
 }
 // Phase 2 / Task 2.2：新增 listExtensions + setExtensionEnabled（均为 passthrough）
 // plugin-config-editor / Task 1.4：新增 getExtensionConfig + saveExtensionConfig（同为 passthrough）
-const UPLINK_EXPECTED = { channel: 42, passthrough: 31, httpOnly: 4 }
+// Phase 3 / Task 3.4：channel 42 → 39 = 删掉 3 条扩展私有上行 channel（消息统计拉取、
+// 消息搜索、搜索筛选器）；passthrough 31 → 29 = 那 5 条 rest op 里另有 2 条是 passthrough
+// （文件信息、文件编辑），加起来正好是 rest 77 → 72 的差额；httpOnly 不变。
+// Phase 4 / Task 4.1：passthrough 29 → 22 = 删掉 7 条**全是 passthrough** 的零消费者 op
+// （getRunners / getRunnerStats / getCommand / getJobExecutions / updateJob /
+// getTaskComments / getTaskChildren），与 rest 72 → 65 同额；channel / httpOnly 不变。
+const UPLINK_EXPECTED = { channel: 39, passthrough: 22, httpOnly: 4 }
 for (const [mode, expected] of Object.entries(UPLINK_EXPECTED)) {
   const actual = matrixRows.filter((row) => row.uplink_mode === mode).length
   if (actual !== expected) {
@@ -298,7 +304,16 @@ const matrixCsv = [csvRow(MATRIX_HEADER), ...matrixRows.map((row) => csvRow(MATR
 // ---------------------------------------------------------------------------
 // 自检：分母与评审记录的 71/129/40/35/1/3 对齐，任何偏差直接失败（避免静默漏行）
 // ---------------------------------------------------------------------------
-const EXPECTED = { rest: 77, channel: 132, event: 40, signal: 35, subscription: 1, type: 3 }
+// Phase 1 / Task 1.3：channel 132 → 133 = 新增 `httpRequest`（扩展出网唯一通道，宿主代为
+// 执行；不是 REST op，故 rest 仍是 77）。
+// Phase 3 / Task 3.4：扩展私有条目清零 —— rest 77 → 72（消息统计 / 消息搜索 / 搜索筛选器 /
+// 文件信息 / 文件编辑 5 条，其中「文件信息」零消费者、纯删除），channel 133 → 128（对应 5 条
+// 通道：拉取+推送上下行各一对），signal 35 → 34（消息统计信号）。event / subscription / type 不变。
+// Phase 3 / Task 3.5：channel 128 → 127 = 再删 `searchFilters` 下行（宿主 `handleGetSearchFilters`
+// 是它唯一的生产者，删掉该方法后 webview / Web 两端都零消费者）。rest 仍是 72（它不是 REST op）。
+// Phase 4 / Task 4.1：rest 72 → 65 = 删掉 7 条零消费者 REST op（全部是 passthrough，无 channel
+// 绑定、无 socket signal）→ channel / event / signal / subscription / type 一律不变。
+const EXPECTED = { rest: 65, channel: 127, event: 40, signal: 34, subscription: 1, type: 3 }
 for (const [kind, expected] of Object.entries(EXPECTED)) {
   const actual = rows.filter((row) => row.kind === kind).length
   if (actual !== expected) {

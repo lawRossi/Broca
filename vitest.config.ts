@@ -14,6 +14,13 @@ import { defineConfig } from 'vitest/config'
  */
 const setupFiles = [fileURLToPath(new URL('./scripts/frontend/vitest-setup.mjs', import.meta.url))]
 const fromHere = (path: string) => fileURLToPath(new URL(path, import.meta.url))
+const PROJECT_ROOT = fromHere('./')
+/**
+ * `vue` 在仓库根不可解析（工作区根 package.json 不依赖它），所以把 root 统一到仓库根之后
+ * 必须显式给一条别名。指向的仍是同一个真实目录 → 依旧只有**一份** Vue 实例（宿主/扩展
+ * 共享运行时的那条不变量不受影响）。
+ */
+const vueAlias = { vue: fromHere('./packages/features/node_modules/vue') }
 
 /**
  * R3.4 — virtual `vscode` module for the extension-host unit tests.
@@ -219,10 +226,11 @@ const extensionIds = (existsSync(EXTENSIONS_DIR) ? readdirSync(EXTENSIONS_DIR, {
   .sort()
 const extensionProjects = extensionIds.map((id) => ({
   plugins: [vue()],
+  resolve: { alias: vueAlias },
   test: {
     name: `ext-${id}`,
-    root: join(EXTENSIONS_DIR, id),
-    include: ['src/**/*.test.ts'],
+    root: PROJECT_ROOT,
+    include: [`extensions/${id}/src/**/*.test.ts`],
     environment: 'jsdom' as const,
     css: true,
     setupFiles,
@@ -236,23 +244,26 @@ export default defineConfig({
     /**
      * One on-disk transform cache for the whole run is **unsafe** here, so it is off.
      *
-     * Vitest keeps a single cache bucket (`node_modules/.vite/vitest`) for every project,
-     * but projects compile the same shared file differently: `@vitejs/plugin-vue` derives
-     * the `data-v-*` scope id from the path *relative to the project root*, so
-     * `packages/features/src/components/session/SessionCard.vue` has one id under
-     * `root: packages/features` and another under `root: extensions/<id>`. The poisoned
-     * cache then hands a project the other's transform: the component keeps scope id A
-     * while its injected CSS carries id B, the stylesheet silently stops matching and every
-     * `getComputedStyle` assertion reads the initial value. Symptom it caused:
-     * `packages/features/src/components/session/session.test.ts`
-     * (`text-overflow: ellipsis`) red whenever the `extensions/*` projects joined the run —
-     * green alone, green with `--no-cache`, red in the full suite.
+     * `@vitejs/plugin-vue` derives `data-v-*` (`descriptor.id` → `__scopeId`) from the file
+     * path **relative to the project root**, and it keeps that descriptor in a
+     * **module-level** cache keyed by absolute filename. Two projects with different `root`
+     * therefore disagree about one shared SFC: whichever compiles it first wins the cache
+     * entry, the other project gets a component whose scope id no longer matches the
+     * stylesheet it just injected, and every `getComputedStyle` assertion in it silently
+     * reads the initial value.
      *
-     * Per-project `cacheDir` cannot fix it (vitest ignores Vite's per-project `cacheDir` and
-     * hashes everything into that one bucket), and making `root` uniform breaks `vue`
-     * resolution for the extension packages. Correctness wins, and it is free here: the
-     * transform step is not the bottleneck (full run 16.4 s either way), whereas a scope-id
-     * mismatch is a gate that lies permanently.
+     * `cache: false` disables Vite's *disk* transform cache but **not** that in-memory
+     * descriptor cache, so it never was the real fix. The real fix is `root` uniformity:
+     * every project runs with `root: PROJECT_ROOT` (the repo root) and only `include`
+     * differs, so the relative path — hence `descriptor.id` — is identical in all of them.
+     * `vueAlias` exists because the workspace root has no `vue` dependency, and it points
+     * at the one real `vue` directory, so the single-instance invariant still holds.
+     *
+     * Regression that motivated this: with per-project roots the symptom appeared as soon
+     * as the run had one more test file than before — `pnpm test:all` red on
+     * `packages/features/src/components/session/session.test.ts`
+     * (`text-overflow: ellipsis` read as `clip`) while `--project features` stayed green.
+     * Adding a one-line dummy test was enough to flip it, which is how it was pinned.
      */
     cache: false,
     setupFiles,
@@ -260,8 +271,8 @@ export default defineConfig({
       {
         test: {
           name: 'protocol',
-          root: fromHere('./packages/protocol/'),
-          include: ['src/**/*.test.ts'],
+          root: PROJECT_ROOT,
+          include: ['packages/protocol/src/**/*.test.ts'],
           environment: 'node',
           setupFiles,
           env: cwdEnv('./packages/protocol/'),
@@ -270,10 +281,11 @@ export default defineConfig({
       },
       {
         plugins: [vue()],
+        resolve: { alias: vueAlias },
         test: {
           name: 'ui',
-          root: fromHere('./packages/ui/'),
-          include: ['src/**/*.test.ts'],
+          root: PROJECT_ROOT,
+          include: ['packages/ui/src/**/*.test.ts'],
           environment: 'jsdom',
           css: true,
           setupFiles,
@@ -283,10 +295,11 @@ export default defineConfig({
       },
       {
         plugins: [vue()],
+        resolve: { alias: vueAlias },
         test: {
           name: 'features',
-          root: fromHere('./packages/features/'),
-          include: ['src/**/*.test.ts'],
+          root: PROJECT_ROOT,
+          include: ['packages/features/src/**/*.test.ts'],
           environment: 'jsdom',
           css: true,
           setupFiles,
@@ -297,12 +310,12 @@ export default defineConfig({
       {
         plugins: [vue()],
         resolve: {
-          alias: { '@': fromHere('./broca-web/frontend/src') },
+          alias: { '@': fromHere('./broca-web/frontend/src'), ...vueAlias },
         },
         test: {
           name: 'web',
-          root: fromHere('./broca-web/frontend/'),
-          include: ['src/**/*.test.ts'],
+          root: PROJECT_ROOT,
+          include: ['broca-web/frontend/src/**/*.test.ts'],
           exclude: ['e2e/visual/**', '**/node_modules/**', '**/dist/**'],
           environment: 'jsdom',
           globals: true,
@@ -317,10 +330,11 @@ export default defineConfig({
         // shared store (`@broca/features`) to the VS Code Realtime adapter — that
         // import graph pulls `.vue` SFCs. SFC mounting is still not done here.
         plugins: [vscodeStubPlugin, vue()],
+        resolve: { alias: vueAlias },
         test: {
           name: 'vscode',
-          root: fromHere('./broca-vscode/'),
-          include: ['src/**/*.test.ts'],
+          root: PROJECT_ROOT,
+          include: ['broca-vscode/src/**/*.test.ts'],
           environment: 'jsdom',
           setupFiles,
           env: cwdEnv('./broca-vscode/'),
@@ -330,7 +344,7 @@ export default defineConfig({
       {
         test: {
           name: 'guards',
-          root: fromHere('./'),
+          root: PROJECT_ROOT,
           include: ['scripts/frontend/__tests__/**/*.test.mjs'],
           environment: 'node',
           setupFiles,

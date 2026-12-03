@@ -22,7 +22,9 @@ import {
   isRegisteredIncomingName,
   resolveChannel,
   restOpForEnvelopeName,
-  type HostHttpRequest,
+  HTTP_REQUEST_CHANNEL,
+  handleHttpRequest,
+  type HostAxiosRequest,
   type HostOverrides,
 } from './bridge.ts'
 import { firstFrameThemeAttribute, injectFirstFrameTheme, postThemeChanged } from './theme.ts'
@@ -203,18 +205,18 @@ test('R1.1: REST passthrough 以 op 名为信封名，web-only op 不登记', ()
 // ---------------------------------------------------------------------------
 
 interface RecordingApi {
-  readonly api: { client: { request(config: HostHttpRequest): Promise<{ data: unknown }> } }
-  readonly requests: HostHttpRequest[]
+  readonly api: { client: { request(config: HostAxiosRequest): Promise<{ data: unknown }> } }
+  readonly requests: HostAxiosRequest[]
 }
 
 /** Records every HTTP request and answers with a request-derived payload. */
 function recordingApi(): RecordingApi {
-  const requests: HostHttpRequest[] = []
+  const requests: HostAxiosRequest[] = []
   return {
     requests,
     api: {
       client: {
-        async request(config: HostHttpRequest) {
+        async request(config: HostAxiosRequest) {
           requests.push(config)
           return { data: { marker: `${config.method} ${config.url}` } }
         },
@@ -297,10 +299,8 @@ test('R1.2: channel 绑定名映射到同一 REST op（fetchTasks → GET /task/
   // op 名与 channel 名都可作为信封名，且指向同一后端端点
   await callHandler('getTasks', { limit: 5 }, {})
   assert.equal(requests[1].url, '/task/tasks')
-
-  await callHandler('searchMessages', { session_id: 's1', keyword: 'q' }, {})
-  assert.equal(requests[2].url, '/session/s1/messages/search')
-  assert.deepEqual(requests[2].params, { keyword: 'q' })
+  // Phase 3 / Task 3.4：`searchMessages` 通道已删（消息搜索改走 `platform.http`），
+  // 这条同名往返用例随之删除；`getTasks` 的 op/channel 双名映射仍被覆盖。
 })
 
 test('R1.2: 未知 name 与未接线的 panel channel 都返回结构化错误，不再静默超时', async () => {
@@ -347,7 +347,8 @@ test('R1.2: overrides 优先于 REST 路由，且覆盖全部 declared panel cha
   const coverage = hostHandlerCoverage({ api, overrides })
   assert.deepEqual(coverage.panel, CHAT_PANEL_CHANNELS)
   assert.deepEqual(coverage.unwired, SETTINGS_PANEL_CHANNELS)
-  assert.equal(coverage.rest.length, 73)
+  // Phase 4 / Task 4.1：68 → 61（再删 7 条零消费者 passthrough op 的上行名额）。
+  assert.equal(coverage.rest.length, 61)
 
   const allOverrides: HostOverrides = { ...overrides }
   const full = createHostCallHandler({ api, overrides: allOverrides })
@@ -436,4 +437,107 @@ test('R1.2: 4 个 onDidReceiveMessage 入口都先过 router.handleMessage', () 
     source.includes('createHostMessageRouter('),
     'chatWebView must consume ChannelBridge through createHostMessageRouter',
   )
+})
+
+// ---------------------------------------------------------------------------
+// `httpRequest` — 宿主端的 `platform.http`（Task 1.3）
+// ---------------------------------------------------------------------------
+
+interface WireApi {
+  readonly api: { client: { request(config: HostAxiosRequest): Promise<{ data: unknown; status?: number }> } }
+  readonly requests: HostAxiosRequest[]
+}
+
+/** Answers with a fixed `{status, data}` (or throws) and records every axios config. */
+function wireApi(status: number, data: unknown, thrown?: Error): WireApi {
+  const requests: HostAxiosRequest[] = []
+  return {
+    requests,
+    api: {
+      client: {
+        async request(config: HostAxiosRequest) {
+          requests.push(config)
+          if (thrown) throw thrown
+          return { data, status }
+        },
+      },
+    },
+  }
+}
+
+test('R2.4: httpRequest 已声明且可解析，由宿主的 http 桶回答（不占 REST 分母、不是 unwired）', () => {
+  assert.equal(HTTP_REQUEST_CHANNEL, 'httpRequest')
+  assert.ok(incomingChannelNames.includes(HTTP_REQUEST_CHANNEL), 'httpRequest must be an incoming channel')
+  assert.equal(resolveChannel(HTTP_REQUEST_CHANNEL).direction, 'webview→extension')
+  assert.equal(isHostHandleableName(HTTP_REQUEST_CHANNEL), true)
+
+  const { api } = recordingApi()
+  const coverage = hostHandlerCoverage({ api })
+  assert.deepEqual(coverage.http, [HTTP_REQUEST_CHANNEL])
+  assert.equal(coverage.unwired.includes(HTTP_REQUEST_CHANNEL), false, 'httpRequest must not be unwired')
+  // Phase 4 / Task 4.1：68 → 61（再删 7 条零消费者 passthrough op 的上行名额）。
+  assert.equal(coverage.rest.length, 61, 'httpRequest must not inflate the REST uplink denominator')
+})
+
+test('R2.4: http_request_rejects_absolute_url — 非法 path 在发请求前被拒（0 次 api.client.request）', async () => {
+  const { api, requests } = wireApi(200, { code: 200, data: {} })
+  await assert.rejects(
+    async () => await handleHttpRequest(api, { method: 'GET', path: 'https://evil/x' }),
+    (error: unknown) => {
+      assert.equal((error as { code?: string }).code, 'VALIDATION_ERROR')
+      assert.match((error as Error).message, /invalid http request/)
+      return true
+    },
+  )
+  // 同一处理器对 `//evil` / `..` 段同样拒绝 —— 两端共用 `normalizeHostHttpRequest`
+  for (const path of ['//evil/x', '/a/../b', '/x#frag', 'session/s1']) {
+    await assert.rejects(
+      async () => await handleHttpRequest(api, { method: 'GET', path }),
+      (error: unknown) => (error as { code?: string }).code === 'VALIDATION_ERROR',
+      `${path} must be rejected`,
+    )
+  }
+  assert.equal(requests.length, 0, '非法 path 不得触达 transport')
+})
+
+test('R2.4: httpRequest 用 rawEnvelope 取回整个信封（HTTP 200 + code 500 不被当成成功）', async () => {
+  const { api, requests } = wireApi(200, { code: 500, msg: 'boom', data: null })
+  const wire = await createHostCallHandler({ api })(
+    HTTP_REQUEST_CHANNEL,
+    { method: 'GET', path: '/session/s1/stats', query: { limit: 20 } },
+    {},
+  )
+  assert.deepEqual(requests[0], {
+    method: 'GET',
+    url: '/session/s1/stats',
+    params: { limit: '20' },
+    data: undefined,
+    timeout: 12000,
+    rawEnvelope: true,
+  })
+  assert.deepEqual(wire, { code: 500, status: 200, message: 'boom', data: null })
+})
+
+test('R2.4: httpRequest 传输层失败 → status 0 的 wire（不 reject 成 UNKNOWN_OP）', async () => {
+  const refused = Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' })
+  const { api } = wireApi(0, undefined, refused)
+  assert.deepEqual(await handleHttpRequest(api, { method: 'DELETE', path: '/session/s1' }), {
+    code: 0,
+    status: 0,
+    message: 'connect ECONNREFUSED',
+    data: undefined,
+  })
+})
+
+test('R2.4: httpRequest 传输层 4xx 带 response → 原样信封（业务码不被吞成 500）', async () => {
+  const notFound = Object.assign(new Error('Request failed with status code 404'), {
+    response: { status: 404, data: { code: 404, msg: 'no such session' } },
+  })
+  const { api } = wireApi(0, undefined, notFound)
+  assert.deepEqual(await handleHttpRequest(api, { method: 'GET', path: '/session/nope' }), {
+    code: 404,
+    status: 404,
+    message: 'no such session',
+    data: undefined,
+  })
 })

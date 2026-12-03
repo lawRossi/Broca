@@ -337,6 +337,11 @@ test('smoke: message search is reachable and issues the search op (I09)', async 
  * `:where([data-broca-ui]) button { min-height: var(--broca-touch-min) }` 会给每个
  * button 兜底 32/44px 的触控下限 —— 于是那一行被撑到 49px，另外两张只有文字的卡片头
  * 是 35px（截图里一眼能看出高低不齐）。jsdom 不算级联，只有真实浏览器能测出来。
+ *
+ * 锚点是 `data-testid="panel-title-*"` 而不是类名：第三张卡片（Message Statistics）已
+ * 整体迁进扩展 `@broca/ext-message-stats`，类名随之变成 `.broca-msg-stats__title` ——
+ * 按类名前缀取，迁移一次这条断言就只剩两张卡片、还会「通过」（`[35, 35]` 同高），
+ * 于是 `describe.serial` 之后的 30+ 条一起 skip。testid 是迁移不该动的东西。
  */
 test('smoke: chat info sidebar cards keep one header height (I04)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -346,14 +351,33 @@ test('smoke: chat info sidebar cards keep one header height (I04)', async ({ pag
   await page.goto(`${ORIGIN}/chat/s-1`, { waitUntil: 'networkidle' })
   await page.locator('[data-testid="chat-info-sidebar"]').waitFor()
 
+  // 第三张卡片（Message Statistics）住在扩展 `@broca/ext-message-stats` 里：**先证明它
+  // 真的渲染了**，再谈高度。只断言「标题命中 3 个」区分不出「卡片丢了」和「类名变了」，
+  // 上一轮正是这样半失效的（选择器盯着 `.broca-chat-info__panel-title`，卡片换了类名）。
+  await expect(page.locator('[data-testid="message-stats-card"]')).toBeVisible()
+  // 数字也从 fixture 一路断到底：`SessionStats` 形状错了卡片不会崩，只会静默全 0。
+  await expect(page.locator('[data-testid="stat-user-messages"]')).toHaveText('3')
+  await expect(page.locator('[data-testid="stat-assistant-messages"]')).toHaveText('4')
+  await expect(page.locator('[data-testid="stat-tool-calls"]')).toHaveText('5')
+  await expect(page.locator('[data-testid="stat-tool-errors"]')).toHaveText('1')
+
   const headers = await page.evaluate(() =>
-    [...document.querySelectorAll('[data-testid="chat-info-sidebar"] .broca-chat-info__panel-title')].map((node) => ({
+    // 按**稳定 testid** 取三张卡片头，不依赖类名前缀：`.broca-chat-info__panel-title` /
+    // `.broca-msg-stats__title` 都是「下一次抽取就会改」的东西。
+    [...document.querySelectorAll('[data-testid="chat-info-sidebar"] [data-testid^="panel-title-"]')].map((node) => ({
       label: (node.textContent ?? '').trim(),
+      testId: node.getAttribute('data-testid') ?? '',
       height: Math.round(node.getBoundingClientRect().height),
     })),
   )
   // 三张卡片都在，否则「高度一致」是空断言。
   expect(headers.map((header) => header.height)).toHaveLength(3)
+  // 逐一点名：漏掉任意一张（含扩展那张）都会在这里红，而不是静默变成「两张也同高」。
+  expect(headers.map((header) => header.testId)).toEqual([
+    'panel-title-session-info',
+    'panel-title-runner-status',
+    'panel-title-message-stats',
+  ])
   expect(new Set(headers.map((header) => header.height)).size, `header heights differ: ${JSON.stringify(headers)}`).toBe(1)
 
   expect(errors, 'sidebar header flow: console errors').toEqual([])

@@ -40,9 +40,14 @@ function assertBindingRequired(): void {
 void assertBindingRequired
 
 describe('Task 1.2c registry shape', () => {
-  it('registers 60 extension→webview and 61+11 webview→extension channels', () => {
-    expect(Object.keys(extensionToWebViewChannels)).toHaveLength(60)
-    expect(Object.keys(webViewToExtensionChannels)).toHaveLength(61)
+  // Phase 3 / Task 3.4：extension→webview 60 → 58（删掉消息统计推送 + 消息搜索结果两条下行）。
+  // Phase 3 / Task 3.5：58 → 57（再删掉无人消费的 `searchFilters` 下行，见同任务报告）。
+  it('registers 57 extension→webview and 57+11 webview→extension channels', () => {
+    expect(Object.keys(extensionToWebViewChannels)).toHaveLength(57)
+    // 59 = 58 个 WebViewToExtension legacy 名 + `httpRequest`（扩展出网唯一通道，
+    // 宿主代为执行；不是 REST op，所以只在这张 channel 表里）。Phase 3 / Task 3.4 删掉
+    // 3 条扩展私有上行（消息统计拉取、消息搜索、搜索筛选器）→ 62 → 59。
+    expect(Object.keys(webViewToExtensionChannels)).toHaveLength(59)
     expect(Object.keys(untypedLiteralChannels)).toHaveLength(11)
   })
 
@@ -61,15 +66,18 @@ describe('Task 1.2c registry shape', () => {
       ...Object.values(webViewToExtensionChannels),
       ...Object.values(untypedLiteralChannels),
     ]
-    expect(definitions).toHaveLength(132)
-    expect(new Set(definitions.map((definition) => definition.name)).size).toBe(131)
-    // 132 个定义只有 131 个唯一名是**刻意**的：`searchMessages` 同时作为
-    // webview→extension 上行请求（searchMessages 查询）与 extension→webview 下行
-    // 结果（searchMessages 推送）的通道名，两者方向不同、语义成对，属合法同名。
+    // Phase 3 / Task 3.4：删掉 5 条扩展私有通道（消息统计的拉取/推送、消息搜索的结果与
+    // 筛选器，见 `plans/reports/execution/extension-http-capability-phase-3.md`）后，通道名
+    // **不再有任何刻意的重名** —— 此前唯一的合法同名是「消息搜索」的上行请求 + 下行结果。
+    // 这条断言因此从「重名集合恰好是一个」收紧成「一个都不能有」：重名一旦回来，就说明
+    // 有人在两个方向重复登记了同一个通道。
+    // Phase 3 / Task 3.5：128 → 127（`searchFilters` 下行随宿主 `handleGetSearchFilters` 一起删）。
+    expect(definitions).toHaveLength(127)
+    expect(new Set(definitions.map((definition) => definition.name)).size).toBe(127)
     const duplicatedNames = definitions
       .map((definition) => definition.name)
       .filter((name, index, names) => names.indexOf(name) !== index)
-    expect(new Set(duplicatedNames)).toEqual(new Set(['searchMessages']))
+    expect(new Set(duplicatedNames)).toEqual(new Set())
     for (const definition of definitions) {
       expect(definition.bindings.channel ?? definition.bindings.socket).toBeTruthy()
     }

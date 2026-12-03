@@ -2,8 +2,10 @@
  * Task 1.3 — the extension mount points must be invisible until an extension uses them.
  *
  * `ChatWorkspace` gained two `<ExtensionSlot>`s (`header-actions` after the built-in
- * 📂 entry, `dialogs` right after the host's `<slot name="dialogs" />`). This file pins
- * both halves of that contract:
+ * 📂 entry, `dialogs` right after the host's `<slot name="dialogs" />`), and
+ * `ChatInfoSidebar` gained the `right` one (the position the message-statistics panel
+ * used to occupy — that panel is now `@broca/ext-message-stats`). This file pins the
+ * contract:
  *
  * 1. `no_contributions_keeps_dom_identical` — with nothing registered, the rendered
  *    screen is byte-identical to the pre-Task-1.3 version. The `BASELINE_TESTIDS` array
@@ -14,7 +16,7 @@
  *    element *and* no wrapper, so nothing shifts.
  * 2. A contribution actually lands where the plan says it should, and disappears again
  *    when the extension is removed — including the DOM order relative to the host's own
- *    dialogs slot.
+ *    dialogs slot, and the `right` slot's `scope` reaching the contributed component.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
@@ -52,8 +54,14 @@ const BASELINE_TESTIDS = [
   'voice-hidden',
   'send-button',
   'chat-info-sidebar',
+  // 侧栏三张卡片的标题用**稳定 testid** 作锚（`panel-title-*`）：第三张「Message
+  // Statistics」在 `@broca/ext-message-stats` 里、类名不同，真实页面门禁 I04 若按类名
+  // 取就会只剩两张还「通过」。这两个属性是 Phase 2 Task 2.3 加的**唯一**核心 DOM 变化，
+  // 所以基线跟着更新 —— 本用例的职责正是把「任何改动都要现形」，不是永远不许改。
+  'panel-title-session-info',
   'info-tasks',
   'info-jobs',
+  'panel-title-runner-status',
   'info-refresh',
 ] as const
 
@@ -152,6 +160,49 @@ describe('ChatWorkspace extension mount points', () => {
     registry.removeExtension('alpha')
     await nextTick()
     expect(wrapper.html()).not.toContain('ext-dialogs-probe')
+
+    wrapper.unmount()
+  })
+
+  /**
+   * `right` 槽的渲染位在 `ChatInfoSidebar` 里（右侧栏第三块面板的位置）。
+   *
+   * 「消息统计」卡片迁出到 `@broca/ext-message-stats` 之后，这条用例就是宿主侧的契约：
+   * 槽在、位置对、scope 真的传进去了（`sessionId` 丢一环，卡片就永远显示 0，而扩展
+   * 自己的用例全绿 —— 这正是文档 §1「屏幕/槽的输入只有 scope」讲的那一课）。
+   */
+  it('renders a right-slot contribution inside the chat info sidebar, with its scope', async () => {
+    const registry = createExtensionRegistry()
+    const wrapper = mountWorkspace(registry)
+
+    const ScopeProbe = defineComponent({
+      name: 'ScopeProbe',
+      props: {
+        sessionId: { type: String, default: '' },
+        runnerAlive: { type: Boolean, default: true },
+        refreshTick: { type: Number, default: -1 },
+      },
+      setup: (probeProps) => () =>
+        h('span', {
+          'data-testid': 'ext-right-probe',
+          'data-session': probeProps.sessionId,
+          'data-tick': String(probeProps.refreshTick),
+        }),
+    })
+
+    registry.addSlot('alpha', 'right', ScopeProbe)
+    await nextTick()
+
+    const sidebar = wrapper.get('[data-testid="chat-info-sidebar"]')
+    const probe = sidebar.get('[data-testid="ext-right-probe"]')
+    // scope 真的到了组件上（`session_id` 来自 ChatWorkspace 的 `session` prop）。
+    expect(probe.attributes('data-session')).toBe('s-1')
+    // 位置在 Runner Status 之后：右侧栏三块面板的既有顺序不变。
+    expect(sidebar.html().indexOf('ext-right-probe')).toBeGreaterThan(sidebar.html().indexOf('info-refresh'))
+
+    registry.removeExtension('alpha')
+    await nextTick()
+    expect(wrapper.html()).not.toContain('ext-right-probe')
 
     wrapper.unmount()
   })

@@ -3,10 +3,21 @@
 // 原文件用 `@broca/features` 内部的 `stores/testPlatform.ts`（内部相对路径，扩展包不能
 // 反向依赖），这里换成协议包公开的测试子路径 `@broca/protocol/testing#createMockPlatform`
 // —— 同样是「内存 PlatformContext，无网络/无 DOM/无端口」。
+//
+// Task 3.2 之后：弹窗自取数据从共享 op（`searchSessionMessages` / `getSearchFilters`）改成
+// `platform.http.get('/session/{id}/messages/search[/filters]')`。注入点因此从
+// `props.apiClient` 换成 `providePlatform()`（见 `makePlatform()`）；用例名与断言强度不变，
+// 只是把「op 名 + op 参数」换成「URL + query」。
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
-import { providePlatform, resetPlatformForTests, type ApiClient, type Message } from '@broca/protocol'
+import {
+  providePlatform,
+  resetPlatformForTests,
+  type HttpPort,
+  type Message,
+  type PlatformContext,
+} from '@broca/protocol'
 import { createMockPlatform } from '@broca/protocol/testing'
 import ChatSearchDialog from './ChatSearchDialog.vue'
 
@@ -21,20 +32,34 @@ function message(overrides: Partial<Message> = {}): Message {
   }
 }
 
-type SearchHandler = (params: Record<string, unknown>) => unknown
+type SearchHandler = (query: Record<string, unknown>) => unknown
 type FiltersHandler = () => unknown
 
-function makeClient(handlers: { search?: SearchHandler; filters?: FiltersHandler } = {}) {
-  const call = vi.fn(async (op: string, params: Record<string, unknown>) => {
-    if (op === 'searchSessionMessages') {
-      return handlers.search ? handlers.search(params) : { messages: [], total: 0 }
-    }
-    if (op === 'getSearchFilters') {
-      return handlers.filters ? handlers.filters() : { tool_names: [] }
-    }
-    return {}
+const SEARCH_PATH = '/session/s-1/messages/search'
+const FILTERS_PATH = '/session/s-1/messages/search/filters'
+
+/**
+ * 受控平台：`http.get` 按路径分派（搜索 / 筛选项），其余端口沿用 `createMockPlatform()`。
+ *
+ * `apiClient.call` 换成 spy 而不只是「不提供」：AC3 要求「调用次数为 0」是**显式断言**，
+ * 弹窗真回落会当场数出来，而不是靠 `UNKNOWN_OP` 偶发冒泡。
+ */
+function makePlatform(handlers: { search?: SearchHandler; filters?: FiltersHandler } = {}) {
+  const base = createMockPlatform()
+  const call = vi.fn(base.apiClient.call)
+  const get = vi.fn(async (path: string, options?: { query?: Record<string, unknown> }) => {
+    if (path === FILTERS_PATH) return handlers.filters ? handlers.filters() : { tool_names: [] }
+    if (path === SEARCH_PATH)
+      return handlers.search ? handlers.search(options?.query ?? {}) : { messages: [], total: 0 }
+    throw new Error(`unexpected http.get: ${path}`)
   })
-  return { client: { call } as unknown as ApiClient, call }
+  const platform = {
+    ...base,
+    apiClient: { ...base.apiClient, call },
+    http: { ...base.http, get: get as unknown as HttpPort['get'] },
+  } as PlatformContext
+  providePlatform(platform)
+  return { call, get }
 }
 
 beforeEach(() => {
@@ -44,9 +69,9 @@ afterEach(() => resetPlatformForTests())
 
 describe('shared ChatSearchDialog — main-branch web parity', () => {
   it('opens with the 🔍 消息搜索 layout and auto-searches without a keyword', async () => {
-    const { client, call } = makeClient({ search: () => ({ messages: [message()], total: 1 }) })
+    const { call, get } = makePlatform({ search: () => ({ messages: [message()], total: 1 }) })
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
 
@@ -61,55 +86,51 @@ describe('shared ChatSearchDialog — main-branch web parity', () => {
     expect(wrapper.findAll('[data-testid="search-result"]')).toHaveLength(1)
 
     // main 分支打开即搜索（空关键词 → 列出最近消息），并下发分页参数。
-    expect(call).toHaveBeenCalledWith('searchSessionMessages', {
-      session_id: 's-1',
-      order: 'desc',
-      skip: 0,
-      limit: 20,
-    })
+    expect(call).not.toHaveBeenCalled()
+    expect(get).toHaveBeenCalledWith(SEARCH_PATH, { query: { order: 'desc', skip: 0, limit: 20 } })
   })
 
   it('loads tool-name filter options from getSearchFilters', async () => {
-    const { client, call } = makeClient({ filters: () => ({ tool_names: ['bash', 'read_file'] }) })
-    mount(ChatSearchDialog, { props: { visible: true, sessionId: 's-1', apiClient: client } })
+    const { get } = makePlatform({ filters: () => ({ tool_names: ['bash', 'read_file'] }) })
+    mount(ChatSearchDialog, { props: { visible: true, sessionId: 's-1' } })
     await flushPromises()
-    expect(call).toHaveBeenCalledWith('getSearchFilters', { session_id: 's-1' })
+    expect(get).toHaveBeenCalledWith(FILTERS_PATH)
   })
 
   it('debounces keyword typing and forwards it as the server keyword filter', async () => {
-    const { client, call } = makeClient()
+    const { get } = makePlatform()
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
-    call.mockClear()
+    get.mockClear()
 
     await wrapper.find('[data-testid="search-keyword"] input').setValue('bug')
     await vi.waitFor(
-      () => expect(call).toHaveBeenCalledWith('searchSessionMessages', expect.objectContaining({ keyword: 'bug' })),
+      () => expect(get).toHaveBeenCalledWith(SEARCH_PATH, { query: expect.objectContaining({ keyword: 'bug' }) }),
       { timeout: 1500 },
     )
   })
 
   it('toggles newest/oldest ordering from the time column', async () => {
-    const { client, call } = makeClient({ search: () => ({ messages: [message()], total: 1 }) })
+    const { get } = makePlatform({ search: () => ({ messages: [message()], total: 1 }) })
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
-    call.mockClear()
+    get.mockClear()
 
     await wrapper.find('[data-testid="search-sort"]').trigger('click')
     await vi.waitFor(
-      () => expect(call).toHaveBeenCalledWith('searchSessionMessages', expect.objectContaining({ order: 'asc' })),
+      () => expect(get).toHaveBeenCalledWith(SEARCH_PATH, { query: expect.objectContaining({ order: 'asc' }) }),
       { timeout: 1500 },
     )
   })
 
   it('renders the empty state with main-branch copy', async () => {
-    const { client } = makeClient({ search: () => ({ messages: [], total: 0 }) })
+    makePlatform({ search: () => ({ messages: [], total: 0 }) })
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
     const empty = wrapper.find('[data-testid="search-empty"]')
@@ -164,39 +185,37 @@ describe('shared ChatSearchDialog — main-branch web parity', () => {
   })
 
   it('paginates server results from the footer', async () => {
-    const { client, call } = makeClient({
-      search: () => ({ messages: [message()], total: 50 }),
-    })
+    const { get } = makePlatform({ search: () => ({ messages: [message()], total: 50 }) })
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
     expect(wrapper.find('.broca-search__footer').exists()).toBe(true)
     expect(wrapper.text()).toContain('第 1/3 页')
-    call.mockClear()
+    get.mockClear()
 
     await wrapper.find('[aria-label="Page 2"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('第 2/3 页')
-    expect(call).toHaveBeenCalledWith('searchSessionMessages', expect.objectContaining({ skip: 20 }))
+    expect(get).toHaveBeenCalledWith(SEARCH_PATH, { query: expect.objectContaining({ skip: 20 }) })
   })
 
   it('collapses many pages into a windowed pager instead of one button per page', async () => {
     // 50 页：只渲染 7 个页码 + 省略号，末页依然可达
-    const { client, call } = makeClient({ search: () => ({ messages: [message()], total: 1000 }) })
+    const { get } = makePlatform({ search: () => ({ messages: [message()], total: 1000 }) })
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, sessionId: 's-1', apiClient: client },
+      props: { visible: true, sessionId: 's-1' },
     })
     await flushPromises()
     expect(wrapper.text()).toContain('第 1/50 页')
     expect(wrapper.findAll('[aria-label^="Page "]')).toHaveLength(7)
     expect(wrapper.find('[aria-label="Page 50"]').exists()).toBe(true)
 
-    call.mockClear()
+    get.mockClear()
     await wrapper.find('[aria-label="Page 50"]').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('第 50/50 页')
-    expect(call).toHaveBeenCalledWith('searchSessionMessages', expect.objectContaining({ skip: 980 }))
+    expect(get).toHaveBeenCalledWith(SEARCH_PATH, { query: expect.objectContaining({ skip: 980 }) })
     expect(wrapper.find('[aria-label="Next page"]').attributes('disabled')).toBeDefined()
   })
 
@@ -273,12 +292,12 @@ describe('shared ChatSearchDialog — main-branch web parity', () => {
   })
 
   it('uses host-supplied results without fetching', async () => {
-    const { client, call } = makeClient()
+    const { get } = makePlatform()
     const wrapper = mount(ChatSearchDialog, {
-      props: { visible: true, results: [message({ message_id: 'host-1' })], total: 1, apiClient: client },
+      props: { visible: true, results: [message({ message_id: 'host-1' })], total: 1 },
     })
     await flushPromises()
     expect(wrapper.findAll('[data-testid="search-result"]')).toHaveLength(1)
-    expect(call).not.toHaveBeenCalledWith('searchSessionMessages', expect.anything())
+    expect(get).not.toHaveBeenCalled()
   })
 })

@@ -68,10 +68,51 @@ export interface PlatformOptions {
   api?: Record<string, (params?: unknown) => unknown>
   /** Inert defaults for everything except `realtime`. */
   realtime: Realtime
+  /** Override the default recording `platform.http` stub (used by the port contract tests). */
+  http?: PlatformContext['http']
+}
+
+/** One recorded `platform.http` call on the default stub. */
+export interface HostHttpCall {
+  readonly method: string
+  readonly path: string
+  readonly query: Readonly<Record<string, string>> | undefined
+  readonly body: unknown
+}
+
+export interface PlatformContextStub extends PlatformContext {
+  /** Calls made through the default `platform.http` stub (empty when `options.http` is set). */
+  readonly httpCalls: readonly HostHttpCall[]
 }
 
 /** Minimal PlatformContext: only `realtime` + `apiClient` shape matter. */
-export function createPlatform({ realtime, api = {} }: PlatformOptions): PlatformContext {
+export function createPlatform(options: PlatformOptions): PlatformContextStub {
+  const { realtime, api = {}, http: httpOverride } = options
+  const httpCalls: HostHttpCall[] = []
+  const record = (method: string, path: string, body: unknown, query?: Readonly<Record<string, string>>): never => {
+    httpCalls.push({ method, path, query, body })
+    return null as never
+  }
+  const httpStub: PlatformContext['http'] = {
+    async request(request) {
+      return record(request.method, request.path, request.body, request.query as Readonly<Record<string, string>>)
+    },
+    async get(path, options) {
+      return record('GET', path, undefined, options?.query as Readonly<Record<string, string>>)
+    },
+    async post(path, body, options) {
+      return record('POST', path, body, options?.query as Readonly<Record<string, string>>)
+    },
+    async put(path, body, options) {
+      return record('PUT', path, body, options?.query as Readonly<Record<string, string>>)
+    },
+    async patch(path, body, options) {
+      return record('PATCH', path, body, options?.query as Readonly<Record<string, string>>)
+    },
+    async delete(path, options) {
+      return record('DELETE', path, undefined, options?.query as Readonly<Record<string, string>>)
+    },
+  }
   return {
     platform: 'vscode',
     apiClient: {
@@ -82,6 +123,8 @@ export function createPlatform({ realtime, api = {} }: PlatformOptions): Platfor
       },
     } as PlatformContext['apiClient'],
     realtime,
+    http: httpOverride ?? httpStub,
+    httpCalls,
     hostBridge: {
       async openFile() {},
       async viewDiff() {},
@@ -117,6 +160,7 @@ export function createPlatform({ realtime, api = {} }: PlatformOptions): Platfor
       treeView: false,
       diffEditor: false,
       clipboard: true,
+      screenCapture: false,
     },
   }
 }

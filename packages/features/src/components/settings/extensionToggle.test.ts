@@ -51,6 +51,7 @@ function platformWith(call: PlatformContext['apiClient']['call']): PlatformConte
     apiClient: { call } as unknown as PlatformContext['apiClient'],
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
+    http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
     feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
     capabilities: {
@@ -59,6 +60,7 @@ function platformWith(call: PlatformContext['apiClient']['call']): PlatformConte
       treeView: false,
       diffEditor: false,
       clipboard: false,
+      screenCapture: false,
     },
   }
 }

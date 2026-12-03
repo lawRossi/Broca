@@ -26,6 +26,7 @@ function makeContext(storage: Map<string, unknown>, platform: 'web' | 'vscode' =
       },
       remove: (k: string) => storage.delete(k),
     },
+    http: {} as PlatformContext['http'],
     feedback: {} as PlatformContext['feedback'],
     capabilities: {} as PlatformContext['capabilities'],
   }

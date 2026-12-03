@@ -50,7 +50,6 @@ export function onMessage(handler: (message: any) => void): () => void {
 
 export interface InitialData {
   sessionId: string
-  token: string
   serverUrl: string
   wsUrl: string
   category?: string

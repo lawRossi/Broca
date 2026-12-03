@@ -13,6 +13,7 @@ import json
 import queue
 import sys
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,14 @@ import pytest
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 MODULE_PATH = BACKEND_DIR / "feishu_ws.py"
+
+#: 等 worker 线程推进的上限（秒）。
+#:
+#: 别收紧到 1s：worker 在**自己的线程里**才 import ``lark_oapi``（顶层不许 import，见
+#: 模块 docstring），冷启动实测 0.9~1.5s，这段时间全计在等待里。旧值 1s 与本机耗时
+#: （约 0.95s）贴边，机器一忙就偶发 ``assert started.wait(1)`` 失败。这里只作兜底：
+#: 真正要断言的事件一旦发生，wait() 立刻返回。
+THREAD_WAIT = 10.0
 
 
 def _load_feishu_ws(module_name: str = "broca_ext_test_feishu_ws"):
@@ -186,29 +195,98 @@ def test_queue_overflow_drops_oldest_and_counts():
 # --- AC5: start()/stop() 幂等 ----------------------------------------------
 
 
-def test_start_and_stop_are_idempotent():
+def test_start_and_stop_are_idempotent(monkeypatch: pytest.MonkeyPatch):
+    """start()/stop() 各自幂等，且始终只有一个 ``feishu-ws`` 线程。
+
+    这里把 ``_install_dedicated_loop()`` 换成不做 import 的桩：该步只是为 lark 建线程
+    专属 loop（由 ``test_worker_never_borrows_host_loop`` 单独覆盖），但冷启动要 import
+    ``lark_oapi`` 约 1s，会给本用例引入**与断言无关的机器速度依赖**。
+    """
+    module = _load_feishu_ws()
     started = threading.Event()
     release = threading.Event()
+    loops: list[asyncio.AbstractEventLoop] = []
+
+    def _fake_install():
+        loop = asyncio.new_event_loop()
+        loops.append(loop)
+        return loop
 
     class _BlockingClient:
         def start(self) -> None:  # 模拟 lark 的阻塞 start()
             started.set()
-            release.wait(2)
+            release.wait(THREAD_WAIT)
 
-    worker = _worker(client_factory=_BlockingClient)
+    monkeypatch.setattr(module, "_install_dedicated_loop", _fake_install)
+    worker = module.FeishuWsWorker(
+        app_id="cli_test", app_secret="secret", target_queue=queue.Queue(), client_factory=_BlockingClient
+    )
 
-    worker.start()
-    assert started.wait(1)
-    first_thread = worker._thread
-    assert first_thread is not None
+    try:
+        worker.start()
+        assert started.wait(THREAD_WAIT), "worker 线程没有进入 client.start()"
+        first_thread = worker._thread
+        assert first_thread is not None
 
-    worker.start()  # 二次调用直接返回
-    assert worker._thread is first_thread
-    assert len([t for t in threading.enumerate() if t.name == "feishu-ws"]) == 1
+        worker.start()  # 二次调用直接返回
+        assert worker._thread is first_thread
+        assert len([t for t in threading.enumerate() if t.name == "feishu-ws"]) == 1
+    finally:
+        # 断言失败也必须放行线程，否则会把一个卡住的 feishu-ws 线程漏给后面的用例
+        release.set()
+        worker.stop()
 
-    release.set()
-    worker.stop()
     worker.stop()  # 连调两次不抛
+    assert not first_thread.is_alive()
+    assert loops and loops[0].is_closed(), "worker 线程没关掉自己的 loop"
+
+
+def test_stop_before_worker_gets_its_loop_never_connects(monkeypatch: pytest.MonkeyPatch):
+    """start() 后立刻 stop()：worker 还在 import 依赖时，绝不能再把长连接建起来。
+
+    竞态复现：``_install_dedicated_loop()`` 里 import ``lark_oapi`` 要 ~1s，此间宿主调
+    ``stop()`` —— 该窗口只靠 ``_stop_requested`` 兜住。漏了它，热重启（改凭据不重启
+    后端）会留下一条用**旧凭据**的长连接，飞书侧看到两条同名连接。
+    """
+    module = _load_feishu_ws()
+    in_install = threading.Event()
+    release_install = threading.Event()
+    built: list[str] = []
+
+    def _slow_install():
+        in_install.set()
+        release_install.wait(THREAD_WAIT)
+        return None
+
+    def _factory() -> object:
+        built.append("client")
+        return SimpleNamespace(start=lambda: None)
+
+    monkeypatch.setattr(module, "_install_dedicated_loop", _slow_install)
+    worker = module.FeishuWsWorker(
+        app_id="cli_test", app_secret="secret", target_queue=queue.Queue(), client_factory=_factory
+    )
+    stopper = threading.Thread(target=worker.stop, name="stopper", daemon=True)
+
+    try:
+        worker.start()
+        assert in_install.wait(THREAD_WAIT), "worker 线程没有进入 _install_dedicated_loop()"
+
+        # stop() 会 join 这个卡住的线程，所以放到旁路线程里调
+        stopper.start()
+        deadline = time.monotonic() + THREAD_WAIT
+        while not worker._stop_requested and time.monotonic() < deadline:
+            time.sleep(0.005)
+        assert worker._stop_requested, "stop() 没能在 worker 拿到 loop 之前置位"
+
+        release_install.set()
+        stopper.join(THREAD_WAIT)
+        assert not stopper.is_alive(), "stop() 被卡住的 worker 线程拖住了"
+        assert built == [], "stop() 之后仍然去建了飞书连接（热重启会留旧凭据的长连接）"
+        assert worker._thread is None
+    finally:
+        release_install.set()
+        worker.stop()
 
 
 # --- AC6: 顶层不依赖 lark_oapi ---------------------------------------------
@@ -267,13 +345,14 @@ async def test_worker_never_borrows_host_loop(monkeypatch: pytest.MonkeyPatch):
     worker = module.FeishuWsWorker(
         app_id="cli_test", app_secret="secret", target_queue=queue.Queue(), client_factory=_Client
     )
-    worker.start()
-    assert reached.wait(3), "worker 线程没跑起来"
+    try:
+        worker.start()
+        assert reached.wait(THREAD_WAIT), "worker 线程没跑起来"
 
-    assert seen["loop"] is not host_loop, "worker 借用了宿主的事件循环"
-    assert seen["running"] is False, "worker 的 loop 不应该已经在跑"
-
-    worker.stop()
+        assert seen["loop"] is not host_loop, "worker 借用了宿主的事件循环"
+        assert seen["running"] is False, "worker 的 loop 不应该已经在跑"
+    finally:
+        worker.stop()
 
     # 关键：宿主循环必须活着（旧实现会 loop.stop() 掉它）
     assert host_loop.is_running() is True

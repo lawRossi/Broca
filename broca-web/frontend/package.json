@@ -29,6 +29,7 @@
     "vue-router": "^4.6.4",
     "@broca/ext-file-preview": "workspace:*",
     "@broca/ext-message-search": "workspace:*",
+    "@broca/ext-message-stats": "workspace:*",
     "@broca/ext-screenshot": "workspace:*",
     "@broca/ext-voice-input": "workspace:*",
     "@broca/features": "workspace:*",

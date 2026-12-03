@@ -1,0 +1,14 @@
+{
+  "id": "message-stats",
+  "name": "消息统计",
+  "version": "1.0.0",
+  "apiVersion": 1,
+  "loading": "builtin",
+  "hosts": ["web", "vscode"],
+  "description": "聊天页右侧栏的消息统计卡片：User Messages / Assistant Responses / Tool Calls / Tool Call Errors",
+  "author": "broca",
+  "backend": {
+    "entry": "backend/extension.py",
+    "prefix": "/session"
+  }
+}

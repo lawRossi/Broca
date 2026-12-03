@@ -21,7 +21,7 @@
  */
 import { ref, type Ref } from 'vue'
 import type { Component } from 'vue'
-import type { ComponentRegistry, ComponentToken, SlotName, ThemeDefinition } from '@broca/ui'
+import type { CapabilityName, ComponentRegistry, ComponentToken, SlotName, ThemeDefinition } from '@broca/ui'
 import type { Message, PlatformContext } from '@broca/protocol'
 import type { NavigationPort } from '../navigation'
 import type {
@@ -91,7 +91,7 @@ export interface ExtensionStateEntry {
   readonly status: ExtensionStateStatus
   readonly name?: string
   readonly version?: string
-  /** Message of the failure, when `status === 'failed'`. */
+  /** Why it could not run: the failure message (`failed`), or the missing capabilities (`unsupported`). */
   readonly error?: string
 }
 
@@ -280,12 +280,39 @@ export function createExtensionHost(options: CreateExtensionHostOptions): Extens
     return globals
   }
 
+  /** Capability names the manifest requires that this host does not declare. */
+  function missingCapabilities(manifest: ExtensionManifest): readonly CapabilityName[] {
+    const flags = options.platform.capabilities as Partial<Record<CapabilityName, boolean>>
+    return (manifest.requires ?? []).filter((name) => flags[name] !== true)
+  }
+
   async function runActivate(
     entry: { readonly module: ExtensionModule; readonly manifest: ExtensionManifest },
     respectPolicy: boolean,
   ): Promise<boolean> {
     const { module, manifest } = entry
     const extensionId = manifest.id
+    /*
+     * `requires` is a **hard** fact (the host has no such API), unlike the `enabled` policy
+     * below (a preference). So it is checked first and cannot be bypassed by an explicit
+     * toggle: activating an extension that will contribute nothing is exactly the bug this
+     * avoids — the screenshot extension used to activate on every boot, register nothing and
+     * `ctx.notify('warn', …)`, i.e. a toast on every reload on an insecure origin.
+     *
+     * The status is `unsupported` (not `failed`) so 设置 → 扩展 shows 「不适用」 + reason while
+     * the switch keeps expressing the user's own preference.
+     */
+    const missing = missingCapabilities(manifest)
+    if (missing.length > 0) {
+      setState({
+        id: extensionId,
+        status: 'unsupported',
+        name: manifest.name,
+        version: manifest.version,
+        error: `missing ${missing.join(', ')}`,
+      })
+      return false
+    }
     if (respectPolicy && options.enabled?.(manifest) === false) {
       setState({ id: extensionId, status: 'disabled', name: manifest.name, version: manifest.version })
       return false

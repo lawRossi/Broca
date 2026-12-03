@@ -58,6 +58,16 @@ const displayRows = computed<readonly DisplayRow[]>(() =>
 function sourceLabel(row: ExtensionSettingsRow): string {
   return row.loading === 'builtin' ? '内置' : '外部'
 }
+
+/**
+ * `ExtensionHost` writes `missing <name>[, <name>]` for an `unsupported` extension, using the
+ * `CAPABILITIES` identifiers from `@broca/ui`. Naming the capability is the difference between
+ * 「不适用」 and an actionable hint: `缺少：screenCapture` is what tells a user who opened the page
+ * over `http://<LAN-IP>` that screen capture needs https / localhost.
+ */
+function missingCapabilityNames(row: ExtensionSettingsRow): string {
+  return (row.error ?? '').replace(/^missing\s+/u, '')
+}
 </script>
 
 <template>
@@ -104,7 +114,9 @@ function sourceLabel(row: ExtensionSettingsRow): string {
             {{ row.error }}
           </p>
           <p v-else-if="row.status === 'unsupported'" class="extensions-panel__error" data-testid="extension-error">
-            当前宿主不具备该扩展所需的能力
+            当前宿主不具备该扩展所需的能力<template v-if="missingCapabilityNames(row)">
+              （缺少：{{ missingCapabilityNames(row) }}）</template
+            >
           </p>
         </div>
 

@@ -1,7 +1,7 @@
 /**
  * R3.4 覆盖率补测 —— Extension Host REST 透传（`api.ts`，14.8% → 目标 90%+）。
  *
- * 43 个方法把 webview 的 op 映射到后端路径。这里用 axios 自定义 adapter 记录
+ * 40 个方法把 webview 的 op 映射到后端路径。这里用 axios 自定义 adapter 记录
  * verb+URL（不连真实 9000 端口），并覆盖信封解包与 401 自动登出的两条拦截器分支。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -94,6 +94,27 @@ describe('ApiClient transport contract', () => {
 
     nextBody = { code: 400 }
     await expect(client.getSessions()).rejects.toThrow('Request failed')
+  })
+
+  it('raw_envelope_skips_unwrap: rawEnvelope 带回整个信封（HTTP 200 + code 500 不 reject、不替换成 data）', async () => {
+    // HTTP 200 + `code:500` 是后端**合法**响应（信封语义）；解包或 reject 都会把
+    // "成功的失败响应"变成成功/异常，业务码就丢了。
+    nextBody = { code: 500, msg: 'boom', data: null }
+    const failed = await client.client.request({ url: '/session/s1/stats', method: 'GET', rawEnvelope: true })
+    expect(failed.data).toEqual({ code: 500, msg: 'boom', data: null })
+    expect(failed.status).toBe(200)
+
+    const payload = { total: 42 }
+    nextBody = { code: 200, data: payload, msg: '' }
+    const ok = await client.client.request({ url: '/session/s1/stats', method: 'GET', rawEnvelope: true })
+    // 整个信封都在；data 没有被替换成 payload
+    expect(ok.data).toEqual({ code: 200, data: payload, msg: '' })
+    expect(ok.data).not.toEqual(payload)
+
+    // 对照：同一请求不带开关时仍是既有解包行为（开关是唯一差异）
+    await expect(client.client.request({ url: '/session/s1/stats', method: 'GET' })).resolves.toMatchObject({
+      data: payload,
+    })
   })
 
   it('a body without a code field is passed through untouched', async () => {
@@ -210,9 +231,6 @@ describe('ApiClient transport contract', () => {
 
   it('message / turn queries carry paging and optional execution id', async () => {
     nextBody = { code: 200, data: {} }
-    await client.getSessionStats('s-1')
-    expect(lastCall().url).toBe('/session/s-1/stats')
-
     await client.getSessionMessages('s-1', 20, 10, 'exec-1')
     expect(lastCall()).toMatchObject({
       url: '/session/s-1/messages',
@@ -324,28 +342,5 @@ describe('ApiClient transport contract', () => {
       url: '/crews/configs/my%20crew.yaml',
       data: { workspace: '/ws', filename: 'my crew.yaml', content: 'name: y' },
     })
-  })
-
-  it('search endpoints default the paging and ordering', async () => {
-    nextBody = { code: 200, data: {} }
-    await client.searchSessionMessages('s-1')
-    expect(lastCall()).toMatchObject({
-      url: '/session/s-1/messages/search',
-      params: {
-        keyword: undefined,
-        message_type: undefined,
-        sender_id: undefined,
-        tool_name: undefined,
-        order: 'desc',
-        skip: 0,
-        limit: 20,
-      },
-    })
-
-    await client.searchSessionMessages('s-1', { keyword: 'kw', order: 'asc', skip: 5, limit: 10 })
-    expect(lastCall().params).toMatchObject({ keyword: 'kw', order: 'asc', skip: 5, limit: 10 })
-
-    await client.getSearchFilters('s-1')
-    expect(lastCall().url).toBe('/session/s-1/messages/search/filters')
   })
 })

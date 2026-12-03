@@ -20,15 +20,7 @@
  */
 import { computed, getCurrentInstance, inject, ref, unref } from 'vue'
 import type { MaybeRef, Ref } from 'vue'
-import type {
-  Agent,
-  Message,
-  MessageFileRef,
-  PlatformContext,
-  Session,
-  SessionStats,
-  StoragePort,
-} from '@broca/protocol'
+import type { Agent, Message, MessageFileRef, PlatformContext, Session, StoragePort } from '@broca/protocol'
 import { usePlatform } from '@broca/protocol'
 import { useAgentStore } from '../stores/agent.ts'
 import { useChatStore } from '../stores/chat.ts'
@@ -46,7 +38,6 @@ export interface ChatWorkspaceProps {
   turns: readonly TurnSummary[]
   agents: readonly Agent[]
   session?: Session
-  stats: SessionStats | null
   displayMode: DisplayMode
   mobile: boolean
   busy: boolean
@@ -104,10 +95,12 @@ export interface UseChatShellOptions {
   /**
    * 当前会话元数据。来源由宿主决定（Web 拉 `getSession`，VS Code 读会话列表），
    * 这里只负责把它同时喂给屏幕 props 与 `#` 路径补全的 workspace。
+   *
+   * 消息统计（`SessionStats`）**不再是屏幕 props**：那张卡片已整体迁入
+   * `@broca/ext-message-stats`，由它自己经 `platform.http` 取数并沿 `right` 槽的
+   * scope 拿 `sessionId`。绑定层因此不再需要 `stats` 通道（两端都没有人再传它）。
    */
   session?: MaybeRef<Session | null | undefined>
-  /** 消息统计（VS Code 目前恒为 null，Web 传 undefined）。 */
-  stats?: MaybeRef<SessionStats | null | undefined>
   /** 满高贴边布局（VS Code）；Web 保持默认的卡片式留白。 */
   flush?: boolean
   /** 自动滚到底部；两端默认开启。 */
@@ -160,7 +153,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
   const chatActions = getCurrentInstance() ? inject(BrocaChatActionsKey, null) : null
 
   const session = computed(() => unref(options.session) ?? undefined)
-  const stats = computed<SessionStats | null>(() => unref(options.stats) ?? null)
   const isMobile = computed(() => chat.isMobile)
 
   /** 输入框「发送给: xxx」展示的目标 agent。 */
@@ -281,9 +273,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     },
     get session() {
       return session.value
-    },
-    get stats() {
-      return stats.value
     },
     get displayMode() {
       return chat.displayMode

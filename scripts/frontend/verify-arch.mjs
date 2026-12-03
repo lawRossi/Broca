@@ -92,6 +92,26 @@ for (const file of packageFiles) {
   }
 }
 
+// --- 1-zero-network. extensions/** must reach the network through `platform.http` ---
+// G3 的反向约束：端口存在的意义是「扩展不自己发请求」。没有这条门禁时，绕过端口在技术
+// 上零成本（同源代码 `fetch` 照样能用），而端口只有**约定**约束力 —— 所以约定必须由 CI
+// 指名文件路径来执行，而不是靠文档。
+// 只禁四个会真的出网的 API；注释/文档字符串先由 `withoutComments` 剥掉再匹配，否则
+// `// 不要用 fetch(` 这种说明文字会把规则自己判红。
+const RAW_NETWORK_APIS = [
+  // `(?:^|[^.\w$])` 排除 `platform.http.fetch()` 这类**对象方法**：禁的是全局裸 API。
+  [/(?:^|[^.\w$])fetch\s*\(/, 'fetch()'],
+  [/\baxios\b/, 'axios'],
+  [/\bXMLHttpRequest\b/, 'XMLHttpRequest'],
+  [/\bEventSource\b/, 'EventSource'],
+]
+// `new WebSocket` 的唯一例外：ASR 是**流式**协议，`platform.http` 不支持 WebSocket /
+// 流式响应（见计划「非目标」），所以 `voice-input` 必须自建一条到 ASR 服务的 socket。
+// 写成显式 allowlist 而不是「不扫这个目录」：例外要能被 grep 到、要能解释。
+const WEBSOCKET_ALLOWED = ['extensions/voice-input/']
+const WEBSOCKET_CONSTRUCT = /\bnew\s+WebSocket\s*\(/
+const isWebSocketAllowed = (rel) => WEBSOCKET_ALLOWED.some((prefix) => rel.startsWith(prefix))
+
 // --- 1-zero. extensions/** : same no-explicit-any rule as packages/** (Task 3.1) ---
 // Adding `extensions` to `APPS` does **not** cover `any`: `anyType` is evaluated over
 // `packageFiles`, whose walk root is `PACKAGES`. Extensions are first-class source
@@ -105,6 +125,17 @@ for (const file of extensionFiles) {
   }
   if (/element-plus|@element-plus|<el-|\bElMessage(?:Box)?\b/.test(source)) {
     violations.push(`${rel}: extensions/** must not reference Element Plus`)
+  }
+  for (const [pattern, api] of RAW_NETWORK_APIS) {
+    if (pattern.test(source)) {
+      violations.push(`${rel}: extensions/** must not call ${api} directly — use ctx.platform.http`)
+    }
+  }
+  if (WEBSOCKET_CONSTRUCT.test(source) && !isWebSocketAllowed(rel)) {
+    violations.push(
+      `${rel}: extensions/** must not open a WebSocket directly — only ${WEBSOCKET_ALLOWED.join(', ')} ` +
+        `is allowlisted (ASR streams over its own socket; platform.http has no WebSocket/streaming)`,
+    )
   }
 }
 

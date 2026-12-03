@@ -4,13 +4,14 @@ import * as vue from 'vue'
 // attached lazily by `completeSharedRuntime()` once a runtime-loaded bundle needs them.
 import { ComponentRegistry, registerTheme, unregisterTheme } from '@broca/ui'
 import { createBrocaPlugin, createExtensionHost } from '@broca/features'
-// Built-in extensions (Phase 3), statically imported — same three, same order as the
+// Built-in extensions (Phase 3), statically imported — same set, same order as the
 // Web entry. `file-preview` activates but contributes nothing here: its `activate()`
 // returns early unless `host === 'web'` (the webview has no page router).
 import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
 import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
+import { extension as messageStatsExtension, manifest as messageStatsManifest } from '@broca/ext-message-stats'
 import App from './App.vue'
 import { createWebviewApp } from './platform'
 import { createWebviewNavigation } from './platform/navigation'
@@ -49,10 +50,10 @@ const extensions = createExtensionHost({
  */
 const serverUrl = (getInitialData()?.serverUrl ?? '').replace(/\/+$/, '')
 /**
- * Activate the four built-in extensions (see the Web entry for the rationale). The
- * webview keeps the message-search dialog and now also the microphone (`voice-input`
- * registers the `AudioInput` token); awaiting activation before `mount()` avoids a
- * first frame without either of them.
+ * Activate the five built-in extensions (see the Web entry for the rationale). The
+ * webview keeps the message-search dialog, the microphone (`voice-input` registers the
+ * `AudioInput` token) and the right-sidebar message stats card; awaiting activation
+ * before `mount()` avoids a first frame without any of them.
  */
 async function activateBuiltins(): Promise<void> {
   await extensions.activate(screenshotExtension, screenshotManifest)
@@ -61,6 +62,8 @@ async function activateBuiltins(): Promise<void> {
   // 语音输入：注册 `AudioInput` 组件 token（共享 `ChatInput` 只挂载注册表里已有的实现）。
   // 本宿主的 `HostBridge.asr` 仍由扩展宿主采集麦克风 → 扩展走 bridge 适配器。
   await extensions.activate(voiceInputExtension, voiceInputManifest)
+  // 右侧栏「消息统计」卡片（`right` 槽），与 Web 同一份实现。
+  await extensions.activate(messageStatsExtension, messageStatsManifest)
 }
 
 app.use(

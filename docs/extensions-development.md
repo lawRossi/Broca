@@ -102,7 +102,7 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 | `loading` | ✅ | `"builtin"` = 随宿主编译（宿主静态 `import`）；`"external"` = Web 运行期注入（`public/extensions/` + `index.json`）。 |
 | `entry` | 仅 external | 相对路径、以 `.js` 结尾、不得含 `..` 或协议头。iife 产物，注入方式是普通 `<script>`。 |
 | `style` | ❌ | 相对路径、以 `.css` 结尾；加载器在注入脚本**之前**插入 `<link rel=stylesheet>`。CSS 加载失败不算失败（只 `console.warn`）。 |
-| `requires` | ❌ | 能力位数组，取值只能来自 `@broca/ui` 的 `CAPABILITIES`：`nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard`。缺失的能力会让扩展进 `unsupported`（**不报错**，因为「这个宿主没有这个能力」是正常状态）。 |
+| `requires` | ❌ | 能力位数组，取值只能来自 `@broca/ui` 的 `CAPABILITIES`：`nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard` / `screenCapture`。缺失的能力会让扩展进 `unsupported`（**不报错**，因为「这个宿主没有这个能力」是正常状态）：宿主**根本不会调用** `activate()`，所以不要用「激活时 `ctx.notify('warn', …)`」来报告能力不足 —— 那会在每次刷新时弹一条 toast（截图扩展踩过这个坑）。 |
 | `hosts` | ❌ | `["web"]` / `["vscode"]` / 两者，默认两者。当前宿主不在列表里 → `unsupported`。 |
 | `description` / `author` | ❌ | 纯展示。 |
 | `backend.entry` | ❌ | 相对路径、以 `.py` 结尾。**没有这个字段 = 纯前端扩展**，后端发现流程直接跳过它。 |
@@ -193,7 +193,7 @@ const AudioInputImpl = useComponentToken(registry, 'AudioInput') // ComputedRef<
 | `vue` | `typeof import('vue')` | 宿主那一份 Vue（`h`/`ref`/`computed`…）。外部扩展**必须**用它，不能 `import 'vue'`。 |
 | `ui` | `typeof import('@broca/ui')` | 宿主那一份 `@broca/ui`（`UiButton`、`toast`、`ComponentRegistry`…）。 |
 | `features` | `typeof import('@broca/features')` | 宿主那一份 `@broca/features`。 |
-| `platform` | `PlatformContext` | 端口层：`apiClient`（协议表 op）、`capabilities`、`feedback`、`storage`。 |
+| `platform` | `PlatformContext` | 端口层，**8 个成员**（与 `packages/protocol/src/ports/platform.ts` 逐字对应）：`platform`（平台标识）、`apiClient`（协议表 op）、`realtime`（socket 事件）、`hostBridge`（宿主原生能力）、`http`（**扩展取自己数据的唯一出网端口**，见 `docs/frontend-extension-development.md` §6）、`storage`、`feedback`、`capabilities`。 |
 | `navigation` | `NavigationPort` | 宿主无关的路由跳转。 |
 | `contributions` | `ExtensionContributions` | 见 §3。 |
 | `notify` | `(type, message) => void` | `'info' \| 'warn' \| 'error' \| 'success'`；Web 落成 toast，VS Code 落成原生提示。 |
@@ -418,6 +418,25 @@ async def stream(websocket: WebSocket) -> None:
   明确不做），不要把「扩展」当成本地不可信代码的执行容器。
 - 加载器**不会**因为某个扩展坏掉而停止加载下一个，也不会把异常抛给宿主入口。
 
+### 出网策略（Task 2.2）
+
+上面这条「同源同权限」的具体后果是：**端口不是安全边界，只是约定**。
+
+- **目的地钉死为宿主后端 `/api`**：`platform.http.get('/session/s1/stats')` 在 Web 上是
+  `GET /api/...`，在 VS Code 上由扩展宿主代为执行（Bearer 只在宿主侧）。端口的常态是相对路径，
+  绝对 URL / `//evil` / 含 `..` 段一律拒绝。
+- **要调第三方 API → 走扩展自己的后端**（`backend/extension.py` 的 `router`，宿主统一挂在 `/api` 下），
+  前端只打自己的宿主。服务端到服务端**没有 CORS** 问题，凭据留在扩展自己的
+  `configs.json`（`ctx` 读不到、前端 bundle 也读不到）。先例：`extensions/feishu-bridge`
+  （后端 `lark-oapi` 出向 WebSocket → `GET /api/feishu-bridge/status` 给前端）。
+- **明确写清：这是约定，不是沙箱。** 端口不提供安全隔离 —— 扩展仍是同源同权限代码，能读 DOM、
+  拿你自己的 token、发任何同源请求。`platform.http` 对宿主 `/api` **全量开放**（连
+  `DELETE /session/{id}` 这类破坏性端点也能打）是**已知且接受的边界**：本端口买到的是
+  「两端一份语义 + 可审计（出网都在宿主侧）」，越权面靠「只装可信扩展」约束。
+- **绕过端口直接 `fetch` 会被拦下**：`extensions/**` 里的 `fetch(` / `axios` / `XMLHttpRequest` /
+  `EventSource` 让 `pnpm verify:arch` 以该**文件路径**为违规项退出非零；`new WebSocket` 只白名单
+  `extensions/voice-input/`（ASR 是流式协议，端口不支持）。
+
 ## 9. 失败隔离与状态三态
 
 宿主为每个扩展维护一条状态（`ExtensionStateEntry`）：
@@ -426,7 +445,7 @@ async def stream(websocket: WebSocket) -> None:
 |---|---|---|
 | `active` | 已激活，贡献点已注册 | — |
 | `disabled` | 被设置页/状态文件停用 | `enabled:false` |
-| `unsupported` | 本宿主跑不了它 | `hosts` 不含当前宿主；`requires` 里的能力位缺失。**不报错**。 |
+| `unsupported` | 本宿主跑不了它 | `hosts` 不含当前宿主；`requires` 里的能力位缺失（内置与外部扩展同一条判定，`ExtensionHost.activate()` 里做）。**不报错**，设置页显示「不适用」+ 缺失的能力名。 |
 | `failed` | 加载/激活失败 | `extension.json` 404 或非法、`apiVersion` 不匹配、bundle 没 `register()`、注册的 id 与清单不符、`activate()` 抛错、双 Vue 实例… |
 
 - 失败**只影响该扩展**：核心页面与其余扩展照常工作，宿主入口永远不会因为扩展而无法挂载

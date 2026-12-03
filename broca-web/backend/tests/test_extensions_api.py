@@ -34,8 +34,15 @@ DEMO_ID = "ext-demo"
 #: 仓库根的 `extensions/`（`tests` → `backend` → `broca-web` → 仓库根）
 REPO_EXTENSIONS_ROOT = Path(__file__).resolve().parents[3] / "extensions"
 
-#: 仓库里现有的 5 个扩展（`has_config` 用例测的是真实清单，不是 fixture）
-REPO_EXTENSION_IDS = ("feishu-bridge", "file-preview", "message-search", "screenshot", "voice-input")
+#: 仓库里现有的 6 个扩展（`has_config` 用例测的是真实清单，不是 fixture）
+REPO_EXTENSION_IDS = (
+    "feishu-bridge",
+    "file-preview",
+    "message-search",
+    "message-stats",
+    "screenshot",
+    "voice-input",
+)
 
 SUMMARY_KEYS = {
     "id",
@@ -286,7 +293,7 @@ def test_put_pure_frontend_extension_persists_state(tmp_path, state_path, monkey
 
 
 def test_has_config_is_false_without_config_files(monkeypatch, tmp_path):
-    """空配置目录下，仓库真实 `extensions/` 的 5 个扩展 `has_config` 全为 false。
+    """空配置目录下，仓库真实 `extensions/` 的 6 个扩展 `has_config` 全为 false。
 
     用的扩展根目录是**仓库根**的 `extensions/`（`REPO_EXTENSIONS_ROOT`），所以断言的是
     真实扩展清单；配置目录被 `_client()` 重定向到本用例的 `tmp_path`（空目录），
@@ -307,7 +314,7 @@ def test_has_config_is_false_without_config_files(monkeypatch, tmp_path):
 
 
 def test_has_config_tracks_file_presence_per_extension(monkeypatch, tmp_path):
-    """只给 feishu-bridge 写 `configs.json` → 只有它为 true，其余 4 个仍为 false。"""
+    """只给 feishu-bridge 写 `configs.json` → 只有它为 true，其余扩展仍为 false。"""
     client = _repo_client(monkeypatch, tmp_path)
     assert all(item["has_config"] is False for item in _list_by_id(client).values())
 
@@ -318,7 +325,7 @@ def test_has_config_tracks_file_presence_per_extension(monkeypatch, tmp_path):
     by_id = _list_by_id(client)
     assert by_id["feishu-bridge"]["has_config"] is True
     assert [item_id for item_id, item in by_id.items() if item["has_config"]] == ["feishu-bridge"]
-    for other_id in ("file-preview", "message-search", "screenshot", "voice-input"):
+    for other_id in ("file-preview", "message-search", "message-stats", "screenshot", "voice-input"):
         assert by_id[other_id]["has_config"] is False, f"{other_id} 不该被 feishu-bridge 的配置带成 true"
 
 

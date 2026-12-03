@@ -23,6 +23,7 @@ import { createRealtime } from './realtime'
 import { createHostBridge } from './hostBridge'
 import { createStorage } from './storage'
 import { createFeedback } from './feedback'
+import { createHttpPort } from './http'
 import { getMessenger } from './messenger'
 import { createWebviewNavigation, type WebviewScreen } from './navigation'
 
@@ -32,6 +33,9 @@ export function createWebviewPlatform(): PlatformContext {
     platform: 'vscode',
     apiClient: createApiClient(messenger),
     realtime: createRealtime(messenger),
+    // 扩展出网唯一端口（Task 1.4）：webview 没有网络身份，全部上行给宿主的
+    // `httpRequest` 通道（`extension/bridge.ts::handleHttpRequest`）。
+    http: createHttpPort(messenger),
     hostBridge: createHostBridge(messenger),
     storage: createStorage(),
     feedback: createFeedback(),

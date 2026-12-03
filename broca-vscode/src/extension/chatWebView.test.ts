@@ -7,7 +7,8 @@
  *  - 离开页面超过 1 分钟再回来才自动刷新（切 VS Code 标签页、Alt+Tab 都算离开），
  *    没离开过或者离开未超时都不许刷；
  *  - 主题的唯一持久副本是 `broca.theme`，配置一变所有存活面板一起切；
- *  - 注入 webview 的 HTML 必须带 CSP，且 token / sessionId 走不可执行的 JSON 脚本块。
+ *  - 注入 webview 的 HTML 必须带 CSP，初始数据（sessionId 等）走不可执行的 JSON 脚本块，
+ *    且**不得**携带 auth token（webview 只发信封，出网一律由宿主代执行）。
  *
  * `vscode` 由 vitest.config.ts 里的虚拟模块提供（面板是行为化的假对象：
  * `dispose()` 真的会触发 `onDidDispose`、`__setVisible()` 真的会触发
@@ -160,15 +161,16 @@ describe('ChatWebViewManager — panel lifecycle', () => {
     expect(html).toContain('vscode-webview://stub/')
     expect(html).not.toContain('src="./assets/')
 
-    // token / sessionId 走 application/json 脚本块，不能是可执行 JS
+    // sessionId 等初始数据走 application/json 脚本块，不能是可执行 JS；
+    // 且**不得**携带 auth token（webview 只发信封，出网由宿主代执行）。
     const initJson = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(html)
     expect(initJson).not.toBeNull()
     expect(JSON.parse(initJson![1])).toMatchObject({
       sessionId: 'sess-1',
-      token: 'token-123',
       category: 'normal',
       executionId: 'exec-9',
     })
+    expect(JSON.parse(initJson![1])).not.toHaveProperty('token')
 
     // 创建会话弹窗要用「VS Code 打开的项目路径」当工作目录默认值：webview 里拿不到
     // `vscode.workspace`，只能由宿主随 init-data 注入（假宿主的工作区是 `/ws`）。
@@ -211,6 +213,17 @@ describe('ChatWebViewManager — panel lifecycle', () => {
       .map((panel) => panel.title)
     expect(disposed).toEqual(['Broca: S sess-1', 'Broca: 编排管理 - S sess-1'])
     expect(manager.hasOpenPanels()).toBe(true)
+  })
+
+  it('crew 面板与 chat 面板一样不注入 auth token（webview 只发信封，出网由宿主代执行）', async () => {
+    const manager = createManager()
+    await manager.openCrewPanel('sess-1')
+
+    const matched = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(panels()[0].webview.html)
+    expect(matched).not.toBeNull()
+    const initData = JSON.parse(matched![1]) as Record<string, unknown>
+    expect(initData).toMatchObject({ sessionId: 'sess-1' })
+    expect(initData).not.toHaveProperty('token')
   })
 
   it('drops the panel from the open-panel bookkeeping when the user closes it', async () => {
@@ -451,5 +464,20 @@ describe('ChatWebViewManager — create-session dialog', () => {
     await panels().at(-1)!.__emitMessage(call('createSession', {}))
 
     expect(onCreated).toHaveBeenCalledWith({ sessionId: 'new-2', category: 'normal' })
+  })
+})
+
+/**
+ * 云存储上传的 Cache-Control 契约（R2 自定义域缓存的前提）。
+ * 宿主侧 handleUploadFile 走 S3 API，行为测试要真发网络请求，这里用源码断言锁定
+ * PutObjectCommand 必须带 immutable Cache-Control —— 与 Web 端 upload.test.ts 的
+ * 行为断言成对，任一端回归都会让两端图片预览速度再次不一致。
+ */
+describe('S3 upload Cache-Control', () => {
+  it('sets immutable Cache-Control on PutObjectCommand so R2 caches message images', async () => {
+    const { readFileSync } = await import('node:fs')
+    const source: string = readFileSync(join(__dirname, 'chatWebView.ts'), 'utf-8')
+    const putObject = source.slice(source.indexOf('new PutObjectCommand({'))
+    expect(putObject.slice(0, putObject.indexOf('})'))).toContain("CacheControl: 'public, max-age=31536000, immutable'")
   })
 })

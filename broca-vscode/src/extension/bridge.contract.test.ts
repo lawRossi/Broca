@@ -56,9 +56,10 @@ import {
   hostHandlerCoverage,
   incomingChannelNames,
   isEnvelopeMessage,
+  HTTP_REQUEST_CHANNEL,
   resolveChannel,
   restOpForEnvelopeName,
-  type HostHttpRequest,
+  type HostAxiosRequest,
   type HostOverrides,
 } from './bridge.ts'
 import type { AxiosInstance, InternalAxiosRequestConfig } from 'axios'
@@ -129,8 +130,15 @@ function recordingOverrides(
   return { overrides, calls }
 }
 
-/** Fill every `${placeholder}` of an op path so REST calls pass validation. */
+/**
+ * Fill every `${placeholder}` of an op path so REST calls pass validation.
+ *
+ * `httpRequest` is not a REST op, so it needs its own **legal** sample — otherwise
+ * `normalizeHostHttpRequest` throws `VALIDATION_ERROR` and the generated
+ * "every declared channel is answered by the real stack" case goes red.
+ */
 function sampleParams(name: string): Record<string, unknown> {
+  if (name === HTTP_REQUEST_CHANNEL) return { method: 'GET', path: '/session/s1/stats' }
   const op = restOpForEnvelopeName(name)
   if (op) return sampleParamsFor(op)
   return {}
@@ -142,18 +150,18 @@ function sampleParams(name: string): Record<string, unknown> {
 
 interface HostStack {
   readonly api: ApiClient
-  readonly requests: HostHttpRequest[]
+  readonly requests: HostAxiosRequest[]
   readonly authorization: string[]
 }
 
 function createHostStack(scenario: 'success' | 'error'): HostStack {
-  const requests: HostHttpRequest[] = []
+  const requests: HostAxiosRequest[] = []
   const authorization: string[] = []
   // config.ts is type-only here; ApiClient reads `serverUrl` in its constructor.
   const api = new ApiClient({ serverUrl: 'http://broca.test' } as unknown as ConfigManager, () => 'round-trip-token')
   api.client.defaults.adapter = (async (config: InternalAxiosRequestConfig) => {
-    const request: HostHttpRequest = {
-      method: String(config.method ?? 'get').toUpperCase() as HostHttpRequest['method'],
+    const request: HostAxiosRequest = {
+      method: String(config.method ?? 'get').toUpperCase() as HostAxiosRequest['method'],
       url: String(config.url ?? ''),
       params: config.params,
       data: config.data,
@@ -180,7 +188,7 @@ function createHostStack(scenario: 'success' | 'error'): HostStack {
  * Normalise what the HTTP layer forwarded (query + body) into one payload object.
  * axios' default `transformRequest` JSON-stringifies bodies before the adapter runs.
  */
-function httpPayload(request: HostHttpRequest): Record<string, unknown> {
+function httpPayload(request: HostAxiosRequest): Record<string, unknown> {
   const query = (request.params ?? {}) as Record<string, unknown>
   let body = request.data
   if (typeof body === 'string') {
@@ -396,7 +404,8 @@ describe('webview call → real host handler → structured response', () => {
     const { overrides } = recordingOverrides()
     const coverage = hostHandlerCoverage({ api: stack.api, overrides })
     assert.deepEqual(coverage.unwired, [], 'every declared incoming name needs a route')
-    assert.equal(coverage.rest.length, 73, '73 REST uplink names (42 channel bound + 31 op names)')
+    // Phase 4 / Task 4.1：68 → 61（7 条零消费者 passthrough op 已从协议表删除）。
+    assert.equal(coverage.rest.length, 61, '61 REST uplink names (39 channel bound + 22 op names)')
     assert.equal(coverage.panel.length, PANEL_CHANNELS.length + SETTINGS_PANEL_CHANNELS.length)
   })
 
@@ -469,28 +478,23 @@ describe('host → webview event push', () => {
 // ---------------------------------------------------------------------------
 
 describe('R1.2 webview ↔ host round trip (real api.ts handler)', () => {
-  test('getTasks / getJobs / searchMessages / getSessions all answer without timeout', async () => {
+  // Phase 3 / Task 3.4：`searchMessages` 通道随协议表一起删除（消息搜索改走
+  // `platform.http`，扩展不再经宿主中继），这条往返用例同步收窄为 tasks / jobs / sessions。
+  test('getTasks / getJobs / getSessions all answer without timeout', async () => {
     const adapter = createWebviewAdapter('success')
     const tasks = await adapter.call('getTasks', { skip: 0, limit: 10, keyword: 'fix' })
     const jobs = await adapter.call('getJobs', { skip: 0, limit: 5, status: 'running' })
-    const search = await adapter.call('searchMessages', { session_id: 's9', keyword: 'bug' })
     const sessions = await adapter.call('getSessions', { skip: 0, limit: 20 })
     const viaChannel = await adapter.call('fetchTasks', { limit: 3 })
 
     assert.deepEqual(adapter.observed(), [
       { transport: 'channel', wire: 'fetchTasks', payload: { skip: 0, limit: 10, keyword: 'fix' } },
       { transport: 'channel', wire: 'fetchJobs', payload: { skip: 0, limit: 5, status: 'running' } },
-      { transport: 'channel', wire: 'searchMessages', payload: { session_id: 's9', keyword: 'bug' } },
       { transport: 'channel', wire: 'getSessions', payload: { skip: 0, limit: 20 } },
       { transport: 'channel', wire: 'fetchTasks', payload: { limit: 3 } },
     ])
     assert.deepEqual(tasks, { echo: 'GET /task/tasks', query: { skip: 0, limit: 10, keyword: 'fix' }, body: null })
     assert.deepEqual(jobs, { echo: 'GET /job/jobs', query: { skip: 0, limit: 5, status: 'running' }, body: null })
-    assert.deepEqual(search, {
-      echo: 'GET /session/s9/messages/search',
-      query: { keyword: 'bug' },
-      body: null,
-    })
     assert.deepEqual(sessions, { echo: 'GET /session/sessions', query: { skip: 0, limit: 20 }, body: null })
     assert.deepEqual(viaChannel, { echo: 'GET /task/tasks', query: { limit: 3 }, body: null })
   })

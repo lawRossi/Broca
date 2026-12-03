@@ -124,15 +124,16 @@
 | 107 | `broca-web/frontend/src/views/settings/McpConfigPanel.vue` | `@broca/features/src/components/settings/McpConfigPanel.vue` | C10 配置面板共享 |
 | 108 | `broca-web/frontend/src/views/settings/ToolPermissionPanel.vue` | `@broca/features/src/components/settings/ToolPermissionPanel.vue` | C10 配置面板共享 |
 
-### 1.0 三项功能的最终归属（Phase 3 之后）
+### 1.0 四项功能的最终归属（Phase 3 之后 + 消息统计抽取）
 
 | 功能 | 迁移前 | 迁移中（R3 系列） | **最终归属** |
 |---|---|---|---|
-| 对话页框选截图（`Ctrl/Cmd+Shift+X`） | `@broca/features` 的 `components/screenshot/` | 同上 | `extensions/screenshot/`（`loading: builtin`，贡献 `root` 遮罩 + 快捷键；`requires: ["clipboard"]`） |
+| 对话页框选截图（`Ctrl/Cmd+Shift+X`） | `@broca/features` 的 `components/screenshot/` | 同上 | `extensions/screenshot/`（`loading: builtin`，贡献 `root` 遮罩 + 快捷键；`requires: ["clipboard", "screenCapture"]`） |
 | 消息搜索弹窗（头部 🔍） | `packages/features/src/components/ChatSearchDialog.vue` + `ChatWorkspace` 里的按钮 | `@broca/features` 共享弹窗 | `extensions/message-search/`（贡献 `dialogs` 槽 + `header-actions` 的 🔍 + `chatAction('search')`；后端 `/api/session/{id}/messages/search`） |
 | 文件浏览/预览页（`/files`） | `broca-web/frontend/src/views/Files.vue` → `packages/features/src/screens/FilesScreen.vue` | 同上 | `extensions/file-preview/`（贡献 `screen('files')` + `header-actions` 的 📂；后端 `/api/files/{info,preview,edit}`） |
+| 右侧栏消息统计卡片 | `packages/features/src/components/session/ChatInfoSidebar.vue` 的「Message Statistics」面板 | 同上 | `extensions/message-stats/`（贡献 `right` 槽；后端 `GET /api/session/{id}/stats` 也在扩展的 `backend/extension.py` 里，核心 session router 不再拥有 `/stats`） |
 
-三者的共同点：核心 `@broca/features` / app 里只剩**插槽与渲染位**，功能本体与后端路由都在扩展目录内，
+四者的共同点：核心 `@broca/features` / app 里只剩**插槽与渲染位**，功能本体与后端路由都在扩展目录内，
 因此「停用扩展」能真的让入口、弹窗、整页与后端路由一起消失（设置 → 扩展）。
 完整契约见 [扩展开发指南](extensions-development.md)。
 
@@ -254,7 +255,7 @@ op 名 + channel 名都可作为信封名；绑定解析见 `packages/protocol/s
 | `uploadFile` | webview→extension | `apiClient.call(uploadFile)` / `HostCallHandler` | `uploadFile` · `POST /files/upload` | `UploadRequestPayload` |
 | `runnerAction` | webview→extension | 宿主 `HostOverrides` / 平台桥事件 | — | `RunnerActionPayload` |
 | `fetchRunnerStatus` | webview→extension | `apiClient.call(getRunnerStatus)` / `HostCallHandler` | `getRunnerStatus` · `GET /session/${sessionId}/runner/status` | `NoPayload` |
-| `fetchSessionStats` | webview→extension | `apiClient.call(getSessionStats)` / `HostCallHandler` | `getSessionStats` · `GET /session/${sessionId}/stats` | `NoPayload` |
+| `fetchSessionStats` | webview→extension | `apiClient.call(getSessionStats)` / `HostCallHandler` | `getSessionStats` · `GET /session/${sessionId}/stats`（路由已随卡片迁入 `extensions/message-stats/backend/`，URL 不变） | `NoPayload` |
 | `getSession` | webview→extension | `apiClient.call(getSession)` / `HostCallHandler` | `getSession` · `GET /session/${sessionId}` | `NoPayload` |
 | `fetchAgents` | webview→extension | `apiClient.call(getSessionAgents)` / `HostCallHandler` | `getSessionAgents` · `GET /session/${sessionId}/agents` | `NoPayload` |
 | `openFile` | webview→extension | 宿主 `HostOverrides` / 平台桥事件 | — | `FilePathPayload` |
@@ -357,7 +358,7 @@ op 名 + channel 名都可作为信封名；绑定解析见 `packages/protocol/s
 |---|---|---|
 | 组件注册表 token（6） | `DiffViewer` / `AudioInput` / `FilePicker` / `Feedback` / `SessionPanel` / `HostActions` | **平台原生能力**用注册表；只能在 `createBrocaPlugin({ components })` / `createUIPlugin({ components })` 注册，token 列表不可私增 |
 | 固定 slot（8）+ 动态 `tool-*` | `header` / `banner` / `left` / `right` / `dialogs` / `message-actions` / `turn-footer` / `diff-viewer`，`tool-${name}` | **布局/展示差异**用 slot；屏幕 emit `navigate`，不在 app 内复制屏幕 |
-| Capability（5） | `nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard` | **能力有无**用 `CapabilityGate` + `PlatformContext.capabilities`，Web `false,false,false,false,true`；VS Code webview 全 `true` |
+| Capability（6） | `nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard` / `screenCapture` | **能力有无**用 `CapabilityGate` + `PlatformContext.capabilities`，Web `false,false,false,false,true,getDisplayMedia 是否存在`；VS Code webview 前五项 `true`、`screenCapture` `false` |
 | 通用 UI | `@broca/ui` 全部 `Ui*` + `TOKEN_NAMES` | 通用控件直接用，不新增本地副本、不写 Element Plus |
 
 ## 5. 字段 / 标签迁移分母

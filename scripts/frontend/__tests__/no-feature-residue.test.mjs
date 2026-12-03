@@ -48,6 +48,13 @@ export const RESIDUE_SYMBOLS = [
   'platform/asrClient',
   'platform/audioRecorder',
   'platform/audioWorkletProcessor',
+  // 聊天页右侧栏的「消息统计」卡片整体迁入 `@broca/ext-message-stats`。用**卡片专属**的
+  // 标记，不用 `broca-chat-info__stat`：那是 `broca-chat-info__status`（Runner Status 的
+  // 状态药丸，仍然合法留在核心里）的前缀，裸前缀会把它误判成残留。
+  // 注意：`getSessionStats`（协议 op 名）**不是**残留标记 —— 协议表是取数的唯一事实源，
+  // 卡片搬走以后这个 op 仍然由扩展调用。
+  'broca-msg-stats',
+  'broca-chat-info__stat-loading',
 ]
 
 /** Directories whose contents must be free of {@link RESIDUE_SYMBOLS}. */
@@ -90,7 +97,7 @@ export function scanNoFeatureResidue(root) {
       // Two of the markers are path-shaped (`components/screenshot`, `views/Files.vue`):
       // they betray the old layout through the file path as well as through a reference.
       if (text.includes(symbol) || path.includes(symbol)) {
-        failures.push(`${path}: \`${symbol}\` belongs to extensions/ now (Task 3.5)`)
+        failures.push(`${path}: \`${symbol}\` belongs to extensions/ now`)
       }
     }
   }
@@ -146,8 +153,8 @@ describe('no feature residue in the host (Task 3.5)', () => {
     })
 
     expect(scanNoFeatureResidue(root)).toEqual([
-      'packages/features/src/components/screenshot/ScreenshotOverlay.vue: `ScreenshotOverlay` belongs to extensions/ now (Task 3.5)',
-      'packages/features/src/components/screenshot/ScreenshotOverlay.vue: `components/screenshot` belongs to extensions/ now (Task 3.5)',
+      'packages/features/src/components/screenshot/ScreenshotOverlay.vue: `ScreenshotOverlay` belongs to extensions/ now',
+      'packages/features/src/components/screenshot/ScreenshotOverlay.vue: `components/screenshot` belongs to extensions/ now',
     ])
   })
 
@@ -159,8 +166,8 @@ describe('no feature residue in the host (Task 3.5)', () => {
     })
 
     expect(scanNoFeatureResidue(root)).toEqual([
-      'broca-vscode/src/webview/src/App.vue: `ChatSearchDialog` belongs to extensions/ now (Task 3.5)',
-      'packages/features/src/index.ts: `ChatSearchDialog` belongs to extensions/ now (Task 3.5)',
+      'broca-vscode/src/webview/src/App.vue: `ChatSearchDialog` belongs to extensions/ now',
+      'packages/features/src/index.ts: `ChatSearchDialog` belongs to extensions/ now',
     ])
   })
 
@@ -173,7 +180,20 @@ describe('no feature residue in the host (Task 3.5)', () => {
     })
 
     expect(scanNoFeatureResidue(root)).toEqual([
-      'broca-web/frontend/src/platform/asrClient.ts: `platform/asrClient` belongs to extensions/ now (Task 3.5)',
+      'broca-web/frontend/src/platform/asrClient.ts: `platform/asrClient` belongs to extensions/ now',
+    ])
+  })
+
+  it('flags the message-statistics card creeping back into the right sidebar', () => {
+    // 卡片本体（模板 + 样式 + 取数）整体归 `@broca/ext-message-stats`：核心只留
+    // `<ExtensionSlot name="right" />`。这条探针证明新标记真的会红，而不是只在注释里存在。
+    const root = makeFixture({
+      'packages/features/src/components/session/ChatInfoSidebar.vue':
+        '<template><div class="broca-msg-stats__row">User Messages</div></template>\n',
+    })
+
+    expect(scanNoFeatureResidue(root)).toEqual([
+      'packages/features/src/components/session/ChatInfoSidebar.vue: `broca-msg-stats` belongs to extensions/ now',
     ])
   })
 

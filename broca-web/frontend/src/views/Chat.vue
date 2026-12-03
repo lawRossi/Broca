@@ -52,7 +52,6 @@ const isOrchestrationExecuting = computed(() => chatStore.turnSummaries.some((t)
  */
 const shell = useChatShell({
   session: currentSession,
-  stats: undefined,
   autoScroll: true,
   onNavigate,
   onPreviewFile,

@@ -35,6 +35,7 @@ function platform(): PlatformContext {
     apiClient: {} as PlatformContext['apiClient'],
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
+    http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
     feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
     capabilities: {} as PlatformContext['capabilities'],
@@ -143,13 +144,14 @@ describe('Web entry wiring for the extension runtime', () => {
   })
 
   /**
-   * Task 3.5 / Phase 3 — the four built-in extensions own the screenshot overlay, the
-   * search dialog, the `/files` page and the microphone (`AudioInput` token). Web has a runtime loader slot for *external* extensions
-   * (Phase 5), but the built-ins are assembled statically here; forgetting one leaves a
-   * green test suite and a page that silently renders the "extension not enabled"
-   * placeholder, so the entry itself is asserted.
+   * Task 3.5 / Phase 3 — the five built-in extensions own the screenshot overlay, the
+   * search dialog, the `/files` page, the microphone (`AudioInput` token) and the chat
+   * page's right-sidebar message-statistics card. Web has a runtime loader slot for
+   * *external* extensions (Phase 5), but the built-ins are assembled statically here;
+   * forgetting one leaves a green test suite and a page that silently loses a feature,
+   * so the entry itself is asserted.
    */
-  it('main.ts activates the four built-in extensions before mounting', async () => {
+  it('main.ts activates the five built-in extensions before mounting', async () => {
     const { readFileSync } = await import('node:fs')
     const { resolve } = await import('node:path')
     const mainSource = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
@@ -160,11 +162,13 @@ describe('Web entry wiring for the extension runtime', () => {
       '@broca/ext-file-preview',
       // Phase 3: 语音输入（`AudioInput` token）也由扩展提供，核心只剩挂载点。
       '@broca/ext-voice-input',
+      // 聊天页右侧栏的「消息统计」卡片（`right` 槽贡献），原来内建在 ChatInfoSidebar 里。
+      '@broca/ext-message-stats',
     ]) {
       expect(mainSource).toContain(pkg)
     }
-    // Static assembly: four `await extensions.activate(module, manifest)` calls.
-    expect(mainSource.match(/await extensions\.activate\(/g)).toHaveLength(4)
+    // Static assembly: five `await extensions.activate(module, manifest)` calls.
+    expect(mainSource.match(/await extensions\.activate\(/g)).toHaveLength(5)
     // First paint already carries the contributions (activation only yields microtasks).
     expect(mainSource.indexOf('activateBuiltins()')).toBeLessThan(mainSource.indexOf("app.mount('#app')"))
   })

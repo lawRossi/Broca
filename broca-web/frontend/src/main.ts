@@ -9,11 +9,13 @@ import { createBrocaPlugin, createExtensionHost } from '@broca/features'
 // Built-in extensions (Phase 3): statically imported, so they ship in the same bundle
 // and need no runtime loader. Order is deliberate — screenshot (overlay) → message
 // search (dialogs slot) → file preview (screen + header entry) → voice input (the
-// `AudioInput` component token the shared `ChatInput` mounts).
+// `AudioInput` component token the shared `ChatInput` mounts) → message stats (the
+// chat page's right-sidebar panel).
 import { extension as screenshotExtension, manifest as screenshotManifest } from '@broca/ext-screenshot'
 import { extension as messageSearchExtension, manifest as messageSearchManifest } from '@broca/ext-message-search'
 import { extension as filePreviewExtension, manifest as filePreviewManifest } from '@broca/ext-file-preview'
 import { extension as voiceInputExtension, manifest as voiceInputManifest } from '@broca/ext-voice-input'
+import { extension as messageStatsExtension, manifest as messageStatsManifest } from '@broca/ext-message-stats'
 import router from './router'
 import App from './App.vue'
 import { createWebPlatform, ensureWebPlatform, webPlatformNavigation } from '@/platform'
@@ -51,8 +53,9 @@ const extensions = createExtensionHost({
 })
 
 /**
- * Activate the four built-in extensions (Phase 3 ownership: the host no longer contains
- * the screenshot overlay, the message-search dialog, the `/files` page or the microphone).
+ * Activate the five built-in extensions (Phase 3 ownership: the host no longer contains
+ * the screenshot overlay, the message-search dialog, the `/files` page, the microphone or
+ * the right-sidebar message-statistics card).
  *
  * Awaited before `mount()` on purpose: `activate()` only yields microtasks (manifest
  * parse + synchronous contribution registration), so this does not delay first paint,
@@ -67,6 +70,8 @@ async function activateBuiltins(): Promise<void> {
   // Last on purpose: this one registers the `AudioInput` component token, and the
   // shared `ChatInput` only mounts what the registry already holds on first render.
   await extensions.activate(voiceInputExtension, voiceInputManifest)
+  // 右侧栏「消息统计」卡片（`right` 槽），原来内建在共享 `ChatInfoSidebar` 里。
+  await extensions.activate(messageStatsExtension, messageStatsManifest)
 }
 
 app.use(createPinia())

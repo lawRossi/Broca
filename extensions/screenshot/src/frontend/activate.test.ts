@@ -38,15 +38,29 @@ const FRAME: CapturedFrame = {
   height: 300,
 }
 
-function platform(): PlatformContext {
+/**
+ * Capabilities as a *host* declares them. `requires: ["clipboard", "screenCapture"]` is
+ * enforced by `ExtensionHost` before `activate()` runs, so this fixture is load-bearing:
+ * an empty `capabilities` object would gate the extension out and make the "supported host"
+ * case pass/fail for the wrong reason.
+ */
+function platform(screenCapture: boolean): PlatformContext {
   return {
     platform: 'web',
     apiClient: {} as PlatformContext['apiClient'],
     realtime: {} as PlatformContext['realtime'],
     hostBridge: {} as PlatformContext['hostBridge'],
+    http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
     feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
-    capabilities: {} as PlatformContext['capabilities'],
+    capabilities: {
+      nativeAudio: false,
+      nativeFilePicker: false,
+      treeView: false,
+      diffEditor: false,
+      clipboard: true,
+      screenCapture,
+    },
   }
 }
 
@@ -54,10 +68,12 @@ function platform(): PlatformContext {
  * The host as the entry publishes it: only `vue` is bound synchronously (`{ vue }`),
  * which is all a built-in extension may rely on.
  */
-function createHost(options: { host?: 'web' | 'vscode'; notify?: ExtensionNotify } = {}): ExtensionHost {
+function createHost(
+  options: { host?: 'web' | 'vscode'; notify?: ExtensionNotify; screenCapture?: boolean } = {},
+): ExtensionHost {
   const kind = options.host ?? 'web'
   return createExtensionHost({
-    platform: platform(),
+    platform: platform(options.screenCapture ?? true),
     navigation: createNavigation(),
     host: kind,
     vue,
@@ -82,17 +98,37 @@ afterEach(() => {
 })
 
 describe('screenshot extension activation', () => {
-  it('unsupported_host_registers_nothing', async () => {
-    // jsdom has no `getDisplayMedia`: this is the VS Code webview / insecure-context case.
+  it('unsupported_host_registers_nothing_and_stays_silent', async () => {
+    // The VS Code webview / insecure-context case: the host declares `screenCapture: false`,
+    // which is exactly `requires` in this extension's manifest.
+    const notify = vi.fn()
+    const host = createHost({ notify, screenCapture: false })
+
+    await expect(host.activate(extension, manifest)).resolves.toBe(false)
+
+    expect(host.registry.roots()).toEqual([])
+    expect(host.registry.extensionIds()).toEqual([])
+    // Reported as `unsupported` (设置 → 扩展 shows 「不适用」), never as a boot-time toast.
+    // Regression: this used to `ctx.notify('warn', …)` on *every* reload of an insecure
+    // origin — even for a user who had already turned the extension off, because built-ins
+    // activate before the backend's enable flags are synced.
+    expect(notify).not.toHaveBeenCalled()
+    expect(host.states.value.find((entry) => entry.id === 'screenshot')).toMatchObject({
+      status: 'unsupported',
+      error: 'missing screenCapture',
+    })
+  })
+
+  it('capability_probe_is_defence_in_depth_on_a_capable_host', async () => {
+    // A host that declares `screenCapture` but does not actually expose the API (jsdom):
+    // activation must still contribute nothing, and still without a toast.
     const notify = vi.fn()
     const host = createHost({ notify })
 
     await expect(host.activate(extension, manifest)).resolves.toBe(true)
 
     expect(host.registry.roots()).toEqual([])
-    expect(host.registry.extensionIds()).toEqual([])
-    // The user is told *why* nothing happens, through the host's feedback port only.
-    expect(notify).toHaveBeenCalledWith('warn', expect.stringContaining('当前环境不支持截图'))
+    expect(notify).not.toHaveBeenCalled()
   })
 
   it('registers_one_root_contribution_on_a_capture-capable_host', async () => {
@@ -143,7 +179,7 @@ describe('screenshot extension activation', () => {
     expect(parsed.apiVersion).toBe(EXTENSION_API_VERSION)
     expect(parsed.id).toBe('screenshot')
     expect(parsed.loading).toBe('builtin')
-    expect(parsed.requires).toEqual(['clipboard'])
+    expect(parsed.requires).toEqual(['clipboard', 'screenCapture'])
     expect(activate).toBeTypeOf('function')
   })
 })

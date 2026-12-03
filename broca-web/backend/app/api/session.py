@@ -547,32 +547,9 @@ async def update_agent_config(session_id: str, agent_id: str, request: Request) 
         raise HTTPException(500, f"Internal server error: {e!s}") from e
 
 
-@router.get("/{session_id}/stats", response_model=ApiResponse)
-async def get_session_stats(session_id: str) -> ApiResponse:
-    """获取会话的统计信息"""
-    try:
-        session_service = get_session_service()
-        session = await session_service.get(session_id)
-        if not session:
-            raise HTTPException(status_code=404, detail="Session not found")
-
-        message_service = get_message_service()
-        stats = await message_service.get_message_stats_by_session(session_id)
-
-        # 附加工 Runner 信息
-        runner_manager = RunnerManager()
-        runner_status = runner_manager.get_status(session_id)
-        if runner_status:
-            stats["runner"] = runner_status
-
-        return ApiResponse.success(stats, msg="Session stats retrieved successfully")
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.exception("Error getting session stats")
-
-        raise HTTPException(500, f"Internal server error: {e!s}") from e
+# 会话统计（`GET /{session_id}/stats`）已迁入 `extensions/message-stats/backend/extension.py`：
+# 它是该扩展右侧栏卡片的唯一消费方，路由随卡片一起搬走（扩展装配时带 `/session` 前缀，
+# 最终 URL 与迁移前完全一致）。核心 session router 不再拥有 `/stats`。
 
 
 @router.get("/{session_id}/turns", response_model=ApiResponse)

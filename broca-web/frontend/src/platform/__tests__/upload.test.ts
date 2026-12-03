@@ -13,6 +13,7 @@ import { restOperations } from '@broca/protocol'
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(),
+  putObjectInputs: [] as unknown[],
 }))
 
 vi.mock('@/platform/http', () => ({
@@ -30,6 +31,7 @@ vi.mock('@aws-sdk/client-s3', () => ({
     input: unknown
     constructor(input: unknown) {
       this.input = input
+      mocks.putObjectInputs.push(input)
     }
   },
 }))
@@ -42,6 +44,7 @@ async function loadModule() {
 beforeEach(() => {
   mocks.get.mockReset()
   mocks.post.mockReset()
+  mocks.putObjectInputs.length = 0
 })
 
 describe('computeSha256', () => {
@@ -112,5 +115,27 @@ describe('uploadFile channel selection', () => {
     expect(res.url?.startsWith('https://pub.example.com/')).toBe(true)
     expect(typeof res.sha256).toBe('string')
     expect(res.sha256).toHaveLength(64)
+  })
+
+  it('sets immutable Cache-Control on S3 objects so R2 custom domain caches <img> loads', async () => {
+    mocks.get.mockResolvedValue({
+      storage: {
+        backend: 'cloudflare',
+        cloudflare_account_id: 'acc',
+        cloudflare_access_key_id: 'key',
+        cloudflare_secret_access_key: 'secret',
+        cloudflare_bucket: 'bucket',
+        cloudflare_public_url: 'https://pub.example.com',
+      },
+    })
+
+    const { uploadFile } = await loadModule()
+    const file = new File([new Uint8Array([1, 2, 3, 4])], 'cache.png', { type: 'image/png' })
+    await uploadFile(file)
+
+    expect(mocks.putObjectInputs).toHaveLength(1)
+    expect((mocks.putObjectInputs[0] as { CacheControl?: string }).CacheControl).toBe(
+      'public, max-age=31536000, immutable',
+    )
   })
 })

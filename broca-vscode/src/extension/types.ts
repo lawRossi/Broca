@@ -101,8 +101,7 @@ export { LOG_LEVELS, MCP_TRANSPORTS, PERMISSION_VALUES } from '@broca/protocol'
 
 // ============================================================================
 // 以下为本文件保留的本地类型：协议未收录（SearchParams / SearchMessagesResponse /
-// CommandInfo / CommandsResponse / AgentConfig / WebView* 视图类型），或与协议同名
-// 但语义不同（SearchFilters，见其注释）。
+// CommandInfo / CommandsResponse / AgentConfig / WebView* 视图类型）。
 // ============================================================================
 
 // ---- Session turn 视图 ----
@@ -115,19 +114,15 @@ export { LOG_LEVELS, MCP_TRANSPORTS, PERMISSION_VALUES } from '@broca/protocol'
  * 消息搜索的可用过滤项（`GET /session/${sessionId}/messages/search/filters` 的响应，
  * 与 Web 端 `api/session.ts` 的 `{ tool_names: string[] }` 一致）。
  *
- * 与协议同名的 `SearchFilters`（`packages/protocol/src/operations/events.ts`）**语义不同**：
- * 那里是 webview 下行 channel `searchFilters` 的 payload（`{ providers?, timeRanges? }`，
- * 且带 `[key: string]: unknown` 索引签名），并不是这个 REST 响应。直接 re-export 会让
- * `getSearchFilters()` 返回错误形状、消费点 `res.tool_names` 退化为 `unknown`。
- * 因此按 M-5 的「语义确实不同 → 改名」口径改名为 `MessageSearchFilters`，并保留
- * `SearchFilters` 兼容别名（调用点 `api.ts` 不在本任务写面内，见文末说明）。
+ * 历史上协议侧有个同名但语义不同的 `SearchFilters`（webview 下行 channel `searchFilters`
+ * 的 `{ providers?, timeRanges? }` payload），因此按 M-5 的「语义确实不同 → 改名」口径
+ * 叫 `MessageSearchFilters`。Phase 3 / Task 3.5 删掉那条无人消费的下行 channel（连带
+ * `SearchFilters` payload 与宿主的 `getSearchFilters()` 透传方法）之后，重名已不存在；
+ * 名字保留是因为它就是 REST 响应的本名，不需要再改名或 re-export。
  */
 export interface MessageSearchFilters {
   tool_names: string[]
 }
-
-/** @deprecated 用语义明确的 {@link MessageSearchFilters}；别名仅为兼容 `api.ts` 现有 import。 */
-export type { MessageSearchFilters as SearchFilters }
 
 export interface SearchParams {
   keyword?: string
@@ -185,7 +180,6 @@ export interface ExtensionToWebView {
     | 'message'
     | 'historyLoaded'
     | 'runnerStatus'
-    | 'sessionStats'
     | 'session'
     | 'sessionCreated'
     | 'error'
@@ -219,8 +213,6 @@ export interface ExtensionToWebView {
     | 'availableTools'
     | 'availableSkills'
     | 'turnsData'
-    | 'searchMessages'
-    | 'searchFilters'
     | 'fileDiffResult'
     | 'workspacePath'
     | 'refreshSession'
@@ -260,7 +252,6 @@ export interface WebViewToExtension {
     | 'uploadFile'
     | 'runnerAction'
     | 'fetchRunnerStatus'
-    | 'fetchSessionStats'
     | 'getSession'
     | 'sessionChanged'
     | 'fetchAgents'
@@ -294,8 +285,6 @@ export interface WebViewToExtension {
     | 'fetchAvailableTools'
     | 'fetchAvailableSkills'
     | 'fetchTurns'
-    | 'searchMessages'
-    | 'getSearchFilters'
     | 'listFiles'
     | 'startVoiceInput'
     | 'stopVoiceInput'
@@ -320,9 +309,8 @@ export interface WebViewToExtension {
 //    task / job / user 共 60+ 个（见文件头部的 `export type { … }`），以及
 //    `LOG_LEVELS` / `MCP_TRANSPORTS` / `PERMISSION_VALUES` 三个运行时常量。
 // 2. 仍留在本文件的类型及原因：
-//    - `MessageSearchFilters`（别名 `SearchFilters`）：协议同名类型是 webview channel
-//      payload、语义不同（见其注释）。消除重名需协议侧把 `operations/events.ts` 里的
-//      `SearchFilters` 改名为 `SearchFiltersPayload`，届时本文件可删掉本项并 re-export。
+//    - `MessageSearchFilters`：消息搜索筛选器 REST 响应的本名（协议侧那条同名 channel
+//      payload 已在 Phase 3 / Task 3.5 随死链一起删除，见其注释）。
 //    - `SearchParams` / `SearchMessagesResponse` / `CommandInfo` / `CommandsResponse` /
 //      `AgentConfig`：协议尚未收录（协议里 `commands` 只有 `getCommands` 通道名，
 //      没有命令元信息结构）。

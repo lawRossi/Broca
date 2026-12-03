@@ -64,7 +64,8 @@ describe('REST operation registry', () => {
 
     // VS Code 扩展宿主不走 HTTP 的 op：由 webview 以上行 channel 请求
     const withChannel = (Object.keys(restOperations) as RestOpName[]).filter((name) => channelOf(name))
-    expect(withChannel).toHaveLength(42)
+    // Phase 3 / Task 3.4：42 → 39 = 删掉 3 条 channel 绑定的扩展私有 op。
+    expect(withChannel).toHaveLength(39)
     for (const name of withChannel) {
       const channel = channelOf(name)
       expect(channelNames.has(channel), `${name} 声明的 channel 不在 webViewToExtensionChannels 中: ${channel}`).toBe(
@@ -82,7 +83,9 @@ describe('REST operation registry', () => {
 
     // 纯 HTTP op 不得凭空声明 channel
     expect(channelOf('getSessions')).toBeUndefined()
-    expect(channelOf('getRunnerStats')).toBeUndefined()
+    // Phase 4 / Task 4.1：`getRunnerStats` 已随 7 条零消费者 op 一起删除，抽查换成仍在用的
+    // 纯 HTTP op（`getHomeDirectory`：无 channel 绑定，只有 http + passthrough）。
+    expect(channelOf('getHomeDirectory')).toBeUndefined()
   })
 
   it('declares exactly one webview uplink mode for every REST op (R1.1)', () => {
@@ -96,14 +99,16 @@ describe('REST operation registry', () => {
       expect(selected.length, `${name} must declare exactly one uplink mode`).toBe(1)
       return bindings.channel ? 'channel' : bindings.passthrough ? 'passthrough' : 'httpOnly'
     })
-    expect(modes.filter((mode) => mode === 'channel')).toHaveLength(42)
-    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(31)
+    expect(modes.filter((mode) => mode === 'channel')).toHaveLength(39)
+    // Phase 4 / Task 4.1：29 → 22 = 删掉 7 条全是 passthrough 的零消费者 op。
+    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(22)
     expect(modes.filter((mode) => mode === 'httpOnly')).toHaveLength(4)
     for (const name of ['login', 'getUserInfo', 'addUserInfo', 'localLogin'] as RestOpName[]) {
       expect(restUplinkName(name), `${name} is web-only`).toBeUndefined()
     }
     const uplinkOps = (Object.keys(restOperations) as RestOpName[]).filter((op) => restUplinkName(op) !== undefined)
-    expect(uplinkOps).toHaveLength(73)
+    // 61 = 39 channel 绑定 + 22 passthrough（Phase 4 / Task 4.1 前是 68）。
+    expect(uplinkOps).toHaveLength(61)
     expect([...restUplinkNames].sort()).toEqual(uplinkOps.map((op) => restUplinkName(op) as string).sort())
     // 扩展配置编辑器：VS Code webview 只有 op 名这条通道（宿主用 buildRestRequest
     // 从协议表转 HTTP）。漏登记 = 运行时 UNKNOWN_OP，而 Web 端一切正常 —— 所以单独钉死。

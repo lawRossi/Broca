@@ -52,6 +52,24 @@ store 里，读同一个 pinia 实例（宿主与扩展共用一份运行时）�
    行为，也会撞 `pnpm verify:visual:web` 里「搜索流程不得出现 `.ui-toast--error`」的断言。
    需要宿主级提示时再单独设计（不是本 Task 的范围）。
 
+## 数据来源（`platform.http`，Task 3.2 已迁移）
+
+搜索与筛选下拉走**扩展自己的出网端口** `platform.http`，不再占用共享协议表的 op：
+
+| 能力 | 调用点 | 请求 |
+|---|---|---|
+| 搜索 | `ChatSearchDialog.vue` 的 `doSearch()` | `http.get('/session/{id}/messages/search', { query })` |
+| 筛选项（工具名） | `ChatSearchDialog.vue` 的 `loadFilterOptions()` | `http.get('/session/{id}/messages/search/filters')` |
+
+后端路由由本扩展的 `backend/extension.py:18,75` 提供，**URL 一字不改**；端口 path **不带**
+`/api`（宿主拼 baseURL），`session_id` 进路径段、其余参数进 `query`（`buildParams()` 的字段
+映射原样保留，只是换个去处）。`query` 的序列化由端口负责（`URLSearchParams`），调用点
+**不要**自己 `encodeURIComponent`；值为 `undefined` 的参数由端口丢弃，不会变成 `?keyword=`。
+弹窗只依赖 `platform.http`：没有平台上下文时退化为「宿主受控 `results`」模式（不发请求）。
+
+> 端到端验收里 I09 断言的仍是真实浏览器的 `/messages/search` 请求 —— 端口发的是**同一个 URL**，
+> 所以那条页面门禁不该因为这次迁移变色。
+
 ## 安装 / 开关
 
 - **安装**：本包是 workspace 内置扩展，不需要单独安装；宿主打包时一并编译。
@@ -66,10 +84,10 @@ store 里，读同一个 pinia 实例（宿主与扩展共用一份运行时）�
 | 文件 | 用例 | 来源 |
 |---|---|---|
 | `src/frontend/chatSearchResults.test.ts` | 15 | `packages/features/src/components/dialog/chatSearchResults.test.ts` 原样搬入（用例名/断言逐条未改，只把内部 `createTestPlatform` 换成 `@broca/protocol/testing#createMockPlatform`） |
-| `src/frontend/dialog.test.ts` | 2 | `packages/features/src/components/dialog/dialog.test.ts` 里的 2 条 `ChatSearchDialog` 用例 |
-| `src/frontend/activate.test.ts` | 4 | 新增：注册点 / 🔍 打开+撤销 / 关闭后能再打开 / 清单 apiVersion |
+| `src/frontend/dialog.test.ts` | 4 | `packages/features/src/components/dialog/dialog.test.ts` 里的 2 条 `ChatSearchDialog` 用例 + Task 3.2 的 2 条 HTTP 端口 AC（`search_passes_same_query_shape` / `filters_come_from_http`） |
+| `src/frontend/activate.test.ts` | 5 | 新增：注册点 / 🔍 打开+撤销 / 关闭后能再打开 / 停用即撤销 / 清单 apiVersion |
 
-迁移前基线 = 15 + 2 = **17**，迁移后 = **21**。
+迁移前基线 = 15 + 2 = **17**；迁移后 = 15 + 4 + 5 = **24**（dialog 的 +2 是 Task 3.2 的端口 AC，activate 的 +5 是本扩展新增）。
 
 `pinia` 是本包的 **devDependency（仅测试用）**：`activate.test.ts` 真的要 mount `SearchRoot`，
 而它的 setup 会 `useChatStore()` / `useAgentStore()`，测试必须注入一个 pinia 实例。运行时那个

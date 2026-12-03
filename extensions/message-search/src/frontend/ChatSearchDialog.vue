@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { UiButton, UiInput, UiPagination, UiSelect } from '@broca/ui'
-import { formatTimeShort, usePlatform, type ApiClient, type Message } from '@broca/protocol'
+import { formatTimeShort, usePlatform, type Message } from '@broca/protocol'
 
 /**
  * Shared 消息搜索弹窗 — 布局/交互与 `main` 分支 Web 版一致：
@@ -9,8 +9,9 @@ import { formatTimeShort, usePlatform, type ApiClient, type Message } from '@bro
  * 移动端卡片、桌面表格（发送者/类型/内容预览/时间可排序）；点击结果内联查看详情
  * （友好视图 ↔ 原始 JSON）。筛选变化 300ms 防抖自动搜索，打开即搜索。
  *
- * Web 与 VS Code 共用同一实现：给出 `sessionId` 时经 `searchSessionMessages`
- * 协议 op 自取结果与 `getSearchFilters` 的筛选项，不依赖宿主 store。
+ * Web 与 VS Code 共用同一实现：给出 `sessionId` 时经 `platform.http` 自取结果
+ * （`GET /session/{id}/messages/search`）与筛选项（`…/messages/search/filters`），
+ * 不依赖宿主 store，也不再占用共享协议表的 op。
  */
 export interface SearchQuery {
   keyword: string
@@ -41,7 +42,7 @@ interface SearchParams {
 const props = withDefaults(
   defineProps<{
     visible: boolean
-    /** 会话 ID：提供时组件经协议 op 自取结果（两端统一走此模式）。 */
+    /** 会话 ID：提供时组件经 `platform.http` 自取结果（两端统一走此模式）。 */
     sessionId?: string
     /** Agent 过滤下拉项（两端共用 store 的 agents）。 */
     agents?: readonly SearchAgentOption[]
@@ -51,7 +52,6 @@ const props = withDefaults(
     results?: readonly Message[]
     total?: number
     loading?: boolean
-    apiClient?: ApiClient
     pageSize?: number
   }>(),
   {
@@ -61,7 +61,6 @@ const props = withDefaults(
     results: undefined,
     total: 0,
     loading: false,
-    apiClient: undefined,
     pageSize: 20,
   },
 )
@@ -130,9 +129,14 @@ function platformOrNull(): ReturnType<typeof usePlatform> | null {
 
 const ctx = platformOrNull()
 
-function resolveApi(): ApiClient | null {
-  if (props.apiClient) return props.apiClient
-  return ctx?.apiClient ?? null
+/**
+ * 出网端口：搜索弹窗只认 `platform.http`（宿主拼 baseURL，path 不带 `/api`）。
+ *
+ * 没有平台上下文时返回 `null` → 组件退化为「宿主受控结果」模式（不发请求），与迁移前
+ * `resolveApi()` 返回 null 的语义一致。
+ */
+function httpPort(): ReturnType<typeof usePlatform>['http'] | null {
+  return ctx?.http ?? null
 }
 
 function errorText(cause: unknown): string {
@@ -169,6 +173,25 @@ function buildParams(query: SearchQuery): SearchParams {
   return params
 }
 
+/**
+ * `buildParams()` 的 op 参数 → 端口 `query`（**映射本身不变**，只是换个去处）。
+ *
+ * `session_id` 进路径段（`/session/{id}/messages/search`），不再出现在 query 里；其余字段
+ * 一一照搬，值为 `undefined` 的交给端口丢弃（`normalizeHostHttpRequest` 丢 null/undefined）——
+ * 于是不会出现 `?keyword=` 这种空串参数，与迁移前的实际请求逐字相同。
+ */
+function toQuery(params: SearchParams): Record<string, string | number | undefined> {
+  return {
+    keyword: params.keyword,
+    message_type: params.message_type,
+    sender_id: params.sender_id,
+    tool_name: params.tool_name,
+    order: params.order,
+    skip: params.skip,
+    limit: params.limit,
+  }
+}
+
 async function doSearch(): Promise<void> {
   if (searchTimer) {
     clearTimeout(searchTimer)
@@ -178,14 +201,19 @@ async function doSearch(): Promise<void> {
   emit('search', query)
   if (!selfFetch.value) return
 
-  const api = resolveApi()
+  const http = httpPort()
   const sessionId = props.sessionId
-  if (!api || !sessionId) return
+  if (!http || !sessionId) return
 
   internalLoading.value = true
   searchError.value = ''
   try {
-    const response = await api.call('searchSessionMessages', buildParams(query))
+    // path 不带 `/api`（宿主拼 baseURL）；查询串由端口按 `URLSearchParams` 序列化，
+    // 这里传原值、**不要**自己 `encodeURIComponent`。
+    const response = await http.get<{ messages?: readonly Message[]; total?: number }>(
+      `/session/${sessionId}/messages/search`,
+      { query: toQuery(buildParams(query)) },
+    )
     internalResults.value = response.messages ?? []
     internalTotal.value = response.total ?? internalResults.value.length
   } catch (cause) {
@@ -198,11 +226,11 @@ async function doSearch(): Promise<void> {
 }
 
 async function loadFilterOptions(): Promise<void> {
-  const api = resolveApi()
+  const http = httpPort()
   const sessionId = props.sessionId
-  if (!api || !sessionId) return
+  if (!http || !sessionId) return
   try {
-    const response = await api.call('getSearchFilters', { session_id: sessionId })
+    const response = await http.get<{ tool_names?: string[] }>(`/session/${sessionId}/messages/search/filters`)
     toolNameOptions.value = response.tool_names ?? []
   } catch {
     toolNameOptions.value = []

@@ -48,6 +48,7 @@ function makeContext(
       },
       remove: (k: string) => storage.delete(k),
     },
+    http: {} as PlatformContext['http'],
     feedback: {} as PlatformContext['feedback'],
     capabilities: {} as PlatformContext['capabilities'],
   }

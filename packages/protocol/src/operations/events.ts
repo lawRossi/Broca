@@ -32,7 +32,6 @@ import type {
   RunnerStats,
   Session,
   SessionQueryParams,
-  SessionStats,
   Task,
   TaskComment,
   TaskCreateRequest,
@@ -43,6 +42,7 @@ import type {
   ToolPermissionConfig,
   TurnsResponse,
 } from '../types/index.ts'
+import type { HostHttpRequest } from '../ports/http.ts'
 
 // --- type helpers: a definition without a platform binding is a type error ---
 
@@ -130,23 +130,6 @@ export interface AgentConfigPayload {
   readonly agent_id?: string
   readonly config_id?: string
   readonly config_content?: JsonPayload
-  readonly [key: string]: unknown
-}
-export interface SearchFilters {
-  readonly providers?: StringList
-  readonly timeRanges?: StringList
-  readonly [key: string]: unknown
-}
-export interface SearchMessagesPayload {
-  readonly session_id?: string
-  readonly sessionId?: string
-  readonly keyword?: string
-  readonly message_type?: string
-  readonly sender_id?: string
-  readonly tool_name?: string
-  readonly order?: 'asc' | 'desc'
-  readonly skip?: number
-  readonly limit?: number
   readonly [key: string]: unknown
 }
 export interface FileDiffResult {
@@ -400,13 +383,12 @@ function uplink<TPayload>(name: string, semantics?: string, source?: string): Ev
   return defineEvent<TPayload>(name, 'webview→extension', { channel: name }, semantics, source)
 }
 
-/** The 60 names in ExtensionToWebView (broca-vscode/src/extension/types.ts). */
+/** The 57 names in ExtensionToWebView (broca-vscode/src/extension/types.ts). */
 export const extensionToWebViewChannels = {
   connected: downlink<ConnectionStatus>('connected'),
   message: downlink<Message>('message'),
   historyLoaded: downlink<MessagesResponse>('historyLoaded'),
   runnerStatus: downlink<RunnerStats>('runnerStatus'),
-  sessionStats: downlink<SessionStats>('sessionStats'),
   session: downlink<Session>('session'),
   sessionCreated: downlink<CreateSessionResponse>('sessionCreated'),
   error: downlink<ErrorPayload>('error'),
@@ -440,8 +422,6 @@ export const extensionToWebViewChannels = {
   availableTools: downlink<StringList>('availableTools'),
   availableSkills: downlink<StringList>('availableSkills'),
   turnsData: downlink<TurnsResponse>('turnsData'),
-  searchMessages: downlink<MessagesResponse>('searchMessages'),
-  searchFilters: downlink<SearchFilters>('searchFilters'),
   fileDiffResult: downlink<FileDiffResult>('fileDiffResult'),
   workspacePath: downlink<string>('workspacePath'),
   refreshSession: downlink<RefreshSessionPayload>('refreshSession'),
@@ -467,7 +447,7 @@ export const extensionToWebViewChannels = {
   ),
 } satisfies Readonly<Record<string, EventDefinition<unknown>>>
 
-/** The 60 names in WebViewToExtension (broca-vscode/src/extension/types.ts). */
+/** The 61 names in WebViewToExtension (broca-vscode/src/extension/types.ts) + `httpRequest`. */
 export const webViewToExtensionChannels = {
   ready: uplink<NoPayload>('ready'),
   getConfig: uplink<NoPayload>('getConfig'),
@@ -481,7 +461,6 @@ export const webViewToExtensionChannels = {
   uploadFile: uplink<UploadRequestPayload>('uploadFile'),
   runnerAction: uplink<RunnerActionPayload>('runnerAction'),
   fetchRunnerStatus: uplink<NoPayload>('fetchRunnerStatus'),
-  fetchSessionStats: uplink<NoPayload>('fetchSessionStats'),
   getSession: uplink<NoPayload>('getSession'),
   sessionChanged: uplink<SessionChangedPayload>(
     'sessionChanged',
@@ -519,8 +498,6 @@ export const webViewToExtensionChannels = {
   fetchAvailableTools: uplink<NoPayload>('fetchAvailableTools'),
   fetchAvailableSkills: uplink<NoPayload>('fetchAvailableSkills'),
   fetchTurns: uplink<IdPayload>('fetchTurns'),
-  searchMessages: uplink<SearchMessagesPayload>('searchMessages'),
-  getSearchFilters: uplink<NoPayload>('getSearchFilters'),
   listFiles: uplink<FileQueryPayload>('listFiles'),
   startVoiceInput: uplink<NoPayload>('startVoiceInput'),
   stopVoiceInput: uplink<NoPayload>('stopVoiceInput'),
@@ -536,6 +513,14 @@ export const webViewToExtensionChannels = {
   setTheme: uplink<ThemePreferencePayload>(
     'setTheme',
     'persist the theme preference in the host config (broca.theme) so it survives Reload Window; answered by themeChanged broadcast',
+  ),
+  // 扩展出网唯一通道：webview 里的扩展没有网络身份（Bearer 只在 extension host 手里），
+  // 所以 `platform.http.*` 的请求全部上行为这个通道，由宿主（`handleHttpRequest`）
+  // 代为执行并把信封无损带回。**不是** REST op，故不进 `restOperations`。
+  httpRequest: uplink<HostHttpRequest>(
+    'httpRequest',
+    '扩展出网唯一通道（宿主代为执行）：payload = 协议 `HostHttpRequest`，回包 = `HttpWireResult` 信封',
+    'broca-vscode/src/extension/bridge.ts',
   ),
 } satisfies Readonly<Record<string, EventDefinition<unknown>>>
 
