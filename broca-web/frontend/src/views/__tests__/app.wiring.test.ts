@@ -172,4 +172,28 @@ describe('Web entry wiring for the extension runtime', () => {
     // First paint already carries the contributions (activation only yields microtasks).
     expect(mainSource.indexOf('activateBuiltins()')).toBeLessThan(mainSource.indexOf("app.mount('#app')"))
   })
+
+  /**
+   * 回归：Web 端曾经是「先无条件激活，挂载后再降级」—— 禁用的内置扩展在每次刷新时都会
+   * 闪现一下（`docs/extensions-development.md` 把这写成过「可接受 trade-off」）。现在
+   * 后端开关是激活的**输入**：先取一次列表 → 作为 `createExtensionHost` 的 `enabled`
+   * 策略 → 再激活，禁用者从头就不进页面树。
+   *
+   * 三条顺序约束 + 一条「只付一次往返」的要求，任何一条丢了症状都会回来而别的测试全绿。
+   */
+  it('main.ts 用后端开关门控激活，并把同一份列表交给设置页复用', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { resolve } = await import('node:path')
+    const mainSource = readFileSync(resolve(process.cwd(), 'src/main.ts'), 'utf8')
+
+    // ① 门控在建宿主之前（策略必须在 `activate()` 之前拿到）。
+    expect(mainSource.indexOf('resolveBootEnablement(')).toBeLessThan(mainSource.indexOf('createExtensionHost('))
+    // ② 策略真的传给了宿主。
+    expect(mainSource).toContain('enabled: enablement.enabled')
+    // ③ 门控在激活之前，激活仍在挂载之前。
+    expect(mainSource.indexOf('resolveBootEnablement(')).toBeLessThan(mainSource.indexOf('await activateBuiltins()'))
+    // ④ 同一份 summaries 交给 syncFromBackend：整页只发一次 `GET /api/extensions`
+    //    （外置扩展的降级仍然在那一趟里做，所以不能直接删掉这次 sync）。
+    expect(mainSource).toContain('syncFromBackend(enablement.summaries)')
+  })
 })

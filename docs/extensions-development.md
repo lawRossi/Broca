@@ -227,6 +227,10 @@ await extensions.activate(myThing, myThingManifest)
 （宿主引用源码，而不是 `dist/`）。VS Code webview 同理：在
 `broca-vscode/src/webview/src/main.ts` 里加同样的两行。
 
+加进 `activateBuiltins()` 就自动获得启停能力（无需额外代码）：宿主的 `enabled` 策略来自
+启动门控（见 §7「启动时生效」），用户停用后这一行 `activate()` 直接返回 `false`，
+既不注册贡献也不会先渲染再消失。
+
 ### 5.2 外部（`loading: "external"`）——不重编宿主
 
 ```bash
@@ -404,8 +408,24 @@ async def stream(websocket: WebSocket) -> None:
 | 状态文件 | 与 `configs.json` 同目录的 `extensions.json`：`{"extensions":{"<id>":{"enabled":false}}}`。文件缺失/损坏 → 一律按「启用」处理并记 warning。写入走 tmp + `os.replace`。 |
 | **扩展配置 ≠ 启停状态** | 启停是 `extensions.json`（用户点开关产生的），配置是 `extensions/<id>/configs.json`（用户手填的凭据/参数，见 §6.2）。**分开存**：切换开关不会冲掉用户填的内容，反过来也不会。 |
 | 前端生效 | **立即**：`setEnabled(id,false)` 走 `registry.removeExtension()`，UI 在下一个 tick 消失（乐观更新，失败回滚并 toast）。 |
+| **启动时生效** | 两个入口都在**建 `ExtensionHost` 之前**先取一次 `GET /api/extensions`（`resolveBootEnablement()`，`packages/features/src/extensions/enablement.ts`），把结果当作宿主的 `enabled` 策略 —— 被停用的内置扩展**从一开始就不激活**（不渲染，也不会先出现再消失）。**回归背景**：VS Code webview 曾经没有这一步，唯一的对账入口是「切进设置屏」，于是「停用消息统计」在 chat 里根本不生效，右侧栏的统计卡片一直在（一会话一 webview + `retainContextWhenHidden`，每次新面板重跑激活，所以看起来是永久的）。 |
 | 后端生效 | **需重启**：路由表在启动时装配。 |
 | 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标；**行尾开关就是启停状态本身**（开=已启用、关=已停用），不再额外渲染「已启用/已停用」徽标；只有 `failed` / `unsupported` 这类开关说不清的状态才补一枚徽标，`failed` 行同时显示失败原因；开关即 `PUT`。**有配置文件时**（`has_config` 为真）额外一个「配置」按钮：打开 JSON 编辑器直接编辑该插件的 `configs.json`（保存走原子写 + `.bak` 备份，前端先本地校验 JSON，坏 JSON 不发请求）；没有配置文件的扩展不显示该按钮。 |
+
+启动门控（上表最后第二行）的失败方向是**「全开」**，三条一起才成立：
+
+- 只有后端**明确**给出 `enabled: false` 的 id 会被拦下；
+- 后端**没列出**的 id 一律视为启用 —— 后端是从目录发现扩展的（`BROCA_EXTENSIONS_DIR` 优先，
+  否则 `<broca_home>/web/extensions`），目录配错时列表可能是空的，此时把「不在列表里」
+  当停用会把**所有**内置扩展一起关掉；
+- 请求失败 / 响应畸形 / 超过 `BOOT_ENABLEMENT_TIMEOUT_MS`（1200 ms）→ 返回「没有策略」，
+  行为退回门控之前。首屏最多为此等**一次**往返，绝不等一个挂住的请求（VS Code 宿主侧的
+  HTTP 超时是 30 s，首帧等不起）。
+
+门控**不是锁**：设置页的开关走 `host.setEnabled(id, true)` → `runActivate(entry, false)`，
+绕过 `enabled` 策略，被门控掉的扩展随时可以手动打开。Web 端还把门控拿到的列表顺手交给
+`syncFromBackend(list)`，整页只发**一次** `GET /api/extensions`；外置扩展的降级仍在那一趟里
+完成（列表为 `undefined` 时它自己重发一次请求，顺带充当启动超时的重试）。
 
 ## 8. 安全边界
 

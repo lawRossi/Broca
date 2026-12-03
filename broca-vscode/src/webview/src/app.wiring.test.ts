@@ -559,4 +559,29 @@ describe('内置功能由扩展提供（VS Code webview，Task 3.5 / Phase 3）'
     expect(appSource).not.toContain('ExtensionScreen')
     expect(mainSource).toContain('screenHost: false')
   })
+
+  /**
+   * 回归守卫：**禁用扩展在 VS Code 端曾经完全不生效**。
+   *
+   * 旧入口无条件激活五个内置扩展，且只有「切进设置屏」才会 `syncFromBackend()`
+   * （`App.vue` 的 `watch(screen)`）—— 于是打开 chat 的整个生命周期里，后端说
+   * `enabled:false` 的消息统计照样贡献 `right` 槽，统计卡片一直在；面板是
+   * 「一会话一 webview + retainContextWhenHidden」，每次切会话重跑一遍
+   * `activateBuiltins()`，还会把内存里已经撤销的结果再抹掉一次。
+   *
+   * 修法是把「后端开关」变成**激活的输入**而不是激活后的修正：先取一次列表，作为
+   * `createExtensionHost` 的 `enabled` 策略。所以入口必须满足三条顺序约束 ——
+   * 这三条任意一条丢了，症状都会原样回来，而其它测试全绿。
+   */
+  it('入口先取后端开关再建宿主（否则禁用扩展会重新渲染）', () => {
+    expect(mainSource).toContain('resolveBootEnablement(')
+    // ① 门控在建宿主之前：策略只有在 `createExtensionHost` 之前拿到才有意义。
+    expect(mainSource.indexOf('resolveBootEnablement(')).toBeLessThan(mainSource.indexOf('createExtensionHost('))
+    // ② 策略真的传给了宿主（漏掉这行 = 白取一次列表，行为退回旧版）。
+    expect(mainSource).toContain('enabled: enablement.enabled')
+    // ③ 激活仍在 mount 之前，且门控在最前 —— 顺序：门控 → 宿主 → 激活 → mount。
+    expect(mainSource.indexOf('createExtensionHost(')).toBeLessThan(mainSource.indexOf('await activateBuiltins()'))
+    // 设置屏的 sync 仍然保留（它负责把「在别处改过的开关」降级下来），但不能是唯一入口。
+    expect(appSource).toContain('syncFromBackend()')
+  })
 })

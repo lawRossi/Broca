@@ -124,6 +124,31 @@ describe('Web extension store', () => {
     expect(useWebExtensions().states.value[0]).toMatchObject({ id: 'message-search', status: 'disabled' })
   })
 
+  /**
+   * The boot gate already fetched the list, so the post-mount reconciliation must not ask
+   * again (`main.ts` hands `resolveBootEnablement().summaries` over). It must still *apply*
+   * it: that pass is what downgrades an external extension the loader just injected.
+   */
+  it('sync_from_backend_reuses_the_boot_list_without_a_second_request', async () => {
+    const host = await hostWithSearchEntry()
+    expect(headerEntries(host)).toBe(1)
+    const call = vi.fn(async () => {
+      throw new Error('must not be called: the boot gate already answered')
+    })
+    attachWebExtensions({
+      extensionHost: host,
+      platform: platformWith(call as unknown as PlatformContext['apiClient']['call']),
+      reload: async () => {},
+    })
+
+    await useWebExtensions().syncFromBackend([summary({ enabled: false })])
+
+    expect(call).not.toHaveBeenCalled()
+    // Still downgraded — reusing the answer does not turn the pass into a no-op.
+    expect(headerEntries(host)).toBe(0)
+    expect(useWebExtensions().summaries.value[0]?.enabled).toBe(false)
+  })
+
   it('backend_unreachable_keeps_local_disabled_state', async () => {
     const host = await hostWithSearchEntry()
     const call = vi.fn(async () => ({ extensions: [summary({ enabled: true })] }))

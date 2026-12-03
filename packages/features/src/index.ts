@@ -15,6 +15,9 @@ export * from './extensions/keys'
 export * from './extensions/host'
 // Task 5.1/5.2 — extension management state (backend truth + live lifecycle).
 export * from './extensions/state'
+// Boot-time enablement gate: the one `GET /api/extensions` both entries await *before*
+// `createExtensionHost`, so a disabled built-in is never activated (no flash, no card).
+export * from './extensions/enablement'
 // Task 1.3 — the shared extension runtime contract (symbol name / shape / idempotency).
 // Pure: hosts pass the object to publish to (`window`), so the kernel never touches DOM.
 export * from './extensions/globals'

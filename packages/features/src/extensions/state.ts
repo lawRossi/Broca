@@ -35,8 +35,15 @@ export interface ExtensionSettingsState {
   setLoadedStates(entries: readonly ExtensionStateEntry[]): void
   /** Toggle: contributions first, backend second, both rolled back on failure. */
   setEnabled(extensionId: string, enabled: boolean): Promise<ExtensionToggleResult | undefined>
-  /** Apply the backend's persisted flags — downgrade only, never throws. */
-  syncFromBackend(): Promise<void>
+  /**
+   * Apply the backend's persisted flags — downgrade only, never throws.
+   *
+   * `known` is the boot gate's already-fetched list (`resolveBootEnablement().summaries`):
+   * passing it skips the second `GET /api/extensions` of the same page load. `undefined`
+   * (the boot fetch failed or timed out) falls back to fetching here — which doubles as the
+   * retry for a boot-time timeout.
+   */
+  syncFromBackend(known?: readonly ExtensionSummary[]): Promise<void>
 }
 
 export interface CreateExtensionSettingsStateOptions {
@@ -122,16 +129,21 @@ export function createExtensionSettingsState(options: CreateExtensionSettingsSta
     return result
   }
 
-  async function syncFromBackend(): Promise<void> {
-    let response: Awaited<ReturnType<PlatformContext['apiClient']['call']>>
-    try {
-      response = await options.platform.apiClient.call('listExtensions', undefined as never)
-    } catch {
-      // Backend unreachable: keep the page exactly as the user left it. Re-enabling here
-      // would undo their last click after a single network blip.
-      return
+  async function syncFromBackend(known?: readonly ExtensionSummary[]): Promise<void> {
+    if (known) {
+      // Boot gate already paid for this round-trip; reuse it instead of asking again.
+      summaries.value = known
+    } else {
+      let response: Awaited<ReturnType<PlatformContext['apiClient']['call']>>
+      try {
+        response = await options.platform.apiClient.call('listExtensions', undefined as never)
+      } catch {
+        // Backend unreachable: keep the page exactly as the user left it. Re-enabling here
+        // would undo their last click after a single network blip.
+        return
+      }
+      summaries.value = (response as { extensions: readonly ExtensionSummary[] }).extensions
     }
-    summaries.value = (response as { extensions: readonly ExtensionSummary[] }).extensions
     for (const summary of summaries.value) {
       if (summary.enabled) continue
       try {

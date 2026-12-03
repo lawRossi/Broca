@@ -183,3 +183,80 @@ describe('VS Code webview: 五项功能的贡献点归属', () => {
     })
   })
 })
+
+/**
+ * 回归：**「禁用消息统计」在 VS Code 端曾经完全不生效**。
+ *
+ * 症状：设置里关掉后，打开 chat 仍然能看到右侧栏的统计卡片；切会话/重开面板之后依旧。
+ * 原因不是开关没写进后端，而是 webview 的启动路径根本不问后端 ——
+ * `activateBuiltins()` 无条件激活五个内置扩展，而唯一的撤销入口 `syncFromBackend()`
+ * 只挂在「切进设置屏」的 watch 上（`App.vue`）。
+ *
+ * 这里跑的是修好之后的启动顺序：`resolveBootEnablement(platform)` → 把结果作为
+ * `createExtensionHost({ enabled })` → 激活。断言的是**可观测结果**而不是实现细节：
+ * 卡片不出现、状态是 `disabled`，并且手动再打开仍然有效（策略不是一把锁）。
+ */
+describe('启动门控：后端禁用的内置扩展不会被激活（VS Code）', () => {
+  function platformWhere(disabledId: string) {
+    const base = createMockPlatform()
+    return {
+      ...base,
+      apiClient: {
+        ...base.apiClient,
+        async call(name: string) {
+          if (name !== 'listExtensions') return { ok: true }
+          return {
+            extensions: [
+              {
+                id: disabledId,
+                name: disabledId,
+                version: '1.0.0',
+                loading: 'builtin',
+                hosts: ['web', 'vscode'],
+                description: '',
+                enabled: false,
+                error: null,
+                has_backend: false,
+                has_config: false,
+              },
+            ],
+          }
+        },
+      },
+    } as never
+  }
+
+  it('a disabled message-stats never contributes the right slot, and can still be re-enabled', async () => {
+    const gated = createExtensionHost({
+      platform: platformWhere('message-stats'),
+      navigation: createNavigation(),
+      host: 'vscode',
+      vue,
+      ui: uiPort,
+      sharedGlobals: globals,
+      screenHost: false,
+      enabled: (await features.resolveBootEnablement(platformWhere('message-stats'))).enabled,
+    })
+    try {
+      await gated.activate(screenshotExtension, screenshotManifest)
+      await gated.activate(messageSearchExtension, messageSearchManifest)
+      await gated.activate(filePreviewExtension, filePreviewManifest)
+      await gated.activate(voiceInputExtension, voiceInputManifest)
+      await gated.activate(messageStatsExtension, messageStatsManifest)
+
+      // 卡片从头到尾没出现过（不是「先渲染再撤销」，所以也没有闪烁）。
+      expect(gated.registry.contributionsFor('right')).toHaveLength(0)
+      expect(gated.states.value.find((entry) => entry.id === 'message-stats')?.status).toBe('disabled')
+      // 只有一个扩展被门控，其余照常（禁用消息统计不该连带掉搜索/麦克风）。
+      expect(gated.registry.contributionsFor('header-actions')).toHaveLength(1)
+      expect(gated.componentRegistry.get('AudioInput')).toBeDefined()
+
+      // 策略不是锁：用户在设置里重新打开必须生效（`setEnabled` 绕过 `enabled` 策略）。
+      await gated.setEnabled('message-stats', true)
+      expect(gated.registry.contributionsFor('right')).toHaveLength(1)
+      expect(gated.states.value.find((entry) => entry.id === 'message-stats')?.status).toBe('active')
+    } finally {
+      gated.disposeAll()
+    }
+  })
+})

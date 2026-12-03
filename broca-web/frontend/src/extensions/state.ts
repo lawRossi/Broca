@@ -33,7 +33,7 @@ export interface WebExtensions {
   /** Toggle one extension: contributions first, backend second, both rolled back on failure. */
   setEnabled(extensionId: string, enabled: boolean): Promise<{ restartRequired: boolean } | undefined>
   /** Apply the backend's persisted flags (downgrade only; never throws). */
-  syncFromBackend(): Promise<void>
+  syncFromBackend(known?: readonly ExtensionSummary[]): Promise<void>
   /** Drop every external extension and load them again from `index.json`. */
   reload(): Promise<void>
 }
@@ -80,8 +80,8 @@ async function setEnabled(extensionId: string, enabled: boolean): Promise<{ rest
   return await settings.value?.setEnabled(extensionId, enabled)
 }
 
-async function syncFromBackend(): Promise<void> {
-  await settings.value?.syncFromBackend()
+async function syncFromBackend(known?: readonly ExtensionSummary[]): Promise<void> {
+  await settings.value?.syncFromBackend(known)
 }
 
 async function reload(): Promise<void> {

@@ -5,7 +5,8 @@ import * as vue from 'vue'
 // first paint. The full namespaces are attached lazily by `completeSharedRuntime()`.
 import { ComponentRegistry, registerTheme, unregisterTheme } from '@broca/ui'
 import { createPinia } from 'pinia'
-import { createBrocaPlugin, createExtensionHost } from '@broca/features'
+import { createBrocaPlugin, createExtensionHost, resolveBootEnablement } from '@broca/features'
+import type { ExtensionHost } from '@broca/features'
 // Built-in extensions (Phase 3): statically imported, so they ship in the same bundle
 // and need no runtime loader. Order is deliberate — screenshot (overlay) → message
 // search (dialogs slot) → file preview (screen + header entry) → voice input (the
@@ -42,15 +43,8 @@ bindSharedGlobals({ vue })
 const app = createApp(App)
 const platform = createWebPlatform()
 const navigation = webPlatformNavigation(router)
-const extensions = createExtensionHost({
-  platform,
-  navigation,
-  host: 'web',
-  vue,
-  ui: { ComponentRegistry, registerTheme, unregisterTheme },
-  screenHost: true,
-  sharedGlobals: () => window.__brocaExtensionGlobals,
-})
+/** Built by `boot()` once the enablement gate has answered; see the boot order there. */
+let extensions: ExtensionHost
 
 /**
  * Activate the five built-in extensions (Phase 3 ownership: the host no longer contains
@@ -62,6 +56,10 @@ const extensions = createExtensionHost({
  * and the first render already contains every contribution — no empty-slot flash.
  * Activation failures are contained by the host (it reports `false` and marks the
  * extension's state), so a broken extension cannot keep the app from mounting.
+ *
+ * An extension the user turned off is not activated here: the host was built with the
+ * `enabled` policy from the boot gate, so these calls return `false` and contribute nothing
+ * (state `disabled`, which is what 设置 → 扩展 renders).
  */
 async function activateBuiltins(): Promise<void> {
   await extensions.activate(screenshotExtension, screenshotManifest)
@@ -76,36 +74,72 @@ async function activateBuiltins(): Promise<void> {
 
 app.use(createPinia())
 app.use(router)
-// Single composition root: UI plugin + platform/navigation/feedback ports.
-// `mediaBaseUrl` is the API base used to resolve backend-relative attachment
-// display URLs (`/api/files/raw?path=…`) — same-origin proxy on Web.
-app.use(
-  createBrocaPlugin({
-    platform,
-    navigation,
-    extensions,
-    mediaBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api',
-  }),
-)
-void activateBuiltins().finally(() => app.mount('#app'))
 
 /**
- * Runtime extensions (Task 5.1) — deliberately **after** `mount()` and never awaited by
- * it: the three built-ins are statically imported, so first paint cannot depend on the
- * network. `bootstrapWebExtensions()` never rejects and contains every failure per
- * extension, so a broken `public/extensions/index.json` costs nothing but a console.info.
+ * Boot order — the gate, then the host, then activation, then `mount()`.
  *
- * `completeRuntime` is handed in rather than imported by the loader: binding
- * `ui`/`features`/`protocol` at first paint would add ~427 kB to the initial chunk (see
- * `./extensions/globals`), and a page with no external extension must never pay for it.
+ * The gate (`resolveBootEnablement`) is the one `GET /api/extensions`, awaited **before**
+ * `createExtensionHost` so its answer becomes the host's `enabled` policy: an extension the
+ * user turned off is never activated, so it neither flashes on load nor contributes
+ * anything. The Web entry used to reconcile only *after* mount, i.e. one flash of a disabled
+ * built-in on every reload; the VS Code one had no boot reconciliation at all (documented
+ * regression: a disabled `message-stats` kept rendering its `right`-slot card).
  *
- * `syncFromBackend()` runs once the loader is attached: it is downgrade-only, so the
- * extensions the user turned off get deactivated here (one flash of a disabled built-in
- * on reload is the accepted trade-off — documented in `docs/extensions-development.md`).
+ * It cannot reject and it self-limits to ~1.2s: an unreachable / slow / malformed answer
+ * degrades to `enabled: undefined`, i.e. the pre-gate behaviour. First paint may depend on
+ * one round-trip, never on a *hanging* one.
  */
-void bootstrapWebExtensions({
-  extensionHost: extensions,
-  platform,
-  completeRuntime: completeSharedRuntime,
-  capabilities: platform.capabilities,
-}).then(() => useWebExtensions().syncFromBackend())
+async function boot(): Promise<void> {
+  const enablement = await resolveBootEnablement(platform)
+  extensions = createExtensionHost({
+    platform,
+    navigation,
+    host: 'web',
+    vue,
+    ui: { ComponentRegistry, registerTheme, unregisterTheme },
+    screenHost: true,
+    sharedGlobals: () => window.__brocaExtensionGlobals,
+    enabled: enablement.enabled,
+  })
+  // Single composition root: UI plugin + platform/navigation/feedback ports.
+  // `mediaBaseUrl` is the API base used to resolve backend-relative attachment
+  // display URLs (`/api/files/raw?path=…`) — same-origin proxy on Web.
+  app.use(
+    createBrocaPlugin({
+      platform,
+      navigation,
+      extensions,
+      mediaBaseUrl: import.meta.env.VITE_API_BASE_URL || '/api',
+    }),
+  )
+  try {
+    await activateBuiltins()
+  } finally {
+    app.mount('#app')
+  }
+
+  /**
+   * Runtime extensions (Task 5.1) — deliberately **after** `mount()` and never awaited by
+   * it: the built-ins are statically imported, so nothing here is on the first-paint path.
+   * `bootstrapWebExtensions()` never rejects and contains every failure per extension, so a
+   * broken `public/extensions/index.json` costs nothing but a console.info.
+   *
+   * `completeRuntime` is handed in rather than imported by the loader: binding
+   * `ui`/`features`/`protocol` at first paint would add ~427 kB to the initial chunk (see
+   * `./extensions/globals`), and a page with no external extension must never pay for it.
+   *
+   * `syncFromBackend(...)` runs once the loader is attached, and it is handed the list the
+   * gate already fetched — so the page pays for exactly one `GET /api/extensions`, and the
+   * pass is still needed here: it is what downgrades an **external** extension the loader
+   * just injected (downgrade-only, never re-enables). When the gate could not answer, it
+   * falls back to fetching, which doubles as the retry for that timeout.
+   */
+  void bootstrapWebExtensions({
+    extensionHost: extensions,
+    platform,
+    completeRuntime: completeSharedRuntime,
+    capabilities: platform.capabilities,
+  }).then(() => useWebExtensions().syncFromBackend(enablement.summaries))
+}
+
+void boot()

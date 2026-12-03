@@ -169,6 +169,26 @@ pnpm install --frozen-lockfile && pnpm build:all # 重建被回滚的那一版
 - VS Code API 集成
 - Socket.IO 实时通信
 
+### 内置扩展的启停（启动门控）
+
+webview 静态装配 5 个内置扩展（截图 / 消息搜索 / 文件预览 / 语音输入 / 消息统计），
+**在 `mount()` 之前**先取一次 `GET /api/extensions`（`resolveBootEnablement()`，
+`packages/features/src/extensions/enablement.ts`），把结果作为 `createExtensionHost({ enabled })`
+的策略 —— 用户停用的扩展从一开始就不激活。
+
+**回归背景**：这里曾经完全不问后端（唯一的对账入口是「切进设置屏」的 `watch(screen)`），
+于是「停用消息统计」在 chat 里毫无效果，右侧栏的统计卡片一直在；面板是「一会话一 webview +
+`retainContextWhenHidden: true`」，每次切会话重跑激活，看起来就像禁用永久失效。
+
+失败方向是 fail-open：请求失败 / 响应畸形 / 超过 1200 ms → 没有策略 → 全部照常激活
+（宁可多显示，也不给用户一个空页面）；后端没列出的 id 也按启用处理。代价是首屏多等一次
+本地往返（e2e 的 `smoke.fixtures.ts` 已 mock 该路由，所以真实页面门禁的耗时不变）。
+
+回归测试：`packages/features/src/extensions/enablement.test.ts`（7 例，含超时与畸形响应）、
+`broca-vscode/src/webview/src/extensions.wiring.test.ts`（后端禁用 → `right` 槽无贡献 +
+`disabled` 状态 + 手动再打开仍生效）、两端的 `app.wiring.test.ts`（入口顺序：门控 → 宿主 →
+激活 → mount）。
+
 ### 主题持久化（`broca.theme`）
 
 主题的**唯一持久副本**是 IDE 设置 `broca.theme`（`vscode-follow` / `light` / `dark`）：
