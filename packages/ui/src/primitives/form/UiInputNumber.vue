@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useControlState } from './context'
 import type { BrocaSize, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -93,7 +94,7 @@ defineExpose({ focus })
   <div
     class="ui-input-number"
     :class="classes"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"
@@ -213,9 +214,11 @@ defineExpose({ focus })
 .ui-input-number__step + .ui-input-number__step {
   border-top: 1px solid var(--broca-color-border);
 }
-.ui-input-number__step:hover:not(:disabled) {
-  background: var(--broca-color-surface);
-  color: var(--broca-color-primary-strong);
+@media (hover: hover) {
+  .ui-input-number__step:hover:not(:disabled) {
+    background: var(--broca-color-surface);
+    color: var(--broca-color-primary-strong);
+  }
 }
 .ui-input-number__step:disabled {
   cursor: not-allowed;

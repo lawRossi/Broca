@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useControlState } from './context'
 import type { BrocaSize, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -59,7 +60,7 @@ function toggle() {
     @click="toggle"
     @keydown.enter.prevent="toggle"
     @keydown.space.prevent="toggle"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focus="focused = true"
     @blur="focused = false"

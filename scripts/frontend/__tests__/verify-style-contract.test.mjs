@@ -191,6 +191,49 @@ describe('verify-style-contract: R3 inline template styles', () => {
   })
 })
 
+describe('verify-style-contract: R5 hover needs a hover-capable media query', () => {
+  it('rejects a bare :hover rule with file:line', () => {
+    put('packages/features/src/Hover.vue', sfc('.card:hover {\n  color: var(--broca-color-fg);\n}'))
+    const result = run()
+    expect(result.status).toBe(1)
+    const text = output(result)
+    expect(text).toContain('packages/features/src/Hover.vue:3')
+    expect(text).toContain('hover-without-media')
+    expect(text).toContain('.card:hover')
+  })
+
+  it('accepts :hover inside @media (hover: hover)', () => {
+    put(
+      'packages/features/src/Guarded.vue',
+      sfc('@media (hover: hover) {\n  .card:hover {\n    color: var(--broca-color-fg);\n  }\n}'),
+    )
+    expect(run().status).toBe(0)
+  })
+
+  it('follows grouping: an :active branch does not smuggle a :hover through', () => {
+    put(
+      'packages/features/src/Grouped.vue',
+      sfc('.card:hover,\n.card:active {\n  background: var(--broca-color-primary-soft);\n}'),
+    )
+    const result = run()
+    expect(result.status).toBe(1)
+    expect(output(result)).toContain('hover-without-media')
+  })
+
+  it('leaves scrollbar pseudo-elements alone', () => {
+    put(
+      'packages/features/src/Scroll.vue',
+      sfc('.list::-webkit-scrollbar-thumb:hover {\n  background: var(--broca-color-border);\n}'),
+    )
+    expect(run().status).toBe(0)
+  })
+
+  it('reports the count in the success line', () => {
+    put('packages/features/src/Ok.vue', sfc('.p { color: var(--broca-color-fg); }'))
+    expect(run().stdout).toContain('unguarded :hover rules: 0')
+  })
+})
+
 describe('verify-style-contract: D8 declaration sites', () => {
   it('exempts tokens/ and themes/', () => {
     put('packages/ui/src/tokens/extra.css', '.x { padding: 8px; color: #abcdef; }\n')

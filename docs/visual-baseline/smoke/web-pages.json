@@ -18,8 +18,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
+        "GET /api/extensions",
         "POST /api/auth/local-login",
-        "GET /api/extensions",
         "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/user/info",
@@ -46,8 +46,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -79,8 +79,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -111,8 +111,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
         "GET /api/task/tasks?session_id=s-1&limit=1",
@@ -141,8 +141,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
-        "GET /api/extensions"
+        "GET /api/extensions",
+        "GET /api/user/info"
       ]
     },
     {
@@ -160,8 +160,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -180,8 +180,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -200,8 +200,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/files?path=."
       ]
     },
@@ -220,8 +220,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/crews"
       ]
@@ -242,8 +242,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/extensions",
         "GET /api/config/general",
         "GET /api/config/llm",
@@ -268,8 +268,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -296,8 +296,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -329,8 +329,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -361,8 +361,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
         "GET /api/task/tasks?session_id=s-1&limit=1",
@@ -391,8 +391,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
-        "GET /api/extensions"
+        "GET /api/extensions",
+        "GET /api/user/info"
       ]
     },
     {
@@ -410,8 +410,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -430,8 +430,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -450,8 +450,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/files?path=."
       ]
     },
@@ -470,8 +470,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/crews"
       ]
@@ -492,8 +492,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/extensions",
         "GET /api/config/general",
         "GET /api/config/llm",
@@ -518,8 +518,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -546,8 +546,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -579,8 +579,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/session/s-1",
         "GET /api/user/info",
@@ -611,8 +611,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/s-1/agents",
         "GET /api/session/s-1",
         "GET /api/task/tasks?session_id=s-1&limit=1",
@@ -641,8 +641,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
-        "GET /api/extensions"
+        "GET /api/extensions",
+        "GET /api/user/info"
       ]
     },
     {
@@ -660,8 +660,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/task/tasks?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -680,8 +680,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/job/jobs?skip=0&limit=20&order_by=created_at+desc"
       ]
     },
@@ -700,8 +700,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/files?path=."
       ]
     },
@@ -720,8 +720,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/session/sessions?skip=0&limit=20",
         "GET /api/crews"
       ]
@@ -742,8 +742,8 @@
       "overflow": 0,
       "errors": [],
       "apiCalls": [
-        "GET /api/user/info",
         "GET /api/extensions",
+        "GET /api/user/info",
         "GET /api/extensions",
         "GET /api/config/general",
         "GET /api/config/llm",

@@ -80,6 +80,37 @@ describe('UiDialog', () => {
     wrapper.unmount()
   })
 
+  it('fullscreen 面板贴合动态视口，footer 不会被撑到屏幕外（回归：移动端看不到创建按钮）', async () => {
+    const wrapper = mount(UiDialog, {
+      props: { modelValue: true, title: 'Fullscreen', fullscreen: true },
+      slots: { default: '<p>body</p>', footer: '<button>ok</button>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    const dialog = wrapper.find('[role="dialog"]')
+    const style = dialog.attributes('style') ?? ''
+    // 内联 100vh 会盖掉 CSS 的 100dvh：iOS Safari 的 100vh 是「工具栏收起」的大视口，
+    // 整窗弹窗被撑出可见区域 → footer 的主按钮落在屏幕外，正文又没溢出到能滚动。
+    expect(style).not.toContain('max-height')
+    expect(style).toContain('width: 100%')
+    expect(wrapper.find('.ui-dialog-overlay').classes()).toContain('ui-dialog-overlay--fullscreen')
+    wrapper.unmount()
+  })
+
+  it('fullscreen CSS 走 dvh，且窄屏不给整窗弹窗留贴边 8px', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/primitives/overlay/UiDialog.vue'), 'utf8')
+    const fullscreen = /\.ui-dialog--fullscreen\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    expect(fullscreen).toMatch(/height:\s*100dvh/)
+    expect(fullscreen).toMatch(/height:\s*100%;\s*\n\s*height:\s*100dvh;/)
+    expect(fullscreen).toMatch(/max-height:\s*100dvh/)
+    const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    // 8px 贴边留白会把 100dvh 的整窗弹窗顶出屏幕 16px，底部按钮又被裁掉。
+    expect(mobile).toMatch(/\.ui-dialog-overlay--fullscreen\s*\{\s*padding:\s*0/)
+    // 非整窗弹窗继续用 dvh 算最大高度。
+    expect(mobile).toMatch(/max-height:\s*calc\(100dvh - 16px\)/)
+    expect(css).toMatch(/\.ui-overlay\s*\{[^}]*overflow:\s*hidden/)
+  })
+
   it('renders a labelled modal and closes on Escape with focus restored', async () => {
     const opener = document.createElement('button')
     document.body.append(opener)

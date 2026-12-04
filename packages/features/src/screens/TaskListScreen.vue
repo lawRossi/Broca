@@ -474,9 +474,11 @@ function applyAssignee(): void {
     border-color 0.2s ease,
     transform 0.2s ease;
 }
-.broca-tasks__card:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--broca-shadow-md);
+@media (hover: hover) {
+  .broca-tasks__card:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--broca-shadow-md);
+  }
 }
 .broca-tasks__card.is-selected {
   border-color: var(--broca-color-primary);
@@ -529,8 +531,10 @@ function applyAssignee(): void {
   font-weight: 600;
   cursor: pointer;
 }
-.broca-tasks__name:hover {
-  color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-tasks__name:hover {
+    color: var(--broca-color-primary);
+  }
 }
 .broca-tasks__badges {
   display: flex;
@@ -620,11 +624,15 @@ function applyAssignee(): void {
     opacity 0.2s ease,
     transform 0.2s ease;
 }
-.broca-tasks__card:hover .broca-tasks__actions :deep(.ui-button) {
-  opacity: 1;
+@media (hover: hover) {
+  .broca-tasks__card:hover .broca-tasks__actions :deep(.ui-button) {
+    opacity: 1;
+  }
 }
-.broca-tasks__actions :deep(.ui-button:hover) {
-  transform: translateY(-2px);
+@media (hover: hover) {
+  .broca-tasks__actions :deep(.ui-button:hover) {
+    transform: translateY(-2px);
+  }
 }
 
 .broca-tasks__state {

@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, onUnmounted, provide, ref } from 'vue'
 import { formContextKey, formItemContextKey, isEmptyValue, nextId } from './context'
 import type { ErrorState, FormItemContext, LabelPosition } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -86,7 +87,7 @@ defineExpose({ validate, reset })
     class="ui-form-item"
     :class="classes"
     :aria-invalid="invalid ? 'true' : undefined"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"

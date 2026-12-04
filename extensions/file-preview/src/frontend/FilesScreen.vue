@@ -258,8 +258,10 @@ function openRow(file: FileRow): void {
   border-radius: 4px;
   font-size: var(--broca-text-sm);
 }
-.broca-files__crumb:hover {
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-files__crumb:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-files__sep {
   color: var(--broca-color-fg-muted);
@@ -299,8 +301,10 @@ function openRow(file: FileRow): void {
 .broca-files__row {
   cursor: pointer;
 }
-.broca-files__row:hover {
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-files__row:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-files__name {
   display: flex;
@@ -314,8 +318,10 @@ function openRow(file: FileRow): void {
   min-height: 24px;
   text-align: left;
 }
-.broca-files__name:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .broca-files__name:hover {
+    text-decoration: underline;
+  }
 }
 .broca-files__file-icon {
   font-size: 1rem;

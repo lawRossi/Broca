@@ -120,8 +120,10 @@ const phasesReported = computed(() => props.execution.phases?.length ?? 0)
   cursor: pointer;
   transition: box-shadow var(--broca-transition-fast);
 }
-.broca-crew-card:hover {
-  box-shadow: var(--broca-shadow-md);
+@media (hover: hover) {
+  .broca-crew-card:hover {
+    box-shadow: var(--broca-shadow-md);
+  }
 }
 .broca-crew-card:focus-visible {
   outline: 2px solid var(--broca-color-focus);

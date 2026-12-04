@@ -67,6 +67,15 @@ export interface InitialData {
    * 丢掉没发出去的话。老版本宿主不注入 → 空。
    */
   draft?: string
+  /**
+   * 点「刷新页面」时宿主带回来的**显示模式**（`detail` / `concise`）。
+   *
+   * 显示模式只存在 webview 的 `getState()` 快照里，而快照 per-panel：宿主重建面板
+   * 后它是空的，`readDisplayMode()` 只能退回默认的「简洁」（回归：详细模式点一下 🔄
+   * 就变成简洁）。宿主在重建前收下当前模式，重建时注入这里，`createStorage()`
+   * 用它给 per-session 键做读取兜底。老版本宿主不注入 → 不兜底。
+   */
+  displayMode?: 'detail' | 'concise'
 }
 
 /**

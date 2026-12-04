@@ -1,8 +1,12 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import UiButton from './UiButton.vue'
 
 describe('UiButton', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
   it('default: renders an accessible native button', () => {
     const wrapper = mount(UiButton, { slots: { default: 'Save' } })
     const button = wrapper.get('button')
@@ -22,6 +26,17 @@ describe('UiButton', () => {
     await wrapper.trigger('blur')
     expect(wrapper.classes()).not.toContain('ui-button--hover')
     expect(wrapper.classes()).not.toContain('ui-button--focus')
+  })
+
+  it('touch devices: a synthetic mouseenter never latches the hover state', async () => {
+    // 回归（移动端 chat 页）：触摸设备上浏览器会补发 mouseenter 但不补 mouseleave，
+    // 于是按过的按钮一直停在 hover 高亮态。没有 hover 能力时根本不进 hover 分支。
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }))
+    const wrapper = mount(UiButton)
+    await wrapper.trigger('mouseenter')
+    expect(wrapper.classes()).not.toContain('ui-button--hover')
+    await wrapper.trigger('mouseleave')
+    expect(wrapper.classes()).not.toContain('ui-button--hover')
   })
 
   it('disabled: blocks clicks and exposes aria-disabled', async () => {

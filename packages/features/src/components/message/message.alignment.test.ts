@@ -549,6 +549,248 @@ describe('MessageList modes', () => {
     expect(scrollTop).toBe(500)
   })
 
+  it('lands on the newest item even when the switched-to data arrives later', async () => {
+    // 回归：切模式时目标模式的数据往往还在路上（简洁模式补拉 turn / 明细模式补拉第一页）。
+    // 切换当下列表可能还是空的，数据到达后**必须**落到最新，而不是停在旧位置。
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MessageList, {
+        props: { displayMode: 'detail', messages: [message('agent_response', 'assistant', 'x', {}, 'm-1')] },
+      })
+      await flushPromises()
+      installScrollStubs(wrapper, '[data-message-id], [data-turn-id]', 400, 300)
+
+      await wrapper.setProps({ displayMode: 'concise', turns: [] })
+      await flushPromises()
+
+      await wrapper.setProps({
+        turns: [
+          turn({ turnId: 't-1', sequenceNumber: 1, createdAt: '2025-01-01T00:00:01Z' }),
+          turn({ turnId: 't-2', sequenceNumber: 2, createdAt: '2025-01-01T00:00:02Z' }),
+          turn({ turnId: 't-3', sequenceNumber: 3, createdAt: '2025-01-01T00:00:03Z' }),
+        ],
+      })
+      await flushPromises()
+
+      expect(scrollTopOf(wrapper)).toBe(scrollHeightOf(wrapper))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps following after one large content update right after the mode switch', async () => {
+    // 回归（用户报「很多实时消息更新时，从明细切到简洁没滚到最后」）：切换后仍源源不断
+    // 的内容更新里，**一次**大块更新（长响应 / 推理 / 工具输出）就能把列表顶高几百像素。
+    // 若按「更新后还算不算贴近底部」判断，跟随当场断掉、视口停在半空；所以意图必须在
+    // DOM patch 之前采样，并依赖切模式后的贴底窗口。
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MessageList, {
+        props: {
+          displayMode: 'detail',
+          messages: [
+            message('agent_response', 'assistant', 'a', {}, 'm-1'),
+            message('agent_response', 'assistant', 'b', {}, 'm-2'),
+            message('agent_response', 'assistant', 'c', {}, 'm-3'),
+          ],
+        },
+      })
+      await flushPromises()
+
+      const height = { value: 1200 }
+      const el = wrapper.find('[data-testid="message-list"]').element as HTMLElement
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height.value })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTops.get(el) ?? 0,
+        set: (value: number) => {
+          scrollTops.set(el, value)
+        },
+      })
+      setScrollTop(wrapper, 0) // 用户正在看历史
+
+      await wrapper.setProps({
+        displayMode: 'concise',
+        turns: [turn({ turnId: 't-1', status: 'active', isActive: true, finalResponse: 'partial' })],
+      })
+      await flushPromises()
+      expect(scrollTopOf(wrapper)).toBe(height.value) // 切换后先落到底
+
+      // 一次大块内容更新：行数不变，高度 +800（远超 150px 的「贴近底部」阈值）。
+      height.value = 2000
+      await wrapper.setProps({
+        turns: [turn({ turnId: 't-1', status: 'active', isActive: true, finalResponse: 'partial + 800px more' })],
+      })
+      await flushPromises()
+      vi.advanceTimersByTime(60)
+      await flushPromises()
+
+      expect(scrollTopOf(wrapper)).toBe(2000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops sticking to the newest when the user scrolls after a mode switch', async () => {
+    // 贴底窗口只在「刚切换、数据还在落」的短暂时段内生效：用户一旦自己滚动就立刻交还
+    // 控制权，否则会跟用户抢滚动条。
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MessageList, {
+        props: { displayMode: 'detail', messages: [message('agent_response', 'assistant', 'x', {}, 'm-1')] },
+      })
+      await flushPromises()
+      const height = { value: 1200 }
+      const el = wrapper.find('[data-testid="message-list"]').element as HTMLElement
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height.value })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTops.get(el) ?? 0,
+        set: (value: number) => {
+          scrollTops.set(el, value)
+        },
+      })
+
+      await wrapper.setProps({
+        displayMode: 'concise',
+        turns: [turn({ turnId: 't-1', status: 'active', isActive: true, finalResponse: 'partial' })],
+      })
+      await flushPromises()
+      vi.advanceTimersByTime(300) // 越过程序化跳转的滚动守卫 + 待落地的 50ms 合并跳转
+      await flushPromises()
+
+      // 用户往上滚去翻历史。
+      setScrollTop(wrapper, 0)
+      await wrapper.find('[data-testid="message-list"]').trigger('scroll')
+      await flushPromises()
+      expect(scrollTopOf(wrapper)).toBe(0)
+
+      height.value = 2000
+      await wrapper.setProps({
+        turns: [turn({ turnId: 't-1', status: 'active', isActive: true, finalResponse: 'partial + much more' })],
+      })
+      await flushPromises()
+      vi.advanceTimersByTime(1200)
+      await flushPromises()
+
+      expect(scrollTopOf(wrapper)).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('follows height growth that no content signature tracks (tool rows / todo list)', async () => {
+    // 回归：卡片长高的来源不止流式正文 —— 工具调用逐条冒出、待办、思考区展开都不改变
+    // `contentSignature`。真实会话里切换后 700ms 卡片长高 68px，跟随就断了。
+    class FakeResizeObserver {
+      static instances: FakeResizeObserver[] = []
+      cb: () => void
+      targets: Element[] = []
+      constructor(cb: () => void) {
+        this.cb = cb
+        FakeResizeObserver.instances.push(this)
+      }
+      observe(target: Element): void {
+        this.targets.push(target)
+      }
+      disconnect(): void {
+        this.targets = []
+      }
+      fire(): void {
+        this.cb()
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    try {
+      const wrapper = mount(MessageList, {
+        props: { displayMode: 'detail', messages: [message('agent_response', 'assistant', 'x', {}, 'm-1')] },
+      })
+      await flushPromises()
+
+      const height = { value: 1200 }
+      const el = wrapper.find('[data-testid="message-list"]').element as HTMLElement
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height.value })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTops.get(el) ?? 0,
+        set: (value: number) => {
+          scrollTops.set(el, value)
+        },
+      })
+
+      await wrapper.setProps({
+        displayMode: 'concise',
+        turns: [turn({ turnId: 't-1', status: 'active', isActive: true })],
+      })
+      await flushPromises()
+
+      const observer = FakeResizeObserver.instances.at(-1)!
+      expect(observer.targets.length).toBe(1)
+
+      height.value = 1268 // 卡片多了一行工具调用，签名没变
+      observer.fire()
+      expect(scrollTopOf(wrapper)).toBe(1268)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('does not jump for height growth while the user is reading history', async () => {
+    class FakeResizeObserver {
+      static instances: FakeResizeObserver[] = []
+      cb: () => void
+      targets: Element[] = []
+      constructor(cb: () => void) {
+        this.cb = cb
+        FakeResizeObserver.instances.push(this)
+      }
+      observe(target: Element): void {
+        this.targets.push(target)
+      }
+      disconnect(): void {
+        this.targets = []
+      }
+      fire(): void {
+        this.cb()
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    try {
+      const wrapper = mount(MessageList, {
+        props: {
+          displayMode: 'detail',
+          messages: [
+            message('agent_response', 'assistant', 'a', {}, 'm-1'),
+            message('agent_response', 'assistant', 'b', {}, 'm-2'),
+          ],
+        },
+      })
+      await flushPromises()
+
+      const height = { value: 1200 }
+      const el = wrapper.find('[data-testid="message-list"]').element as HTMLElement
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height.value })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTops.get(el) ?? 0,
+        set: (value: number) => {
+          scrollTops.set(el, value)
+        },
+      })
+      setScrollTop(wrapper, 0) // 1200 - 0 - 300 = 900 ≥ 150 → 在翻看历史
+
+      height.value = 1268
+      FakeResizeObserver.instances.at(-1)!.fire()
+      expect(scrollTopOf(wrapper)).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('lands on the latest message when the first page fills an empty list (page refresh)', async () => {
     // 回归：刷新后列表从空变满，必须落到底部（最新）。判断「是否跟到底部」要用增长**之前**
     // 的布局，否则会误判成「用户在看历史」而停在顶部。

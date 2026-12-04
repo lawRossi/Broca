@@ -453,6 +453,71 @@ class TestSubAgentTurnExclusion:
         )
         assert count_all == 12, f"Expected count=12, got {count_all}"
 
+    # ------------------------------------------------------------------
+    # 分页游标回归（session_14b7783a31cb490b）
+    #
+    # 「sub-agent turn 附加返回但不占 limit 配额」意味着 `len(turns) != limit`。
+    # 前端曾用 `skip + len(response.turns)` 推进游标，于是每个附加行都让游标多前进
+    # 一格 → 每翻一页就整页跳过主 agent 的 turn（真实会话 73 个主 turn 只翻出 15 个，
+    # 用户看到「有些 turn 在前端看不到」）。修复：后端显式给出 `next_skip`。
+    # ------------------------------------------------------------------
+
+    @pytest.mark.asyncio
+    async def test_get_turn_page_reports_consumed_quota_not_row_count(
+        self, services, subagent_session
+    ):
+        """next_skip 只按 main turn 推进，total 与 next_skip 同口径"""
+        turn_svc = services["turn"]
+        session_id = subagent_session["session_id"]
+
+        page = await turn_svc.get_turn_page(session_id, order_by="sequence_number desc", limit=5)
+
+        # 5 个 main turn（占配额）+ 5 个 explorer turn（附加，不占配额）
+        assert len(page.turns) == 10, f"Expected 10 rows, got {len(page.turns)}"
+        assert page.consumed == 5, f"Expected consumed=5, got {page.consumed}"
+        assert page.total == 7, f"Expected total=7 (main only), got {page.total}"
+        # 关键断言：游标 = skip + 消耗配额行数，而不是 skip + len(turns)（会得到 10）
+        assert page.next_skip == 5, f"Expected next_skip=5, got {page.next_skip}"
+
+    @pytest.mark.asyncio
+    async def test_paging_with_next_skip_covers_every_main_turn(
+        self, services, subagent_session
+    ):
+        """按 next_skip 连续翻页必须覆盖全部 main turn，且不漏任何一条"""
+        turn_svc = services["turn"]
+        session_id = subagent_session["session_id"]
+        main_agent_id = subagent_session["main_agent_id"]
+
+        loaded_main: list[str] = []
+        skip = 0
+        for _ in range(20):  # 防御死循环
+            page = await turn_svc.get_turn_page(
+                session_id, order_by="sequence_number desc", skip=skip, limit=3
+            )
+            assert page.next_skip > skip, "游标必须前进，否则前端「加载更多」会卡死"
+            loaded_main.extend(t.turn_id for t in page.turns if t.agent_id == main_agent_id)
+            skip = page.next_skip
+            if skip >= page.total:
+                break
+
+        assert sorted(loaded_main) == sorted(subagent_session["main_turn_ids"]), (
+            f"按 next_skip 翻页漏了 main turn："
+            f"loaded={sorted(loaded_main)}, expected={sorted(subagent_session['main_turn_ids'])}"
+        )
+        assert len(loaded_main) == len(set(loaded_main)), "翻页不应重复返回同一条 main turn"
+
+    @pytest.mark.asyncio
+    async def test_get_turns_by_session_rows_unchanged(self, services, subagent_session):
+        """get_turns_by_session 仍返回「主 turn + 附加 sub turn」的行集合（行为不变）"""
+        turn_svc = services["turn"]
+        session_id = subagent_session["session_id"]
+
+        rows = await turn_svc.get_turns_by_session(session_id, limit=5)
+        page = await turn_svc.get_turn_page(session_id, limit=5)
+
+        assert [t.turn_id for t in rows] == [t.turn_id for t in page.turns]
+        assert len(rows) == 10
+
 
 class TestTurnStatsUserMessageAttribution:
     """`get_turn_stats` 必须区分真人用户消息与 Agent 触发的消息。

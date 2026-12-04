@@ -361,8 +361,10 @@ function close(): void {
   color: var(--broca-color-fg);
   cursor: pointer;
 }
-.broca-crew-yaml__config:hover {
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-crew-yaml__config:hover {
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-crew-yaml__config-name {
   font-size: var(--broca-text-sm);

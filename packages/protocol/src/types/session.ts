@@ -131,6 +131,15 @@ export interface TurnsResponse {
   total: number
   skip: number
   limit: number
+  /**
+   * 下一页应传的 `skip`（后端 `TurnPage.next_skip`）。
+   *
+   * 后端默认把内部子 agent 的 turn **附加**在每页结果里但不占 `limit` 配额，所以
+   * `turns.length` 恒大于本页消耗的配额。翻页必须用它而不是 `skip + turns.length`，
+   * 否则每个附加行都会多推进一格游标，每页漏掉一批主 agent 的 turn。
+   * 旧后端没有这个字段 → 客户端退回 `skip + limit`。
+   */
+  next_skip?: number
 }
 
 export interface RunnerInfo {

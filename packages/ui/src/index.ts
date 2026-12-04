@@ -1,6 +1,7 @@
 export * from './tokens/index.ts'
 export * from './themes/index.ts'
 export * from './registry/index.ts'
+export * from './primitives/hover.ts'
 export * from './primitives/form/index.ts'
 export * from './primitives/overlay/index.ts'
 export * from './primitives/data/index.ts'

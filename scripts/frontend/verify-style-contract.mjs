@@ -250,6 +250,53 @@ const inspectDeclaration = (prop, value, emit) => {
   }
 }
 
+/**
+ * R5 `hover-without-media` — 每条 `:hover` 规则都必须待在 `@media (hover: hover)` 里。
+ *
+ * 触摸设备**没有** hover：iOS Safari / Android Chrome 会把最后一次 tap 当成"悬停"，
+ * `:hover` 规则一直生效，直到用户点别的地方 —— 按钮点一次就永远停在按下/高亮态
+ * （回归：移动端 chat 页按钮/图标点击后一直 hover）。JS 那一半（组件里的 `hovered`
+ * 状态）由 `@broca/ui` 的 `isRealHover()` 收口，CSS 这一半必须靠媒体查询。
+ *
+ * 白名单：`::-webkit-scrollbar-*:hover`（滚动条滑块，不是页面上可点元素）。
+ */
+const HOVER_MEDIA = /^@media[^{]*\(\s*hover\s*:\s*hover\s*\)/i
+
+const isHoverMedia = (header) => HOVER_MEDIA.test(header.trim())
+
+/** 选择器列表里 `:hover` 全部挂在滚动条伪元素上 → 不算交互态 hover。 */
+const isScrollbarHover = (selector) => {
+  const parts = selector
+    .replace(/\s+/g, ' ')
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => part.includes(':hover'))
+  return parts.length > 0 && parts.every((part) => part.includes('::-webkit-scrollbar'))
+}
+
+const scanHoverGuards = (code, lineOf, file) => {
+  const ancestors = []
+  let headerStart = 0
+  for (let index = 0; index < code.length; index += 1) {
+    const char = code[index]
+    if (char === '{') {
+      const header = code.slice(headerStart, index)
+      if (header.includes(':hover') && !ancestors.some(isHoverMedia) && !isScrollbarHover(header)) {
+        const lead = header.search(/\S/)
+        addViolation(file, lineOf(headerStart + Math.max(lead, 0)), 'hover-without-media', normalizeText(header))
+      }
+      ancestors.push(header)
+      headerStart = index + 1
+    } else if (char === '}') {
+      ancestors.pop()
+      headerStart = index + 1
+    } else if (char === ';' && ancestors.length === 0) {
+      // `@import …;` / `@tailwind …;` —— 没有块体的 at 规则
+      headerStart = index + 1
+    }
+  }
+}
+
 const scanCss = (code, lineOf, file) => {
   for (const match of code.matchAll(DECLARATION)) {
     const prop = match[1]
@@ -286,20 +333,24 @@ for (const file of allFiles) {
   const starts = lineStarts(source)
   if (file.endsWith('.vue')) {
     for (const { code, offset } of blockContents(source, 'style')) {
-      scanCss(maskComments(code), (index) => lineAt(starts, offset + index), file)
+      const masked = maskComments(code)
+      scanCss(masked, (index) => lineAt(starts, offset + index), file)
+      scanHoverGuards(masked, (index) => lineAt(starts, offset + index), file)
     }
     for (const { code, offset } of blockContents(source, 'template')) {
       scanInlineStyles(maskComments(code), (index) => lineAt(starts, offset + index), file)
     }
   } else {
-    scanCss(maskComments(source), (index) => lineAt(starts, index), file)
+    const masked = maskComments(source)
+    scanCss(masked, (index) => lineAt(starts, index), file)
+    scanHoverGuards(masked, (index) => lineAt(starts, index), file)
   }
 }
 
 /* ───────────────────────────── R4 ratchet baseline ───────────────────────────── */
 
 const BASELINE_PATH = 'scripts/frontend/style-baseline.json'
-const OWN_RULES = new Set(['bare-color', 'bare-size', 'bare-font-family', 'inline-style'])
+const OWN_RULES = new Set(['bare-color', 'bare-size', 'bare-font-family', 'inline-style', 'hover-without-media'])
 /** Identity excludes `line` on purpose: reformatting must not resurface history. */
 const key = (entry) => `${entry.file}\u0000${entry.rule}\u0000${entry.text}`
 
@@ -320,7 +371,8 @@ const summarize = (entries) =>
   `bare color literals: ${countOf(entries, 'bare-color')}, ` +
   `bare size literals: ${countOf(entries, 'bare-size')}, ` +
   `bare font families: ${countOf(entries, 'bare-font-family')}, ` +
-  `inline styles: ${countOf(entries, 'inline-style')}`
+  `inline styles: ${countOf(entries, 'inline-style')}, ` +
+  `unguarded :hover rules: ${countOf(entries, 'hover-without-media')}`
 
 if (UPDATE_BASELINE) {
   const deduped = new Map()

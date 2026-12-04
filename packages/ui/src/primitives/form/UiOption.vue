@@ -6,6 +6,7 @@
 import { computed, ref } from 'vue'
 import { useControlState } from './context'
 import type { BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 defineOptions({ name: 'UiOption' })
 
@@ -53,7 +54,7 @@ function choose() {
     :aria-disabled="isDisabled ? 'true' : undefined"
     :aria-invalid="invalid ? 'true' : undefined"
     :aria-required="required ? 'true' : undefined"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focus="focused = true"
     @blur="focused = false"

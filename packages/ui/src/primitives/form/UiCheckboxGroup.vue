@@ -2,6 +2,7 @@
 import { computed, provide, ref } from 'vue'
 import { checkboxGroupContextKey, useControlState, valueEquals } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -56,7 +57,7 @@ provide(checkboxGroupContextKey, { values, disabled, isChecked, toggle })
     :aria-invalid="invalid ? 'true' : undefined"
     :aria-required="required ? 'true' : undefined"
     :aria-describedby="describedBy"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"

@@ -771,13 +771,25 @@ class ChatStore:
                 new_turns.append(summary)
 
             if is_load_more:
-                self.turn_summaries = new_turns + self.turn_summaries
+                # 后端每页都会**附加**内部子 agent 的 turn（不占 limit 配额），它们
+                # 会重复出现在后续页里；按 turn_id 去重，并保留本地已渲染的卡片
+                # （它带着实时流式内容/时长，比接口快照新），避免重复堆叠。
+                known_ids = {t.turn_id for t in self.turn_summaries}
+                self.turn_summaries = [
+                    t for t in new_turns if t.turn_id not in known_ids
+                ] + self.turn_summaries
             else:
                 self.turn_summaries = new_turns
                 # undo 重载完成后，允许后续新消息清除 redo 按钮
                 self._preserve_redo = False
 
-            self.turn_history_skip += limit
+            # 游标按「消耗分页配额的行数」前进：后端默认把内部子 agent 的 turn
+            # 附加在每页结果里但不占 limit 配额，所以不能用 len(raw_turns)。
+            # 优先用后端给的 next_skip，旧后端退回 skip + limit。
+            next_skip = result.get("next_skip")
+            if not isinstance(next_skip, int) or next_skip <= self.turn_history_skip:
+                next_skip = self.turn_history_skip + limit
+            self.turn_history_skip = next_skip
             self.has_more_turns = self.turn_history_skip < total
 
         except Exception as e:

@@ -240,10 +240,16 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
-.broca-lightbox__button:hover,
 .broca-lightbox__button:focus-visible {
   background: rgba(255, 255, 255, 0.24);
   outline: var(--broca-focus-ring);
+}
+
+@media (hover: hover) {
+  .broca-lightbox__button:hover {
+    background: rgba(255, 255, 255, 0.24);
+    outline: var(--broca-focus-ring);
+  }
 }
 .broca-lightbox__stage {
   position: absolute;
@@ -290,10 +296,16 @@ onBeforeUnmount(() => {
   line-height: 1;
   cursor: pointer;
 }
-.broca-lightbox__nav:hover,
 .broca-lightbox__nav:focus-visible {
   background: rgba(255, 255, 255, 0.24);
   outline: var(--broca-focus-ring);
+}
+
+@media (hover: hover) {
+  .broca-lightbox__nav:hover {
+    background: rgba(255, 255, 255, 0.24);
+    outline: var(--broca-focus-ring);
+  }
 }
 .broca-lightbox__nav--prev {
   left: 10px;

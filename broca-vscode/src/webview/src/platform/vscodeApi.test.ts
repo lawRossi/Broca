@@ -29,7 +29,8 @@ function installHost(state: Record<string, unknown> | null = null): FakeHost {
 }
 
 const vscodeApi = await import('./vscodeApi')
-const { createStorage } = await import('./storage')
+const { createStorage, displayModeSeed } = await import('./storage')
+const { displayModeLegacyKey } = await import('@broca/features')
 
 describe('webview vscodeApi', () => {
   beforeEach(() => {
@@ -182,5 +183,43 @@ describe('webview storage (C14 double-write)', () => {
     const emptyHost = installHost(null)
     createStorage().remove('nope')
     expect(emptyHost.state).toEqual({})
+  })
+
+  /**
+   * 回归：详细模式点 🔄 后变「简洁」。
+   *
+   * 面板重建 ⇒ `getState()` 快照为空 ⇒ 显示模式读不到。宿主把当前模式随
+   * `init-data.displayMode` 带回来，这里用它给 **per-session 键**做读取兜底
+   * （`readDisplayMode` 的读取顺序是「规范键 → per-session 旧键」）。
+   */
+  describe('显示模式的面板重建兜底', () => {
+    it('快照为空时读到宿主带回的模式', () => {
+      const storage = createStorage({ [displayModeLegacyKey('s-1')]: 'detail' })
+      expect(storage.get(displayModeLegacyKey('s-1'))).toBe('detail')
+      // 只兜底那一个键：别的键还是「没有」
+      expect(storage.get('broca_display_mode')).toBeNull()
+      expect(storage.get(displayModeLegacyKey('s-2'))).toBeNull()
+    })
+
+    it('快照里的值优先于兜底值', () => {
+      const storage = createStorage({ [displayModeLegacyKey('s-1')]: 'detail' })
+      storage.set(displayModeLegacyKey('s-1'), 'concise')
+      expect(storage.get(displayModeLegacyKey('s-1'))).toBe('concise')
+    })
+
+    it('不种规范键 broca_display_mode：那个键还在主题的 legacy 回退链里', () => {
+      // `useTheme.readStored()` 会把 `broca_display_mode` 当旧主题值解释（light/dark），
+      // 种进 'detail' 会让设置页的主题选择器误判成「手动 + 不存在的主题」。
+      const storage = createStorage(displayModeSeed({ sessionId: 's-1', displayMode: 'detail' }))
+      expect(storage.get('broca_display_mode')).toBeNull()
+      expect(storage.get(displayModeLegacyKey('s-1'))).toBe('detail')
+    })
+
+    it('init-data 没有 displayMode / 没有 sessionId 时不兜底', () => {
+      expect(displayModeSeed(null)).toEqual({})
+      expect(displayModeSeed({ sessionId: 's-1' })).toEqual({})
+      expect(displayModeSeed({ sessionId: 's-1', displayMode: 'light' })).toEqual({})
+      expect(displayModeSeed({ displayMode: 'detail' })).toEqual({})
+    })
   })
 })

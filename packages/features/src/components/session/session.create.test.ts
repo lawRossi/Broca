@@ -2,6 +2,8 @@
 // 两端共用同一份实现，所以这里锁住字段、文案、provider/model 联动与提交载荷。
 import { describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type { ApiClient } from '@broca/protocol'
 import CreateSessionDialog from './CreateSessionDialog.vue'
 import WorkspacePickerDialog from './WorkspacePickerDialog.vue'
@@ -220,6 +222,35 @@ describe('CreateSessionDialog（对齐 main 分支 web）', () => {
       '/work/project',
     )
   })
+
+  it('mobile 时自身与「浏览」打开的选择器都是全屏弹窗', async () => {
+    const client = api({
+      getLLMProviders: () => [],
+      getHomeDirectory: () => ({ home_dir: '/tmp/a' }),
+      listFiles: () => ({ current_path: '/tmp/a', parent_path: '/tmp', files: [] }),
+    })
+    const wrapper = mount(CreateSessionDialog, { props: { ...base, apiClient: client, mobile: true } })
+    await flushPromises()
+    // 全屏 = 贴合视口的整窗弹窗（footer 的「创建」按钮才留在屏幕内）。
+    expect(wrapper.get('[data-testid="create-session-dialog"] > .ui-dialog').classes()).toContain(
+      'ui-dialog--fullscreen',
+    )
+
+    await wrapper.get('[data-testid="create-session-browse"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="workspace-picker"] > .ui-dialog').classes()).toContain('ui-dialog--fullscreen')
+  })
+
+  it('窄屏把「浏览」按钮与工作目录输入框抬到触摸目标尺寸（回归：按钮/图标过小）', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/components/session/CreateSessionDialog.vue'), 'utf8')
+    const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    // small 尺寸是 28px 高 / 12px 字，手机上点不中；统一抬到 var(--broca-touch-min)。
+    expect(mobile).toMatch(/\.ui-autocomplete__control\)[\s\S]*?min-height:\s*var\(--broca-touch-min\)/)
+    expect(mobile).toMatch(/\.ui-button\)\s*\{[^}]*min-height:\s*var\(--broca-touch-min\)/)
+    // 图标也放大，否则 44px 的按钮里只有一颗 16px 的 emoji。
+    expect(css).toMatch(/\.broca-create-session__browse-icon\s*\{[^}]*font-size:/)
+    expect(mobile).toMatch(/\.broca-create-session__browse-icon\s*\{[^}]*font-size:\s*var\(--broca-text-lg\)/)
+  })
 })
 
 describe('WorkspacePickerDialog', () => {
@@ -270,5 +301,28 @@ describe('WorkspacePickerDialog', () => {
     await flushPromises()
     expect(client.call).toHaveBeenCalledWith('getHomeDirectory', undefined)
     expect(client.call).toHaveBeenCalledWith('listFiles', { path: '/home/u' })
+  })
+
+  it('mobile 时是全屏弹窗（列表多显示几行）', async () => {
+    const wrapper = mount(WorkspacePickerDialog, {
+      props: { visible: true, initialPath: '/home/u', apiClient: api({ listFiles: () => files }), mobile: true },
+    })
+    await flushPromises()
+    expect(wrapper.get('[data-testid="workspace-picker"] > .ui-dialog').classes()).toContain('ui-dialog--fullscreen')
+  })
+
+  it('窄屏目录条目抬到 16px 字 / 触摸目标高度（回归：条目过小）', () => {
+    const css = readFileSync(resolve(process.cwd(), 'src/components/session/WorkspacePickerDialog.vue'), 'utf8')
+    const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
+    const item = /\.broca-workspace-picker__item\s*\{([^}]*)\}/.exec(mobile)?.[1] ?? ''
+    expect(item).toMatch(/min-height:\s*var\(--broca-touch-min\)/)
+    expect(item).toMatch(/font-size:\s*var\(--broca-text-base\)/)
+    expect(mobile).toMatch(/\.broca-workspace-picker__icon\s*\{[^}]*font-size:\s*var\(--broca-text-lg\)/)
+    // 全屏弹窗里列表吃满剩余高度，不再留一大块空白。
+    expect(css).toMatch(
+      /\.broca-workspace-picker--mobile\s+\.broca-workspace-picker__list\s*\{[^}]*flex:\s*1 1 auto[^}]*max-height:\s*none/,
+    )
+    // 只有全屏形态才改高度，非全屏弹窗（VS Code 窄面板）保持自适应。
+    expect(css).toMatch(/\.broca-workspace-picker--mobile\s*\{[^}]*height:\s*100%/)
   })
 })

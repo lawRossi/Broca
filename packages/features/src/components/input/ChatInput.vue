@@ -653,8 +653,10 @@ function formatSize(bytes?: number): string {
 .broca-chat-input__suggestions button:last-child {
   border-bottom: 0;
 }
-.broca-chat-input__suggestions button:hover {
-  background: rgba(15, 23, 42, 0.04);
+@media (hover: hover) {
+  .broca-chat-input__suggestions button:hover {
+    background: rgba(15, 23, 42, 0.04);
+  }
 }
 .broca-chat-input__suggestions button.is-active {
   background: rgba(64, 158, 255, 0.12);

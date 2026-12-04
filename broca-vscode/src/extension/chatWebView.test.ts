@@ -368,6 +368,47 @@ describe('ChatWebViewManager — 顶栏「刷新页面」（refreshChat）', () 
     expect(oldPanel.disposed).toBe(true)
     expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('draft')
   })
+
+  /**
+   * 回归：详细模式下点 🔄，重建后的页面变成「简洁」。
+   *
+   * 显示模式只存在 webview 的 `getState()` 快照里（per-panel），刷新 = 销毁面板 +
+   * 同一列新开一个 ⇒ 快照空了，`readDisplayMode()` 只能退回默认的 'concise'。
+   * 所以它必须和草稿一样随上行消息交给宿主、由宿主注入新面板的 `init-data`。
+   */
+  it('把当前显示模式带到重建后的面板（init-data.displayMode）', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage(call('refreshChat', { draft: '', displayMode: 'detail' }))
+
+    expect(oldPanel.disposed).toBe(true)
+    expect(initDataOf(panels().at(-1)!)).toMatchObject({ sessionId: 'sess-1', displayMode: 'detail' })
+  })
+
+  it('显示模式也是一次性的：之后正常打开同一会话不再注入', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    await panels()[0].__emitMessage(call('refreshChat', { displayMode: 'detail' }))
+    expect(initDataOf(panels().at(-1)!)).toMatchObject({ displayMode: 'detail' })
+
+    panels().at(-1)!.dispose()
+    await manager.openChat('sess-1')
+    expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('displayMode')
+  })
+
+  it('非法 / 缺省的显示模式不注入，也不污染后续面板', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+
+    await panels()[0].__emitMessage(call('refreshChat', { displayMode: 'light' }))
+    expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('displayMode')
+
+    panels().at(-1)!.dispose()
+    await manager.openChat('sess-1')
+    expect(initDataOf(panels().at(-1)!)).not.toHaveProperty('displayMode')
+  })
 })
 
 describe('ChatWebViewManager — theme', () => {

@@ -317,10 +317,12 @@ onMounted(loadUserInfo)
     transform 0.15s ease;
   min-height: 13rem;
 }
-.home__feature:hover {
-  border-color: var(--broca-color-primary);
-  box-shadow: var(--broca-shadow-md);
-  transform: translateY(-2px);
+@media (hover: hover) {
+  .home__feature:hover {
+    border-color: var(--broca-color-primary);
+    box-shadow: var(--broca-shadow-md);
+    transform: translateY(-2px);
+  }
 }
 .home__feature-icon {
   font-size: 1.5rem;

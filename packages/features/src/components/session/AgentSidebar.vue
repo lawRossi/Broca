@@ -308,9 +308,11 @@ function formatCount(n?: number): string {
   border-radius: 3px;
   line-height: 1;
 }
-.broca-agent-sidebar__icon-btn:hover {
-  background: var(--broca-color-surface-raised);
-  color: var(--broca-color-fg);
+@media (hover: hover) {
+  .broca-agent-sidebar__icon-btn:hover {
+    background: var(--broca-color-surface-raised);
+    color: var(--broca-color-fg);
+  }
 }
 .broca-agent-sidebar__close {
   display: none;
@@ -342,8 +344,10 @@ function formatCount(n?: number): string {
   cursor: pointer;
   white-space: nowrap;
 }
-.broca-agent-sidebar__filter-item:hover {
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-agent-sidebar__filter-item:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-agent-sidebar__filter-item input[type='checkbox'] {
   flex-shrink: 0;
@@ -389,9 +393,11 @@ function formatCount(n?: number): string {
   cursor: pointer;
   transition: all 0.15s ease;
 }
-.broca-agent-sidebar__card:hover {
-  border-color: var(--broca-color-primary);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+@media (hover: hover) {
+  .broca-agent-sidebar__card:hover {
+    border-color: var(--broca-color-primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.1);
+  }
 }
 .broca-agent-sidebar__card--main {
   border-color: var(--broca-color-primary);
@@ -492,9 +498,11 @@ function formatCount(n?: number): string {
     border-color 0.15s ease,
     transform 0.1s ease;
 }
-.broca-agent-sidebar__abort:hover {
-  background: rgba(239, 68, 68, 0.2);
-  border-color: rgba(239, 68, 68, 0.45);
+@media (hover: hover) {
+  .broca-agent-sidebar__abort:hover {
+    background: rgba(239, 68, 68, 0.2);
+    border-color: rgba(239, 68, 68, 0.45);
+  }
 }
 .broca-agent-sidebar__abort:active {
   transform: scale(0.92);

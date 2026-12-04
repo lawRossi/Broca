@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, ref, watch } from 'vue'
 import { checkboxGroupContextKey, useControlState } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -65,7 +66,7 @@ function toggle() {
 </script>
 
 <template>
-  <label class="ui-checkbox" :class="classes" @mouseenter="hovered = true" @mouseleave="hovered = false">
+  <label class="ui-checkbox" :class="classes" @mouseenter="hovered = isRealHover($event)" @mouseleave="hovered = false">
     <input
       ref="inputEl"
       class="ui-checkbox__native"

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { h } from 'vue'
 import { mount } from '@vue/test-utils'
 import type { Message, MessageType, MessageRole } from '@broca/protocol'
@@ -367,6 +367,51 @@ describe('Task 4.3a: message chain capabilities', () => {
       expect(messageText(tool('shell'))).toBe('shell')
       const agentMessage = message('agent_response', 'assistant', JSON.stringify({ content: 'inner' }))
       expect(messageText(agentMessage)).toBe('inner')
+    })
+  })
+
+  /**
+   * 回归（移动端 hover 粘连）：触摸设备没有 hover，`@mouseenter` 只是浏览器补发的合成
+   * 事件且永不 `mouseleave`。把 hover 门禁加上之后，任何「hover 才出现」的东西都必须
+   * 有触摸兜底，否则等于把功能藏死。
+   */
+  describe('touch devices (no hover)', () => {
+    const stubTouch = () => {
+      vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query }))
+    }
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('keeps the turn undo footer reachable without hover', async () => {
+      stubTouch()
+      const wrapper = mount(TurnCard, {
+        props: { turn: turn({ lastMessageId: 'm-1' }), connected: true, sessionId: 's-1', runnerAlive: true },
+      })
+      expect(wrapper.find('[data-testid="turn-undo"]').exists()).toBe(true)
+    })
+
+    it('hides the turn undo footer on a hover-capable pointer until hovered', async () => {
+      const wrapper = mount(TurnCard, {
+        props: { turn: turn({ lastMessageId: 'm-1' }), connected: true, sessionId: 's-1', runnerAlive: true },
+      })
+      expect(wrapper.find('[data-testid="turn-undo"]').exists()).toBe(false)
+      await wrapper.trigger('mouseenter')
+      expect(wrapper.find('[data-testid="turn-undo"]').exists()).toBe(true)
+    })
+
+    it('a tap on a hover-revealed message never latches the hover state', async () => {
+      stubTouch()
+      const wrapper = mount(MessageItem, {
+        props: {
+          message: message('user_message', 'user', 'hi'),
+          showActions: true,
+          actions: [{ id: 'copy', label: 'Copy' }],
+          actionsVisibility: 'hover',
+        },
+      })
+      await wrapper.trigger('mouseenter')
+      // 触摸端的操作区由 `@media (hover: none)` 常显（见 MessageItem 的样式契约），
+      // 但 `hovered` 状态本身不能被合成鼠标事件点亮。
+      expect(wrapper.get('[data-testid="message-actions"]').classes()).toContain('broca-message__actions--hover')
     })
   })
 })

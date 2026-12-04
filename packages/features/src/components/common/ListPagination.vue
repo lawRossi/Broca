@@ -127,9 +127,11 @@ function changeSize(event: Event): void {
   font-size: var(--broca-text-sm);
   cursor: pointer;
 }
-.broca-pagination__pager button:hover:not(:disabled) {
-  border-color: var(--broca-color-primary);
-  color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-pagination__pager button:hover:not(:disabled) {
+    border-color: var(--broca-color-primary);
+    color: var(--broca-color-primary);
+  }
 }
 .broca-pagination__pager button:disabled {
   opacity: 0.5;

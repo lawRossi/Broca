@@ -571,8 +571,10 @@ function openChild(taskId: string): void {
   white-space: nowrap;
   text-decoration: none;
 }
-.broca-task-detail__link:hover {
-  text-decoration: underline;
+@media (hover: hover) {
+  .broca-task-detail__link:hover {
+    text-decoration: underline;
+  }
 }
 .broca-task-detail__dep {
   font-size: var(--broca-text-sm);
@@ -589,8 +591,10 @@ function openChild(taskId: string): void {
   border-radius: var(--broca-radius-md);
   cursor: pointer;
 }
-.broca-task-detail__child:hover {
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-task-detail__child:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-task-detail__child-text {
   min-width: 0;

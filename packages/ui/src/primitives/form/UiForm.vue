@@ -2,6 +2,7 @@
 import { computed, provide, ref } from 'vue'
 import { formContextKey } from './context'
 import type { ErrorState, FormItemApi, LabelPosition } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -69,7 +70,7 @@ defineExpose({ validate, reset })
     :aria-disabled="disabled ? 'true' : undefined"
     :aria-invalid="invalid ? 'true' : undefined"
     @submit="onSubmit"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"

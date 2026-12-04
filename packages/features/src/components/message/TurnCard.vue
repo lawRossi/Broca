@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, useSlots } from 'vue'
-import { UiButton, confirm } from '@broca/ui'
+import { UiButton, confirm, isHoverCapable, isRealHover } from '@broca/ui'
 import { getDisplayUserMessageEntries } from '@broca/protocol'
 import type { TurnSummary } from '../../stores/turnsSlice.ts'
 import {
@@ -215,7 +215,13 @@ const canUndo = computed(
     (props.turn.status === 'completed' || props.turn.status === 'error') &&
     Boolean(props.turn.lastMessageId),
 )
-const showFooter = computed(() => Boolean(slots['turn-footer']) || (hovered.value && canUndo.value))
+/**
+ * 末尾的撤销区原本只在 hover 时出现。触摸设备没有 hover，`hovered` 永远为 false
+ * 就等于把「撤销」藏死了 —— 没有 hover 能力时直接常显。
+ */
+const showFooter = computed(
+  () => Boolean(slots['turn-footer']) || ((hovered.value || !isHoverCapable()) && canUndo.value),
+)
 
 async function requestUndo(): Promise<void> {
   if (!canUndo.value) return
@@ -239,7 +245,7 @@ function openDiff(filePath: string): void {
     :class="[`broca-turn-card--${simplifiedStatus}`, { 'broca-turn-card--consecutive': consecutiveAgent }]"
     :data-turn-id="turn.turnId"
     :data-turn-status="turn.status"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
   >
     <!-- Title bar -->
@@ -478,8 +484,10 @@ function openDiff(filePath: string): void {
   transition: all 0.2s ease;
   background: var(--broca-color-surface);
 }
-.broca-turn-card:hover {
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-turn-card:hover {
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-turn-card:not(.broca-turn-card--consecutive) {
   margin-top: 12px;
@@ -733,8 +741,10 @@ function openDiff(filePath: string): void {
 .broca-turn-card__file-thumb-button:focus-visible {
   outline: var(--broca-focus-ring);
 }
-.broca-turn-card__file-thumb-button:hover .broca-turn-card__file-thumb {
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-turn-card__file-thumb-button:hover .broca-turn-card__file-thumb {
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-turn-card__file-thumb {
   max-width: 160px;
@@ -835,8 +845,10 @@ function openDiff(filePath: string): void {
   padding: 0;
   font: inherit;
 }
-.broca-turn-card__changed-files-summary:hover {
-  opacity: 0.8;
+@media (hover: hover) {
+  .broca-turn-card__changed-files-summary:hover {
+    opacity: 0.8;
+  }
 }
 .broca-turn-card__cf-added {
   color: #16a34a;
@@ -895,8 +907,10 @@ function openDiff(filePath: string): void {
   color: inherit;
   border-bottom: 1px dashed currentColor;
 }
-.broca-turn-card__cf-file-link:hover {
-  opacity: 0.7;
+@media (hover: hover) {
+  .broca-turn-card__cf-file-link:hover {
+    opacity: 0.7;
+  }
 }
 
 /* Final response */

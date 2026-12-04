@@ -954,9 +954,14 @@ function getDataPreview(message: Message): string {
   text-align: left;
   cursor: pointer;
 }
-.broca-search__card:hover,
 .broca-search__card:active {
   background: var(--broca-color-surface-raised);
+}
+
+@media (hover: hover) {
+  .broca-search__card:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-search__card-top {
   display: flex;
@@ -1018,8 +1023,10 @@ function getDataPreview(message: Message): string {
   text-transform: uppercase;
   cursor: pointer;
 }
-.broca-search__sort:hover {
-  color: var(--broca-color-fg);
+@media (hover: hover) {
+  .broca-search__sort:hover {
+    color: var(--broca-color-fg);
+  }
 }
 .broca-search__row {
   cursor: pointer;
@@ -1030,8 +1037,10 @@ function getDataPreview(message: Message): string {
   font-size: var(--broca-text-sm);
   vertical-align: top;
 }
-.broca-search__row:hover {
-  background: var(--broca-color-primary-soft);
+@media (hover: hover) {
+  .broca-search__row:hover {
+    background: var(--broca-color-primary-soft);
+  }
 }
 .broca-search__row:focus-visible {
   outline: var(--broca-focus-ring);
@@ -1134,8 +1143,10 @@ function getDataPreview(message: Message): string {
   font-size: var(--broca-text-sm);
   cursor: pointer;
 }
-.broca-search__back:hover {
-  color: var(--broca-color-fg);
+@media (hover: hover) {
+  .broca-search__back:hover {
+    color: var(--broca-color-fg);
+  }
 }
 .broca-search__detail-meta {
   display: flex;

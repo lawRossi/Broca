@@ -392,6 +392,29 @@ class TurnSummaryBundle:
     stats: Dict[str, Any] = field(default_factory=_empty_turn_stats)
 
 
+@dataclass
+class TurnPage:
+    """一页 turn 结果 + 分页游标信息。
+
+    默认模式（`include_internal_agents=False`）下，内部子 agent（session-memory、
+    persistent-memory、skill-evolution、sub-agent）的 turn 会**附加**在每页结果里但
+    **不消耗 `limit` 配额**，因此：
+
+    - `turns` 的长度 ≠ 本页消耗的分页配额（`consumed`）；
+    - 客户端下一页必须使用 `next_skip`（= `skip + consumed`），而不是
+      `skip + len(turns)`。后者会让每个附加的子 agent turn 都多推进一格游标，
+      于是每翻一页就漏掉一批主 agent 的 turn —— 前端表现为「有些 turn 看不到」。
+    """
+
+    turns: List[Turn]
+    total: int
+    """本会话**可翻页**的 turn 总数（默认模式只计主 agent），与 `next_skip` 同一口径。"""
+    consumed: int
+    """本页实际消耗的分页配额行数（默认模式只计主 agent 的 turn）。"""
+    next_skip: int
+    """下一页应传的 `skip`。"""
+
+
 class TurnService(BaseService[Turn]):
     """Turn Service类"""
 
@@ -515,16 +538,51 @@ class TurnService(BaseService[Turn]):
                 persistent-memory、skill-evolution、sub-agent）的 turn。
                 默认 False 时，sub-agent turn **加载但不占配额**：
                 limit 仅约束主 agent turn，sub-agent turn 额外附加在结果中。
+
+        ⚠️ 需要翻页的场景请用 :meth:`get_turn_page`：本方法只返回行，不返回游标。
+        默认模式下返回的行数会大于 ``limit``，直接把 ``len(返回值)`` 加到 ``skip``
+        上会漏页。
+        """
+        page = await self.get_turn_page(
+            session_id,
+            order_by=order_by,
+            skip=skip,
+            limit=limit,
+            execution_id=execution_id,
+            include_internal_agents=include_internal_agents,
+        )
+        return page.turns
+
+    async def get_turn_page(
+        self,
+        session_id: str,
+        order_by: str = "sequence_number desc",
+        skip: int = 0,
+        limit: int = 20,
+        execution_id: Optional[str] = None,
+        include_internal_agents: bool = False,
+    ) -> TurnPage:
+        """取一页 turn，并给出翻页游标（见 :class:`TurnPage`）。
+
+        `skip` 只对**占用配额**的 turn 生效；默认模式下内部子 agent 的 turn 每次
+        都会整体附加返回（前端按 turn_id 去重合并），所以它们既不消耗配额，也不
+        影响 `skip` 的语义。
         """
         if include_internal_agents:
             filters = {"session_id": session_id, "reverted": False}
             if execution_id:
                 filters["execution_id"] = execution_id
-            return await self.get_batch(
+            turns = await self.get_batch(
                 filters=filters,
                 order_by=order_by,
                 skip=skip,
                 limit=limit,
+            )
+            total = await self.count_turns_by_session(
+                session_id, execution_id=execution_id, include_internal_agents=True
+            )
+            return TurnPage(
+                turns=turns, total=total, consumed=len(turns), next_skip=skip + len(turns)
             )
 
         # 默认模式：主 agent turn 占 limit 配额，sub-agent turn 加载但不计数
@@ -535,11 +593,16 @@ class TurnService(BaseService[Turn]):
             filters = {"session_id": session_id, "reverted": False}
             if execution_id:
                 filters["execution_id"] = execution_id
-            return await self.get_batch(
+            turns = await self.get_batch(
                 filters=filters,
                 order_by=order_by,
                 skip=skip,
                 limit=limit,
+            )
+            # 没有内部子 agent 时，「排除后计数」等价于普通计数
+            total = await self.count(filters)
+            return TurnPage(
+                turns=turns, total=total, consumed=len(turns), next_skip=skip + len(turns)
             )
 
         # 1) 主 agent turns（占用 limit 配额）
@@ -553,7 +616,16 @@ class TurnService(BaseService[Turn]):
         # 3) 合并并按 order_by 排序
         all_turns = main_turns + subagent_turns
         self._sort_turns(all_turns, order_by)
-        return all_turns
+
+        # total 与 next_skip 必须同口径（都只数主 agent），否则前端的
+        # 「还有更多」判断会在附加行上失真。
+        total = await self._count_turns_excluding_agents(session_id, exclude_ids, execution_id)
+        return TurnPage(
+            turns=all_turns,
+            total=total,
+            consumed=len(main_turns),
+            next_skip=skip + len(main_turns),
+        )
 
     async def _get_subagent_ids(self, session_id: str) -> List[str]:
         """获取会话中所有内部子 agent 的 ID。
@@ -895,13 +967,41 @@ class TurnService(BaseService[Turn]):
             logger.warning(f"Error calculating file diff for {file_path}: {e}")
             return None
 
+    async def _count_turns_excluding_agents(
+        self,
+        session_id: str,
+        exclude_agent_ids: List[str],
+        execution_id: Optional[str] = None,
+    ) -> int:
+        """统计排除指定 agent 后的 turn 数量（与 `_get_turns_excluding_agents` 同口径）"""
+        if not exclude_agent_ids:
+            filters = {"session_id": session_id, "reverted": False}
+            if execution_id:
+                filters["execution_id"] = execution_id
+            return await self.count(filters)
+
+        from sqlalchemy import and_ as sa_and
+
+        async with db_manager.get_session() as session:
+            conditions = [
+                Turn.session_id == session_id,
+                Turn.reverted == False,  # noqa: E712
+                Turn.agent_id.notin_(exclude_agent_ids),
+            ]
+            if execution_id:
+                conditions.append(Turn.execution_id == execution_id)
+            result = await session.execute(
+                select(func.count(Turn.turn_id)).where(sa_and(*conditions))
+            )
+            return result.scalar() or 0
+
     async def count_turns_by_session(
         self, session_id: str, execution_id: Optional[str] = None,
         include_internal_agents: bool = False,
     ) -> int:
         """统计会话的 turn 总数，支持按 execution_id 过滤。
 
-        默认排除内部子 agent 的 turn（与 get_turns_by_session 一致）。
+        默认排除内部子 agent 的 turn（与 get_turns_by_session / get_turn_page 一致）。
         """
         filters = {"session_id": session_id, "reverted": False}
         if execution_id:
@@ -910,20 +1010,9 @@ class TurnService(BaseService[Turn]):
         if not include_internal_agents:
             exclude_ids = await self._get_subagent_ids(session_id)
             if exclude_ids:
-                from sqlalchemy import and_ as sa_and
-
-                async with db_manager.get_session() as session:
-                    conditions = [
-                        Turn.session_id == session_id,
-                        Turn.reverted == False,  # noqa: E712
-                        Turn.agent_id.notin_(exclude_ids),
-                    ]
-                    if execution_id:
-                        conditions.append(Turn.execution_id == execution_id)
-                    result = await session.execute(
-                        select(func.count(Turn.turn_id)).where(sa_and(*conditions))
-                    )
-                    return result.scalar() or 0
+                return await self._count_turns_excluding_agents(
+                    session_id, exclude_ids, execution_id
+                )
 
         return await self.count(filters)
 

@@ -209,6 +209,26 @@ let anchorRestoredAt = 0
 const ANCHOR_SCROLL_GUARD_MS = 400
 /** 本轮增长前是否「贴近底部」（pre-flush 采样，post-flush 消费一次）。 */
 let followBottomAfterRender = false
+/** 本轮内容更新前是否「贴近底部」（同上，专门给流式内容用）。 */
+let followBottomAfterContent = false
+/** 上次程序化贴底的落点：用它区分「我们自己滚的」和「用户自己滚的」滚动事件。 */
+let expectedScrollTop = -1
+/** 上次程序化贴底的时间戳（与落点配合，覆盖浏览器把越界值夹回上限的情况）。 */
+let lastJumpAt = 0
+const JUMP_SCROLL_GUARD_MS = 120
+
+/**
+ * 切模式后的「贴底窗口」。
+ *
+ * 切换会把整个数据源换掉（turn 卡片 ⇄ 消息行），而且两边都要重新取数（简洁模式补拉
+ * turn、明细模式补拉第一页消息）。一次性把 `scrollTop` 写到 `scrollHeight` 只是
+ * 「此刻」的最底部：数据还在路上、实时消息还在刷的时候列表会继续长高，若每一步都
+ * 重新判断「是否贴近底部」，**一次大块更新**（长响应 / 推理 / 工具输出一次落几百像素）
+ * 就能让跟随断掉，视口停在半空 —— 用户看到的就是「切过去了，但没到最后」。
+ * 所以窗口期内无条件贴底，直到用户自己滚动或窗口到期。
+ */
+const MODE_SWITCH_STICK_MS = 1200
+let stickToNewestUntil = 0
 
 /** 上拉翻页的唯一入口（滚动触底 + header 的 Load more 按钮共用）。 */
 function requestLoadMore(): void {
@@ -231,6 +251,7 @@ function restorePrependAnchor(): boolean {
   const delta = el.scrollHeight - anchor.scrollHeight
   if (delta <= 0) return false
   el.scrollTop = anchor.scrollTop + delta
+  expectedScrollTop = el.scrollTop
   anchorRestoredAt = Date.now()
   return true
 }
@@ -245,30 +266,106 @@ function isNearBottom(): boolean {
 /** 立刻跳到列表底部（视口已 patched，直接写，不再等 nextTick）。 */
 function jumpToBottom(): void {
   const el = containerRef.value
-  if (el) el.scrollTop = el.scrollHeight
+  if (!el) return
+  el.scrollTop = el.scrollHeight
+  // 读回来的值才是真落点：浏览器会把越界的 `scrollHeight` 夹到可滚动上限。
+  expectedScrollTop = el.scrollTop
+  lastJumpAt = Date.now()
 }
 
-function scrollToBottom(): void {
-  if (!props.autoScroll) return
-  if (!isNearBottom()) return
-  nextTick(() => {
-    if (containerRef.value) containerRef.value.scrollTop = containerRef.value.scrollHeight
+/**
+ * 这次 scroll 事件是不是我们自己写的？
+ *
+ * 不能用「距上次跳转多久」单独判断：流式会话里跳转会一直刷新时间戳，用户这时往上滚
+ * 就会被误判成「我们滚的」，随后继续被拽回底部。落点比对是确定的判据 —— 用户把滚动条
+ * 挪开之后，`scrollTop` 就不再等于我们写进去的值。
+ */
+function isOwnScrollEvent(el: HTMLElement): boolean {
+  if (expectedScrollTop < 0) return false
+  if (Math.abs(el.scrollTop - expectedScrollTop) > 2) return false
+  return Date.now() - lastJumpAt <= JUMP_SCROLL_GUARD_MS
+}
+
+/** 窗口期内是否处于「强制贴底」状态（切模式 / 首屏后的短暂时段）。 */
+function isStickingToNewest(): boolean {
+  return Date.now() < stickToNewestUntil
+}
+
+/**
+ * 盯住内容盒高度：列表长高的原因不止「流式正文」。
+ *
+ * 工具调用逐条冒出、待办列表、思考区展开、代码块 / 图片 / 字体在下一帧才排版……
+ * 这些都**不会**改变 `contentSignature`（它是按字段拼的，只为节流跳转），却能把列表
+ * 顶高几十上百像素。用真实会话复现时，切到简洁后 700ms 卡片长高 68px、跟随就断了 ——
+ * 视口永远差一点点到底。所以直接观察内容盒尺寸：
+ *   - 贴底窗口期内：无条件贴底；
+ *   - 其余时间：只有原本就在底部（`isNearBottom`）才跟，用户在看历史时一动不动；
+ *   - 翻页插入更早一页时交给 `restorePrependAnchor` 的锚定补偿，这里不插手。
+ */
+let contentObserver: ResizeObserver | null = null
+
+function attachContentObserver(): void {
+  if (typeof ResizeObserver === 'undefined') return
+  const content = itemsRef.value
+  if (!content) return
+  contentObserver?.disconnect()
+  contentObserver = new ResizeObserver(() => {
+    if (olderPagePending || prependAnchor) return
+    if (!isStickingToNewest() && !isNearBottom()) return
+    jumpToBottom()
   })
+  contentObserver.observe(content)
+}
+
+function stopContentObserver(): void {
+  contentObserver?.disconnect()
+  contentObserver = null
+}
+
+/**
+ * 强制落到最新一条，并在随后的一小段时间里继续贴底。
+ *
+ * 用于「显示模式切换」这种**数据源整体换掉**的动作：旧滚动位置对新列表没有意义，
+ * 而新列表的数据往往还在异步路上，实时内容也还在更新。同步一次 + patch 之后一次 +
+ * 下一帧一次，覆盖「首屏数据到达 → 卡片高度稳定」的各个时间点，之后由内容观察器接管。
+ */
+function stickToNewest(): void {
+  stickToNewestUntil = Date.now() + MODE_SWITCH_STICK_MS
+  // 切换丢弃翻页锚定：那是给「头部插入更早一页」用的，会把视口拉回旧位置。
+  olderPagePending = false
+  prependAnchor = null
+  followBottomAfterRender = false
+  followBottomAfterContent = false
+  jumpToBottom()
+  nextTick(() => {
+    jumpToBottom()
+    // 条目容器随模式一起重建：等 patch 之后再观察新的那个。
+    attachContentObserver()
+  })
+  // 卡片 / markdown 的高度可能要等下一帧才稳定（图片、代码高亮、字体），再补一次。
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => jumpToBottom())
+}
+
+function scheduleBottomJump(): void {
+  if (contentScrollTimer) clearTimeout(contentScrollTimer)
+  contentScrollTimer = setTimeout(() => {
+    contentScrollTimer = null
+    jumpToBottom()
+  }, 50)
 }
 
 /** Initial mount (e.g. returning to the chat view) must show the latest items. */
 function forceScrollToBottom(): void {
-  nextTick(() => {
-    if (containerRef.value) containerRef.value.scrollTop = containerRef.value.scrollHeight
-  })
+  nextTick(jumpToBottom)
 }
 
 // Display-mode switch swaps the entire data source (turn cards ⇄ message rows), so the
-// old scroll offset means nothing for the new list: just land on the latest item.
+// old scroll offset means nothing for the new list: land on the latest item and stay
+// there until the new list settles (see `stickToNewest`).
 watch(
   () => props.displayMode,
   (next, previous) => {
-    if (next !== previous) forceScrollToBottom()
+    if (next !== previous) stickToNewest()
   },
 )
 
@@ -300,13 +397,17 @@ watch(
 )
 
 // 2) DOM 更新之后：翻页只做锚定补偿；其余按上面的采样决定是否跟到底部。
+//    贴底窗口期内**无条件**贴底（`autoScroll` / `loadingMore` 都不参与判断）：这是
+//    用户刚点完「切模式」后的期望，也是数据/内容还在陆续到达时唯一稳定的落点。
 watch(
   itemCount,
   () => {
     if (prependAnchor && restorePrependAnchor()) return
-    const follow = followBottomAfterRender
+    const stick = isStickingToNewest()
+    const follow = stick || followBottomAfterRender
     followBottomAfterRender = false
-    if (!follow || props.loadingMore || !props.autoScroll) return
+    if (!follow) return
+    if (!stick && (props.loadingMore || !props.autoScroll)) return
     jumpToBottom()
   },
   { flush: 'post' },
@@ -337,14 +438,34 @@ const contentSignature = computed(() =>
       ].join('---')
     : props.messages.map((m) => (m.data as Record<string, unknown>)?.content as string).join(''),
 )
-watch(contentSignature, () => {
-  if (contentScrollTimer) clearTimeout(contentScrollTimer)
-  contentScrollTimer = setTimeout(() => scrollToBottom(), 50)
-})
+
+// 「要不要跟」必须在 patch **之前**采样：大块内容（长响应 / 推理 / 工具输出）能在
+// 一次更新里把列表长高几百像素，若按更新后的位置判断，跟随会当场断掉 —— 用真实
+// session 复现过「一直在刷，但视口停在半空」。所以 pre-flush 记下意图，post-flush
+// 落地跳转，1 秒内的连续更新靠 50ms 定时器合并。
+watch(
+  contentSignature,
+  () => {
+    followBottomAfterContent = isStickingToNewest() || (props.autoScroll && isNearBottom())
+  },
+  { flush: 'pre' },
+)
+watch(
+  contentSignature,
+  () => {
+    if (!followBottomAfterContent) return
+    followBottomAfterContent = false
+    scheduleBottomJump()
+  },
+  { flush: 'post' },
+)
 
 // ====== Infinite scroll: load more when scrolled to top ======
 function handleScroll(event: Event): void {
   const target = event.target as HTMLElement
+  // 用户自己滚动（不是我们刚写的程序化贴底）⇒ 关掉贴底窗口，别跟用户抢滚动条。
+  // 内容观察器不用拆：它本身以 `isNearBottom()` 为门控，用户在看历史时不会动手。
+  if (!isOwnScrollEvent(target)) stickToNewestUntil = 0
   if (loadMoreTimer) clearTimeout(loadMoreTimer)
   loadMoreTimer = setTimeout(() => {
     // 首屏（或刷新）还在加载时不要触发翻页：此时已加载范围未定，翻页请求会被忽略。
@@ -390,11 +511,15 @@ function onTurnUndo(turn: TurnSummary): void {
   emit('undoTurn', turn)
 }
 
-onMounted(forceScrollToBottom)
+onMounted(() => {
+  forceScrollToBottom()
+  nextTick(attachContentObserver)
+})
 
 onUnmounted(() => {
   if (loadMoreTimer) clearTimeout(loadMoreTimer)
   if (contentScrollTimer) clearTimeout(contentScrollTimer)
+  stopContentObserver()
 })
 </script>
 
@@ -542,6 +667,10 @@ onUnmounted(() => {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
+  /* 关闭浏览器自带的滚动锚定：列表的定位/锚定全部由这份组件自己算（翻页补偿 +
+   * 贴底窗口）。原生锚定会在内容替换时偷偷改写 `scrollTop`，把「切模式落到最新」
+   * 又拽回旧位置 —— 两套机制互相打架时表现就是「切了模式没到最后」。 */
+  overflow-anchor: none;
   padding: 16px;
   background: var(--broca-color-surface);
   border: 1px solid var(--broca-color-border);

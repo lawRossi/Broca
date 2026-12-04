@@ -569,6 +569,10 @@ async def get_session_turns(
     支持按 execution_id 过滤（仅返回指定编排执行的 turn）。
     默认排除内部子 agent（session-memory、persistent-memory、skill-evolution）
     的 turn，避免其占据分页导致用户看不到主 agent 的 turn。
+
+    分页响应额外带 `next_skip`：默认模式下内部子 agent 的 turn 会附加在结果里但不
+    占 `limit` 配额，所以 `turns.length` 不等于本页消耗的配额，客户端必须用
+    `next_skip` 作为下一页的 `skip`（详见 `TurnPage`）。
     """
     try:
         session_service = get_session_service()
@@ -579,15 +583,16 @@ async def get_session_turns(
         turn_service = get_turn_service()
         agent_service = get_agent_service()
 
-        total = await turn_service.count_turns_by_session(
-            session_id, execution_id=execution_id,
+        page = await turn_service.get_turn_page(
+            session_id,
+            order_by="sequence_number desc",
+            skip=skip,
+            limit=limit,
+            execution_id=execution_id,
             include_internal_agents=include_internal_agents,
         )
-        turns = await turn_service.get_turns_by_session(
-            session_id, order_by="sequence_number desc",
-            skip=skip, limit=limit, execution_id=execution_id,
-            include_internal_agents=include_internal_agents,
-        )
+        turns = page.turns
+        total = page.total
 
         # 一次批量查询整页 turn 的起止时间与统计（SQL 次数与 turn 数无关）
         turn_ids = [t.turn_id for t in turns]
@@ -654,6 +659,9 @@ async def get_session_turns(
             "total": total,
             "skip": skip,
             "limit": limit,
+            # 下一页游标：按「消耗配额的行数」推进，不是按返回行数（附加的 sub-agent
+            # turn 不占配额）。客户端拿它当下一页 skip 才能不漏 turn。
+            "next_skip": page.next_skip,
         })
     except HTTPException:
         raise

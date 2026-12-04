@@ -330,10 +330,25 @@ describe('聊天页右上角「刷新页面」按钮（VS Code）', () => {
   })
 
   it('点击后请宿主重建面板，并把输入框草稿一起带上去', () => {
-    expect(flat(app)).toContain("call('refreshChat', { draft: chat.input })")
+    expect(flat(app)).toContain("call('refreshChat', { draft: chat.input, displayMode: chat.displayMode })")
     // 新面板首屏把草稿回填进输入框（setup 里写，挂载前就生效）
     expect(flat(app)).toContain('if (initial?.draft) chat.input = initial.draft')
     expect(flat(vscodeApi)).toContain('draft?: string')
+  })
+
+  /**
+   * 回归：详细模式下点 🔄 变成「简洁」。
+   *
+   * 显示模式只存在 webview 的 `getState()` 快照里，而快照 per-panel ⇒ 面板重建后
+   * `readDisplayMode()` 只能退回默认的 'concise'。修法与草稿同构：随上行消息交给
+   * 宿主 → 注入新面板 `init-data.displayMode` → webview 存储层用它兜底读取。
+   */
+  it('显示模式也随消息上行，并由宿主注入 init-data', () => {
+    expect(flat(app)).toContain('displayMode: chat.displayMode')
+    expect(flat(vscodeApi)).toContain("displayMode?: 'detail' | 'concise'")
+    expect(flat(chatWebView)).toContain('private pendingDisplayModes = new Map<string, ChatDisplayMode>()')
+    expect(flat(chatWebView)).toContain('this.pendingDisplayModes.delete(sessionId)')
+    expect(flat(chatWebView)).toContain('initData.displayMode = displayMode')
   })
 
   it('宿主：草稿一次性注入 init-data，刷新后仍留在同一列与同一 execution', () => {

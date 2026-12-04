@@ -179,10 +179,12 @@ function choose(name: string): void {
     background var(--broca-transition-fast),
     box-shadow var(--broca-transition-fast);
 }
-.broca-agent-query__option:hover {
-  border-color: var(--broca-color-primary);
-  background: var(--broca-color-primary-soft);
-  box-shadow: var(--broca-shadow-sm);
+@media (hover: hover) {
+  .broca-agent-query__option:hover {
+    border-color: var(--broca-color-primary);
+    background: var(--broca-color-primary-soft);
+    box-shadow: var(--broca-shadow-sm);
+  }
 }
 .broca-agent-query__option:focus-visible {
   outline: var(--broca-focus-ring);
@@ -215,9 +217,11 @@ function choose(name: string): void {
     color var(--broca-transition-fast),
     transform var(--broca-transition-fast);
 }
-.broca-agent-query__option:hover .broca-agent-query__option-arrow {
-  color: var(--broca-color-primary);
-  transform: translateX(2px);
+@media (hover: hover) {
+  .broca-agent-query__option:hover .broca-agent-query__option-arrow {
+    color: var(--broca-color-primary);
+    transform: translateX(2px);
+  }
 }
 /* iOS Safari 对 < 16px 的 textarea 聚焦时会自动放大页面 */
 .broca-agent-query :deep(.ui-input__native) {

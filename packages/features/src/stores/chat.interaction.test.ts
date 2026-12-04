@@ -627,6 +627,54 @@ describe('concise mode turn paging', () => {
     expect(chat.hasMoreTurns).toBe(false)
   })
 
+  // Regression（session_14b7783a31cb490b）: 后端默认把内部子 agent（session-memory /
+  // explorer / sub-agent）的 turn **附加**在每页结果里但不占 `limit` 配额，于是
+  // `turns.length > limit`。旧游标推进用的是 `skip + response.turns.length`，每个附加行
+  // 都让游标多前进一格 → 每翻一页就整页跳过主 agent 的 turn（真实会话 73 个主 turn
+  // 只翻出 15 个，用户看到「有些 main-agent 的 turn 在前端看不到」）。
+  // 修复：后端给出 `next_skip`（= skip + 消耗配额的 main turn 数），前端按它前进。
+  it('advances the cursor by consumed quota (next_skip), not by returned rows', async () => {
+    const { chat, call } = boot()
+    chat.displayMode = 'concise'
+    const TOTAL_MAIN = 10
+    const SUB_ROWS_PER_PAGE = 3 // 每页附带的内部 sub-agent turn，不占配额
+    const skips: number[] = []
+
+    call.mockImplementation((async (op: string, params: { skip?: number; limit?: number } = {}) => {
+      if (op !== 'getSessionTurns') return { status: 'alive' }
+      const skip = params.skip ?? 0
+      const limit = params.limit ?? 5
+      skips.push(skip)
+      const desc = Array.from({ length: TOTAL_MAIN }, (_, i) => TOTAL_MAIN - i)
+      const mainPage = desc.slice(skip, skip + limit).reverse()
+      const subRows = Array.from({ length: SUB_ROWS_PER_PAGE }, (_, i) => ({
+        ...apiTurn(100 + i),
+        turn_id: `sub-${i}`,
+        agent_id: 'sub-1',
+      }))
+      return {
+        total: TOTAL_MAIN, // 只计 main turn，与 next_skip 同口径
+        skip,
+        limit,
+        next_skip: skip + mainPage.length,
+        turns: [...mainPage.map((seq) => apiTurn(seq)), ...subRows],
+      }
+    }) as never)
+
+    await chat.loadTurnHistory('s-1')
+    expect(chat.hasMoreTurns).toBe(true)
+    while (chat.hasMoreTurns) await chat.loadMore()
+
+    // 旧逻辑会变成 [0, 8]（8 = 5 main + 3 sub）→ 主 agent turn 大面积丢失
+    expect(skips).toEqual([0, 5])
+    const mainTurnIds = chat.turnSummaries
+      .filter((t) => t.agentId === 'a-1')
+      .map((t) => t.turnId)
+      .sort()
+    expect(mainTurnIds).toEqual(Array.from({ length: TOTAL_MAIN }, (_, i) => `t-${i + 1}`).sort())
+    expect(chat.hasMoreTurns).toBe(false)
+  })
+
   it('keeps clicking through pages that only contain reverted turns', async () => {
     const { chat, call } = boot()
     chat.displayMode = 'concise'

@@ -20,10 +20,12 @@ const props = withDefaults(
     visible: boolean
     /** 打开时定位到的目录；留空则从 home 目录开始。 */
     initialPath?: string
+    /** 移动端：全屏弹窗（与创建会话弹窗一致，列表能多显示几行）。 */
+    mobile?: boolean
     /** 可选覆盖；缺省回落到 usePlatform().apiClient（便于测试注入）。 */
     apiClient?: ApiClient
   }>(),
-  { initialPath: '', apiClient: undefined },
+  { initialPath: '', mobile: false, apiClient: undefined },
 )
 
 const emit = defineEmits<{
@@ -121,10 +123,11 @@ function confirm(): void {
     :model-value="visible"
     title="选择工作目录"
     width="640px"
+    :fullscreen="mobile"
     data-testid="workspace-picker"
     @update:model-value="emit('update:visible', $event)"
   >
-    <div class="broca-workspace-picker">
+    <div class="broca-workspace-picker" :class="{ 'broca-workspace-picker--mobile': mobile }">
       <div class="broca-workspace-picker__bar">
         <UiButton size="small" data-testid="workspace-picker-up" :disabled="!canGoUp" @click="goUp">↑ 上级</UiButton>
         <span class="broca-workspace-picker__path" data-testid="workspace-picker-path">{{ pathLabel }}</span>
@@ -203,10 +206,16 @@ function confirm(): void {
   text-align: left;
   cursor: pointer;
 }
-.broca-workspace-picker__item:hover,
 .broca-workspace-picker__item:focus-visible {
   background: var(--broca-color-surface-raised);
   outline: none;
+}
+
+@media (hover: hover) {
+  .broca-workspace-picker__item:hover {
+    background: var(--broca-color-surface-raised);
+    outline: none;
+  }
 }
 .broca-workspace-picker__name {
   min-width: 0;
@@ -224,5 +233,33 @@ function confirm(): void {
   margin: 0;
   color: var(--broca-color-danger);
   font-size: var(--broca-text-sm);
+}
+/* 窄屏：14px 字 + 8px 内边距只做出 25px 高的行，手指点不中（回归：移动端目录
+ * 条目过小）。抬到触摸目标高度 + 16px 字，并放大图标。 */
+@media (max-width: 640px) {
+  .broca-workspace-picker__item {
+    min-height: var(--broca-touch-min);
+    gap: var(--broca-space-3);
+    padding: var(--broca-space-2) var(--broca-space-3);
+    font-size: var(--broca-text-base);
+  }
+  .broca-workspace-picker__icon {
+    font-size: var(--broca-text-lg);
+    line-height: 1;
+  }
+  .broca-workspace-picker__bar :deep(.ui-button) {
+    min-height: var(--broca-touch-min);
+    padding-inline: var(--broca-space-3);
+    font-size: var(--broca-text-sm);
+  }
+}
+/* 全屏形态（`mobile`）让列表吃满剩余高度：父级 `.ui-dialog__body` 是定高 flex 项，
+ * 42vh 的上限会在 13 行之后留一大片空白。非全屏弹窗保持原来的自适应高度。 */
+.broca-workspace-picker--mobile {
+  height: 100%;
+}
+.broca-workspace-picker--mobile .broca-workspace-picker__list {
+  flex: 1 1 auto;
+  max-height: none;
 }
 </style>

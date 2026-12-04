@@ -16,6 +16,19 @@ import { crewEventDownlink, isCrewEventMessage } from './crewEvent'
 import { findSessionIdForPanel, planOpenInNewPanel, planSessionSwitch } from './sessionSwitch'
 
 /**
+ * 聊天页的两种显示模式。
+ *
+ * 值的真源在 `@broca/features` 的 `DisplayMode`（扩展宿主不依赖前端包，所以这里
+ * 只声明同值联合 + 一个校验函数：宿主对上行 payload 一律「不认识就当没带」）。
+ */
+type ChatDisplayMode = 'detail' | 'concise'
+
+/** 白名单校验：`null` = 不是合法模式（老版本 webview / 手写消息都不许污染偏好）。 */
+function asChatDisplayMode(value: unknown): ChatDisplayMode | null {
+  return value === 'detail' || value === 'concise' ? value : null
+}
+
+/**
  * 创建会话弹窗的回调载荷：新会话 id + 分类。
  *
  * 编排会话（`agent-orchestration`）落点是「编排管理」面板而不是 chat 页面，
@@ -68,6 +81,14 @@ export class ChatWebViewManager {
    * 时**取出即删**（一次性），注入 `init-data.draft`，webview 首屏回填输入框。
    */
   private pendingDrafts = new Map<string, string>()
+  /**
+   * 「刷新页面」时暂存的显示模式（`sessionId → 'detail' | 'concise'`）。
+   *
+   * 与 `pendingDrafts` 同因：刷新是「销毁旧面板 → 同一列新开一个」，而显示模式只存在
+   * webview 的 `getState()` 快照里（per-panel，随面板消失）⇒ 不带走就会掉回默认的
+   * 「简洁」。`getWebviewContent()` 建新面板时**取出即删**，注入 `init-data.displayMode`。
+   */
+  private pendingDisplayModes = new Map<string, ChatDisplayMode>()
 
   constructor(
     private context: vscode.ExtensionContext,
@@ -357,7 +378,7 @@ export class ChatWebViewManager {
         return null
       },
       refreshChat: async (params) => {
-        await this.handleRefreshChat(sessionId, panel, params as { draft?: string } | undefined)
+        await this.handleRefreshChat(sessionId, panel, params as { draft?: unknown; displayMode?: unknown } | undefined)
         return null
       },
       viewDiff: async (params) => {
@@ -1282,11 +1303,20 @@ export class ChatWebViewManager {
     } as ExtensionToWebView)
   }
 
-  private async handleRefreshChat(sessionId: string, panel: vscode.WebviewPanel, payload?: { draft?: unknown }) {
+  private async handleRefreshChat(
+    sessionId: string,
+    panel: vscode.WebviewPanel,
+    payload?: { draft?: unknown; displayMode?: unknown },
+  ) {
     console.log('[ChatWebView] Refreshing chat session:', sessionId)
     // 草稿必须在 dispose 之前接住：新面板靠它把输入框还原（用户点 🔄 不该丢没发出去的话）。
     const draft = typeof payload?.draft === 'string' ? payload.draft : ''
     if (draft) this.pendingDrafts.set(sessionId, draft)
+    // 显示模式同理：它只存在 webview 的 getState 快照里，面板一换就没了；
+    // 不带上去的话「详细模式点 🔄」会掉回默认的「简洁」。
+    const displayMode = asChatDisplayMode(payload?.displayMode)
+    if (displayMode) this.pendingDisplayModes.set(sessionId, displayMode)
+
     // executionId 也必须先取出来：`panel.dispose()` 会触发 `onDidDispose` 把它删掉，
     // 编排会话刷新后就会退化成「整段历史」而不是该 execution 的视图。
     const executionId = this.sessionExecutionIds.get(sessionId)
@@ -1716,6 +1746,13 @@ export class ChatWebViewManager {
     if (draft !== undefined) {
       this.pendingDrafts.delete(sessionId)
       initData.draft = draft
+    }
+    // 显示模式：同样是「取出即删」，只在这一次重建的面板里还原（webview 侧
+    // `platform/storage.ts` 把它当作 getState 快照为空时的读取兜底）。
+    const displayMode = this.pendingDisplayModes.get(sessionId)
+    if (displayMode !== undefined) {
+      this.pendingDisplayModes.delete(sessionId)
+      initData.displayMode = displayMode
     }
     if (category) {
       initData.category = category

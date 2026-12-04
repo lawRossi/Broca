@@ -387,8 +387,10 @@ function clearSession(): void {
     box-shadow 0.15s ease,
     border-color 0.15s ease;
 }
-.broca-jobs__card:hover {
-  box-shadow: var(--broca-shadow-md);
+@media (hover: hover) {
+  .broca-jobs__card:hover {
+    box-shadow: var(--broca-shadow-md);
+  }
 }
 .broca-jobs__card.is-selected {
   border-color: var(--broca-color-primary);
@@ -430,8 +432,10 @@ function clearSession(): void {
   font-weight: 600;
   cursor: pointer;
 }
-.broca-jobs__name:hover {
-  color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-jobs__name:hover {
+    color: var(--broca-color-primary);
+  }
 }
 
 .broca-jobs__meta {

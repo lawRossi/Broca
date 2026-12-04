@@ -102,6 +102,14 @@ export interface TurnsSlice {
 }
 
 /**
+ * 简洁模式一页拉多少条 turn。
+ *
+ * 注意：后端默认模式会在这 `limit` 条之外**附加**内部子 agent 的 turn（不占配额），
+ * 所以响应里的 `turns.length` 可能大于本值 —— 翻页游标必须用后端返回的 `next_skip`。
+ */
+export const TURN_PAGE_SIZE = 5
+
+/**
  * 「进行中」的唯一判据：卡片上那个状态徽标（`TurnCard.simplifiedStatus`）用的是同一套
  * 规则 —— 只有 `completed` / `error` 是终态，其余（active / thinking / calling_tool）
  * 都算进行中。`isActive` 是实时归并的权威标记，但历史页签没有它的时候只靠 `status`。
@@ -561,7 +569,8 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
    */
   async function fetchTurnPage(id: string, executionId?: string): Promise<number> {
     const skip = turnHistorySkip.value
-    const params = { session_id: id, skip, limit: 5, execution_id: executionId }
+    const limit = TURN_PAGE_SIZE
+    const params = { session_id: id, skip, limit, execution_id: executionId }
     const response = await ctx.apiClient.call('getSessionTurns', params)
     // 切换会话后迟到的响应不能被合并进来（旧逻辑会把上一个会话的 turn 灌进新列表）。
     if (deps.sessionId() !== id) return -1
@@ -607,9 +616,16 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     const unique = new Map<string, TurnSummary>()
     for (const turn of [...incoming, ...existing]) unique.set(turn.turnId, turn)
     turnSummaries.value = [...unique.values()].sort(compareTurnOrder)
-    // 游标 = 本次请求的 skip + 服务端实际返回的行数（含被过滤掉的已撤销 turn），
-    // 不能累加 ref 当前值：并发/迟到的响应会让游标翻倍，跳过整页数据。
-    turnHistorySkip.value = skip + response.turns.length
+    // 游标只能按「消耗分页配额的行数」前进，用后端给的 `next_skip`：默认模式下内部
+    // 子 agent 的 turn 会附加在每页结果里但不占 limit 配额，若按 `response.turns.length`
+    // 前进，每个附加行都会多推进一格 → 每翻一页就整页跳过主 agent 的 turn
+    // （session_14b7783a31cb490b 曾出现 73 个主 agent turn 只翻出 15 个）。
+    // 旧后端没有 `next_skip` 时退回 `skip + limit`：offset 只作用在占配额的行上。
+    const nextSkip =
+      typeof response.next_skip === 'number' && Number.isFinite(response.next_skip) ? response.next_skip : skip + limit
+    // 游标必须单调前进：后端异常（如 next_skip <= skip 且本页无新增）会让「加载更多」
+    // 变成死循环点击，这里至少保证每次请求推进一格。
+    turnHistorySkip.value = Math.max(nextSkip, skip + (response.turns.length > 0 ? 1 : 0))
     hasMoreTurns.value = turnHistorySkip.value < response.total
     return incoming.reduce((count, turn) => (known.has(turn.turnId) ? count : count + 1), 0)
   }

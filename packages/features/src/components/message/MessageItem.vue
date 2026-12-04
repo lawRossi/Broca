@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useSlots } from 'vue'
 import type { Message, MessageFileRef } from '@broca/protocol'
-import { UiButton, UiTag, confirm } from '@broca/ui'
+import { UiButton, UiTag, confirm, isRealHover } from '@broca/ui'
 import type { DisplayMode } from '../../stores/preferences.ts'
 import {
   DEFAULT_TOOL_DISPLAY,
@@ -266,7 +266,7 @@ function toggleAllDiffLines(): void {
     :class="[`broca-message--${kind}`, { 'broca-message--concise': isConcise && !rendersLikeDetail }]"
     :data-message-kind="kind"
     :data-message-id="message.message_id"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
   >
     <header v-if="kind !== 'system'" class="broca-message__head">
@@ -508,11 +508,13 @@ function toggleAllDiffLines(): void {
   max-width: 100%;
   transition: border-color var(--broca-transition-fast);
 }
-/* Hover marks the row without stealing the per-kind left accent. */
-.broca-message:hover {
-  border-top-color: var(--broca-color-primary);
-  border-right-color: var(--broca-color-primary);
-  border-bottom-color: var(--broca-color-primary);
+@media (hover: hover) {
+  /* Hover marks the row without stealing the per-kind left accent. */
+  .broca-message:hover {
+    border-top-color: var(--broca-color-primary);
+    border-right-color: var(--broca-color-primary);
+    border-bottom-color: var(--broca-color-primary);
+  }
 }
 /* Per-kind accents mirror the turn card (user grey / agent blue / tool amber / error red). */
 .broca-message--user {
@@ -702,9 +704,20 @@ function toggleAllDiffLines(): void {
 .broca-message__actions--hover {
   opacity: 0;
 }
-.broca-message:hover .broca-message__actions--hover,
 .broca-message__actions--hover:focus-within {
   opacity: 1;
+}
+
+@media (hover: hover) {
+  .broca-message:hover .broca-message__actions--hover {
+    opacity: 1;
+  }
+}
+/* 触摸设备没有 hover：操作区不能继续躲在 hover 后面，否则手指永远点不到。 */
+@media (hover: none) {
+  .broca-message__actions--hover {
+    opacity: 1;
+  }
 }
 .broca-message__action-menu {
   display: flex;
@@ -779,8 +792,10 @@ function toggleAllDiffLines(): void {
   cursor: pointer;
   transition: background 0.2s ease;
 }
-.broca-message__file-card:hover {
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-message__file-card:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-message__file-icon {
   font-size: 1.4rem;

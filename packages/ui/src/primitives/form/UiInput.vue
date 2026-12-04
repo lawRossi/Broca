@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import type { Component } from 'vue'
 import { useControlState } from './context'
 import type { BrocaSize, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -117,7 +118,7 @@ defineExpose({ focus, blur })
   <div
     class="ui-input"
     :class="classes"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"
@@ -296,8 +297,10 @@ defineExpose({ focus, blur })
   align-items: center;
   justify-content: center;
 }
-.ui-input__password:hover {
-  color: var(--broca-color-fg);
+@media (hover: hover) {
+  .ui-input__password:hover {
+    color: var(--broca-color-fg);
+  }
 }
 .ui-input__prefix {
   color: var(--broca-color-fg-muted);

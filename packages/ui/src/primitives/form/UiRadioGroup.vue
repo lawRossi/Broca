@@ -2,6 +2,7 @@
 import { computed, provide, ref } from 'vue'
 import { nextId, radioGroupContextKey, useControlState, valueEquals } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -80,7 +81,7 @@ provide(radioGroupContextKey, { selected, disabled, name: resolvedName, isChecke
     :aria-required="required ? 'true' : undefined"
     :aria-describedby="describedBy"
     @keydown="onKeydown"
-    @mouseenter="hovered = true"
+    @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
     @focusin="focused = true"
     @focusout="focused = false"

@@ -308,7 +308,10 @@ function submit(): void {
               (suggestion) => (form.workspace = typeof suggestion === 'string' ? suggestion : String(suggestion.value))
             "
           />
-          <UiButton size="small" data-testid="create-session-browse" @click="pickerOpen = true">📁 浏览</UiButton>
+          <UiButton size="small" data-testid="create-session-browse" @click="pickerOpen = true">
+            <span class="broca-create-session__browse-icon" aria-hidden="true">📁</span>
+            <span>浏览</span>
+          </UiButton>
         </div>
         <span class="broca-create-session__hint">如果不指定，系统将自动创建临时目录作为工作空间</span>
       </div>
@@ -327,6 +330,7 @@ function submit(): void {
       v-model:visible="pickerOpen"
       :initial-path="form.workspace || homeDirectory"
       :api-client="apiClient"
+      :mobile="mobile"
       @select="onWorkspacePicked"
     />
   </UiDialog>
@@ -414,5 +418,31 @@ function submit(): void {
 }
 .broca-create-session__workspace :deep(.ui-button) {
   flex: 0 0 auto;
+}
+.broca-create-session__browse-icon {
+  font-size: var(--broca-text-base);
+  line-height: 1;
+}
+/* 窄屏（= Web 端 `mobile` 全屏弹窗 / 手机 webview）：small 尺寸是为鼠标设计的
+ * 28px 高、12px 字，「浏览」按钮和工作目录输入框都点不中（回归）。统一抬到
+ * 触摸目标高度，图标也跟着放大，否则按钮和右侧输入框高度不齐、看着像坏掉。 */
+@media (max-width: 640px) {
+  .broca-create-session :deep(.ui-input__control),
+  .broca-create-session :deep(.ui-select__control),
+  .broca-create-session :deep(.ui-autocomplete__control),
+  .broca-create-session :deep(.ui-button) {
+    min-height: var(--broca-touch-min);
+  }
+  .broca-create-session :deep(.ui-select__control),
+  .broca-create-session :deep(.ui-autocomplete__control) {
+    font-size: var(--broca-text-base);
+  }
+  .broca-create-session :deep(.ui-button) {
+    padding-inline: var(--broca-space-3);
+    font-size: var(--broca-text-sm);
+  }
+  .broca-create-session__browse-icon {
+    font-size: var(--broca-text-lg);
+  }
 }
 </style>

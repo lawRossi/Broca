@@ -316,9 +316,11 @@ function remove(): void {
     border-color var(--broca-transition-fast),
     box-shadow var(--broca-transition-fast);
 }
-.broca-session-card:hover {
-  border-color: var(--broca-color-primary-strong);
-  box-shadow: var(--broca-shadow-sm);
+@media (hover: hover) {
+  .broca-session-card:hover {
+    border-color: var(--broca-color-primary-strong);
+    box-shadow: var(--broca-shadow-sm);
+  }
 }
 .broca-session-card__head {
   display: flex;
@@ -340,8 +342,10 @@ function remove(): void {
   cursor: pointer;
   transition: color var(--broca-transition-fast);
 }
-.broca-session-card__edit:hover {
-  color: var(--broca-color-primary-strong);
+@media (hover: hover) {
+  .broca-session-card__edit:hover {
+    color: var(--broca-color-primary-strong);
+  }
 }
 .broca-session-card__edit-action {
   display: inline-flex;
@@ -365,8 +369,10 @@ function remove(): void {
   border-color: var(--broca-color-success);
   color: var(--broca-color-success);
 }
-.broca-session-card__edit-action:hover {
-  filter: brightness(0.95);
+@media (hover: hover) {
+  .broca-session-card__edit-action:hover {
+    filter: brightness(0.95);
+  }
 }
 .broca-session-card__title-input {
   flex: 1 1 auto;
@@ -397,9 +403,11 @@ function remove(): void {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.broca-session-card__title:hover {
-  color: var(--broca-color-primary-strong);
-  text-decoration: underline;
+@media (hover: hover) {
+  .broca-session-card__title:hover {
+    color: var(--broca-color-primary-strong);
+    text-decoration: underline;
+  }
 }
 .broca-session-card__workspace {
   display: flex;

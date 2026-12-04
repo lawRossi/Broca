@@ -416,11 +416,12 @@ function openCrewPanel(): void {
  * 新开一个，于是 socket 订阅、历史、runner 轮询、权限对话框全部按首屏流程重来 ——
  * 这才是真的「整页刷新」（只重拉消息治不了「实时通道卡住」这类问题）。
  *
- * 面板重建会带走 webview 的本地状态，所以草稿随消息上行：宿主把它注入新面板的
- * `init-data.draft`，本文件顶部再回填到 `chat.input`。
+ * 面板重建会带走 webview 的本地状态，所以草稿**和当前显示模式**随消息上行：宿主把它们
+ * 注入新面板的 `init-data`，本文件顶部再回填到 `chat.input`；显示模式由
+ * `platform/storage.ts` 当作 `getState` 快照为空时的读取兜底。
  */
 function refreshPage(): void {
-  void getMessenger().call('refreshChat', { draft: chat.input })
+  void getMessenger().call('refreshChat', { draft: chat.input, displayMode: chat.displayMode })
 }
 </script>
 

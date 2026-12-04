@@ -58,8 +58,10 @@ const panelStyle = computed(() => {
     style.transform = `translate(${offset.value.x}px, ${offset.value.y}px)`
   }
   if (props.fullscreen) {
+    // 高度/最大高度交给 CSS（`.ui-dialog--fullscreen` 用 `100%` + `100dvh`）：内联
+    // `100vh` 会盖掉动态视口高度，移动端地址栏存在时整窗弹窗比可见区域高一截，
+    // footer 的按钮被推到屏幕外（既看不到，也没溢出到能滚动）。
     style.top = '0'
-    style.maxHeight = '100vh'
   } else if (props.alignCenter) {
     style.top = 'auto'
     style.maxHeight = 'calc(100vh - 2 * var(--broca-space-8))'
@@ -151,6 +153,7 @@ function onBackdrop(): void {
     :class="{
       'ui-dialog-overlay--passive': !modal,
       'ui-dialog-overlay--center': alignCenter,
+      'ui-dialog-overlay--fullscreen': fullscreen,
     }"
     @mousedown.self="onBackdrop"
     @keydown="onKeydown"
@@ -183,6 +186,8 @@ function onBackdrop(): void {
   display: flex;
   align-items: flex-start;
   justify-content: center;
+  /* `100dvh` 可能比初始包含块更高（移动端地址栏收起），裁掉溢出避免多出一条滚动缝。 */
+  overflow: hidden;
   background: var(--broca-color-overlay);
   z-index: 1000;
 }
@@ -211,7 +216,15 @@ function onBackdrop(): void {
   box-shadow: var(--broca-shadow-lg);
 }
 .ui-dialog--fullscreen {
-  height: 100vh;
+  /* 贴合**可视**视口，而不是「工具栏收起后」的大视口：iOS Safari / Chrome Android
+   * 的 `100vh` 比当前可见区域高一截（地址栏 + 工具栏），整窗弹窗会被撑出屏幕，
+   * footer 里的「创建」按钮随之落到屏幕外 —— 用户既看不到按钮，正文也没溢出到
+   * 可以滚动（回归：移动端创建会话弹窗看不到创建按钮、也滚不动）。
+   * `100dvh` 跟随地址栏收放；不支持的宿主回退 `100%`（= overlay 的包含块）。 */
+  height: 100%;
+  height: 100dvh;
+  max-height: 100%;
+  max-height: 100dvh;
   border-radius: 0;
 }
 .ui-dialog__header {
@@ -244,10 +257,16 @@ function onBackdrop(): void {
   font-size: var(--broca-text-xl);
   cursor: pointer;
 }
-.ui-dialog__close:hover,
 .ui-dialog__close:focus-visible {
   color: var(--broca-color-fg);
   outline: var(--broca-focus-ring);
+}
+
+@media (hover: hover) {
+  .ui-dialog__close:hover {
+    color: var(--broca-color-fg);
+    outline: var(--broca-focus-ring);
+  }
 }
 .ui-dialog__body {
   padding: var(--broca-space-4);
@@ -269,6 +288,11 @@ function onBackdrop(): void {
 @media (max-width: 640px) {
   .ui-overlay {
     padding: 8px;
+  }
+  /* 整窗弹窗自己铺满视口：上面那 8px 的贴边留白会把它顶出屏幕 16px，底部按钮
+   * （「创建」「确定」）又被裁掉一截 —— 全屏契约下不要留白。 */
+  .ui-dialog-overlay--fullscreen {
+    padding: 0;
   }
   .ui-dialog:not(.ui-dialog--fullscreen) {
     width: calc(100vw - 16px) !important;
@@ -301,6 +325,8 @@ function onBackdrop(): void {
   .ui-dialog__footer {
     flex-wrap: wrap;
     padding: 8px 12px;
+    /* iPhone 底部 home indicator / 手势条：主按钮不能压在安全区外沿上点不到。 */
+    padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
   }
 }
 </style>

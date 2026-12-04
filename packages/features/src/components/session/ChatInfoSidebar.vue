@@ -340,9 +340,11 @@ onUnmounted(stopPolling)
   border-radius: 3px;
   line-height: 1;
 }
-.broca-chat-info__refresh:hover {
-  background: var(--broca-color-surface);
-  color: var(--broca-color-fg);
+@media (hover: hover) {
+  .broca-chat-info__refresh:hover {
+    background: var(--broca-color-surface);
+    color: var(--broca-color-fg);
+  }
 }
 .broca-chat-info__refresh:disabled {
   opacity: 0.5;
@@ -412,9 +414,11 @@ onUnmounted(stopPolling)
   opacity: 0.6;
   transition: opacity 0.15s;
 }
-.broca-chat-info__copy:hover {
-  opacity: 1;
-  background: var(--broca-color-surface-raised);
+@media (hover: hover) {
+  .broca-chat-info__copy:hover {
+    opacity: 1;
+    background: var(--broca-color-surface-raised);
+  }
 }
 .broca-chat-info__copy.is-copied {
   opacity: 1;
@@ -439,9 +443,11 @@ onUnmounted(stopPolling)
   cursor: pointer;
   transition: background 0.15s;
 }
-.broca-chat-info__nav:hover {
-  background: var(--broca-color-surface-raised);
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-chat-info__nav:hover {
+    background: var(--broca-color-surface-raised);
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-chat-info__badge {
   margin-left: auto;
@@ -508,15 +514,19 @@ onUnmounted(stopPolling)
   color: var(--broca-color-danger);
   border: 1px solid rgba(239, 68, 68, 0.3);
 }
-.broca-chat-info__action-btn.is-danger:hover {
-  background: rgba(239, 68, 68, 0.25);
+@media (hover: hover) {
+  .broca-chat-info__action-btn.is-danger:hover {
+    background: rgba(239, 68, 68, 0.25);
+  }
 }
 .broca-chat-info__action-btn.is-primary {
   background: var(--broca-color-primary);
   color: #fff;
 }
-.broca-chat-info__action-btn.is-primary:hover {
-  filter: brightness(0.95);
+@media (hover: hover) {
+  .broca-chat-info__action-btn.is-primary:hover {
+    filter: brightness(0.95);
+  }
 }
 
 /* Message statistics 面板已迁入 `@broca/ext-message-stats`（样式随之迁走）。 */

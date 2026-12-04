@@ -43,10 +43,16 @@ function activate(): void {
   text-align: left;
   cursor: pointer;
 }
-.ui-dropdown-item:hover,
 .ui-dropdown-item:focus-visible {
   background: var(--broca-color-primary-soft);
   outline: var(--broca-focus-ring);
+}
+
+@media (hover: hover) {
+  .ui-dropdown-item:hover {
+    background: var(--broca-color-primary-soft);
+    outline: var(--broca-focus-ring);
+  }
 }
 .ui-dropdown-item[disabled] {
   opacity: 0.5;

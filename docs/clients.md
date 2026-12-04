@@ -35,6 +35,16 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
   那一轮」推断（区间覆盖优先，其次刚结束的那一轮），因此不会出现「错误显示在本轮卡片上方」
   的错觉；归属不到任何卡片（早于所有轮次）才排到时间线最前面。
 - **明细模式**：逐条消息平铺（含工具调用与结果），turn 卡片不再重复渲染。
+- **模式偏好的持久化（两端不同）**：都写 `broca_display_mode` + per-session 旧键
+  `broca_display_mode_<sid>`（C14 双写）。Web 落在 `localStorage`，刷新/重开浏览器都还在；
+  VS Code 落在 webview 的 `getState()` 快照，而**快照是 per-panel 的**（随面板销毁）。
+  因此「顶栏 🔄 刷新页面」（宿主销毁旧面板 + 同一列新开一个）会把当前模式随 `refreshChat`
+  一起上行、由宿主注入新面板的 `init-data.displayMode`，webview 侧
+  （`broca-vscode/src/webview/src/platform/storage.ts::displayModeSeed`）拿它给 per-session
+  键做读取兜底 —— 否则详细模式点一下 🔄 就掉回默认的「简洁」。
+  仍**未覆盖**：抽屉里切到另一个会话（新面板，回到默认）、Reload Window。要覆盖这两条得把
+  模式落到宿主 `globalState`，当前刻意没做（见 `broca-vscode/src/extension/config.ts:17`
+  记录的主题方案可作参考）。
 
 ### 对话页截图（快捷键）
 

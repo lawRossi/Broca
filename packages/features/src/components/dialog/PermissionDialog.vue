@@ -192,9 +192,11 @@ function respond(granted: boolean, sessionAction?: string): void {
     background var(--broca-transition-fast),
     border-color var(--broca-transition-fast);
 }
-.broca-permission__choice:hover {
-  background: var(--broca-color-primary-soft);
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-permission__choice:hover {
+    background: var(--broca-color-primary-soft);
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-permission__choice:active {
   background: var(--broca-color-primary-soft);
@@ -216,8 +218,10 @@ function respond(granted: boolean, sessionAction?: string): void {
   opacity: 0.6;
   line-height: 1.3;
 }
-.broca-permission__choice:hover .broca-permission__choice-desc {
-  opacity: 0.8;
+@media (hover: hover) {
+  .broca-permission__choice:hover .broca-permission__choice-desc {
+    opacity: 0.8;
+  }
 }
 .broca-permission__actions {
   display: flex;
@@ -239,9 +243,11 @@ function respond(granted: boolean, sessionAction?: string): void {
     background var(--broca-transition-fast),
     border-color var(--broca-transition-fast);
 }
-.broca-permission__action:hover {
-  background: var(--broca-color-primary-soft);
-  border-color: var(--broca-color-primary);
+@media (hover: hover) {
+  .broca-permission__action:hover {
+    background: var(--broca-color-primary-soft);
+    border-color: var(--broca-color-primary);
+  }
 }
 .broca-permission__action:focus-visible {
   outline: var(--broca-focus-ring);

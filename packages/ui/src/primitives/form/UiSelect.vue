@@ -3,6 +3,7 @@ import { computed, ref, useSlots, watch } from 'vue'
 import type { OptionData } from './context'
 import { extractOptions, nextId, normalizeOption, useControlState, valueEquals } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -217,12 +218,17 @@ function onKeydown(event: KeyboardEvent) {
 function focus() {
   inputEl.value?.focus()
 }
+/** 触摸端没有 hover：别把「键盘光标」粘在手指点过的那一行上（列表常开时尤其明显）。 */
+function onOptionHover(index: number, event: Event): void {
+  if (isRealHover(event)) activeIndex.value = index
+}
+
 defineExpose({ focus })
 </script>
 
 <template>
   <div class="ui-select" :class="classes" :aria-busy="loading ? 'true' : undefined">
-    <div class="ui-select__control" @mouseenter="hovered = true" @mouseleave="hovered = false">
+    <div class="ui-select__control" @mouseenter="hovered = isRealHover($event)" @mouseleave="hovered = false">
       <div class="ui-select__values" @click="openList">
         <span v-for="tag in tags" :key="String(tag.value)" class="ui-select__tag">
           <span class="ui-select__tag-label">{{ tag.label }}</span>
@@ -306,7 +312,7 @@ defineExpose({ focus })
         role="option"
         :aria-selected="selectedValues.some((v) => valueEquals(v, option.value)) ? 'true' : 'false'"
         :aria-disabled="option.disabled ? 'true' : undefined"
-        @mouseenter="activeIndex = index"
+        @mouseenter="onOptionHover(index, $event)"
         @mousedown.prevent
         @click="select(option)"
       >
@@ -422,8 +428,10 @@ defineExpose({ focus })
   line-height: 1;
   opacity: 0.7;
 }
-.ui-select__tag-remove:hover {
-  opacity: 1;
+@media (hover: hover) {
+  .ui-select__tag-remove:hover {
+    opacity: 1;
+  }
 }
 .ui-select__input::placeholder {
   color: var(--broca-color-fg-muted);
@@ -474,9 +482,14 @@ defineExpose({ focus })
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ui-select__option--active,
-.ui-select__option:hover {
+.ui-select__option--active {
   background: var(--broca-color-surface-raised);
+}
+
+@media (hover: hover) {
+  .ui-select__option:hover {
+    background: var(--broca-color-surface-raised);
+  }
 }
 .ui-select__option--selected {
   color: var(--broca-color-primary-strong);

@@ -2,6 +2,7 @@
 import { computed, inject, ref } from 'vue'
 import { nextId, radioGroupContextKey, useControlState } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -54,7 +55,7 @@ function activate() {
 </script>
 
 <template>
-  <label class="ui-radio" :class="classes" @mouseenter="hovered = true" @mouseleave="hovered = false">
+  <label class="ui-radio" :class="classes" @mouseenter="hovered = isRealHover($event)" @mouseleave="hovered = false">
     <input
       class="ui-radio__native"
       type="radio"

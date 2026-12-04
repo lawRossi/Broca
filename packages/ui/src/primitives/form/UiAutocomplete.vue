@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { nextId, useControlState, valueEquals } from './context'
 import type { AutocompleteItem, BrocaSize, BrocaValue, ErrorState } from './context'
+import { isRealHover } from '../hover.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -149,11 +150,21 @@ function focus() {
 function isActive(item: NormalizedSuggestion) {
   return activeIndex.value >= 0 && valueEquals(filtered.value[activeIndex.value]?.value, item.value)
 }
+/** 触摸端没有 hover：别把「键盘光标」粘在手指点过的那一行上（列表常开时尤其明显）。 */
+function onOptionHover(index: number, event: Event): void {
+  if (isRealHover(event)) activeIndex.value = index
+}
+
 defineExpose({ focus })
 </script>
 
 <template>
-  <div class="ui-autocomplete" :class="classes" @mouseenter="hovered = true" @mouseleave="hovered = false">
+  <div
+    class="ui-autocomplete"
+    :class="classes"
+    @mouseenter="hovered = isRealHover($event)"
+    @mouseleave="hovered = false"
+  >
     <div class="ui-autocomplete__control">
       <input
         :id="controlId"
@@ -201,7 +212,7 @@ defineExpose({ focus })
         :aria-selected="isActive(item) ? 'true' : 'false'"
         @mousedown.prevent
         @click="select(item)"
-        @mouseenter="activeIndex = index"
+        @mouseenter="onOptionHover(index, $event)"
       >
         <slot name="default" :item="item.raw" :index="index">{{ item.label }}</slot>
       </li>

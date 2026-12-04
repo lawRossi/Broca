@@ -44,6 +44,12 @@ export { useTaskStore } from './stores/task'
 export { useUserStore } from './stores/user'
 export { useSettingsStore } from './stores/settings'
 export type { DisplayMode } from './stores/preferences'
+/**
+ * C14 显示模式的键**必须**从这里导出：VS Code webview 的存储层要在面板重建后
+ * 用 per-session 旧键做读取兜底（`broca-vscode/src/webview/src/platform/storage.ts`），
+ * 键名写第二份就会在改键时静默失配（兜底读不到 → 又回到「刷新变简洁」）。
+ */
+export { DISPLAY_MODE_KEY, displayModeLegacyKey } from './stores/preferences'
 export {
   LAST_SESSION_KEY,
   clearLastSessionId,
