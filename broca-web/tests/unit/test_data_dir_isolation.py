@@ -125,18 +125,35 @@ class TestResolveBrocaConfigPath:
         resolved = resolve_broca_config_path(str(DEV_CONFIG))
         assert resolved == DEV_CONFIG.resolve()
 
-    def test_empty_returns_none(self):
+    def test_blank_falls_back_to_default_discovery_chain(self):
+        """空 / 纯空白 = 未提供 → 走默认发现链（与 `broca.configs.resolve_configs_path` 同语义）。
+
+        历史上这里断言 `is None`（本文件写于 441af4a，早于统一解析器）；de7dc89 把
+        broca-web 的路径解析委托给 `resolve_configs_path()` 之后，「空值走发现链」成为
+        文档化行为，旧断言就变成对已废弃实现的钉死。
+        """
+        from broca.configs import resolve_configs_path
+
+        assert resolve_broca_config_path("") == resolve_configs_path("")
+        assert resolve_broca_config_path("   ") == resolve_configs_path("   ")
+        assert resolve_broca_config_path(None) == resolve_configs_path(None)
+
+    def test_none_only_when_discovery_chain_is_empty(self, monkeypatch):
+        """发现链整个为空时才返回 None —— 这是唯一能拿到 None 的情形。"""
+        monkeypatch.setattr("broca.configs._default_search_paths", lambda: ())
         assert resolve_broca_config_path("") is None
-        assert resolve_broca_config_path("   ") is None
         assert resolve_broca_config_path(None) is None
 
     def test_settings_property_uses_resolver(self):
         s = Settings(broca_config="./configs.dev.json")
         assert s.broca_config_path == (BACKEND_DIR / "configs.dev.json").resolve()
 
-    def test_settings_property_none_when_unset(self):
+    def test_settings_property_unset_falls_back_to_discovery_chain(self):
+        """未设置时不返回 None，而是走发现链（否则扩展配置目录会另起一套回退）。"""
+        from broca.configs import resolve_configs_path
+
         s = Settings(broca_config="")
-        assert s.broca_config_path is None
+        assert s.broca_config_path == resolve_configs_path("")
 
 
 # ---------------------------------------------------------------------------

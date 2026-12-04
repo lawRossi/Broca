@@ -377,6 +377,7 @@ const { removeSession } = useSessionDeletion({
           :session-id="chatStore.sessionId"
           :agent-id="shell.agentConfigId"
           :agent-name="shell.agentConfigName"
+          :workspace="shell.agentConfigWorkspace"
           @update:visible="agentConfigVisible = $event"
           :save-handler="shell.saveAgentConfig"
         />

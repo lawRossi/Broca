@@ -1,11 +1,18 @@
 #!/usr/bin/env node
-// 一条命令跑完「后端核心 + 所有扩展后端」的 pytest。
+// 一条命令跑完「后端核心 + 核心兼容套件 + 所有扩展后端」的 pytest。
 //
 // 为什么需要它：Phase 4 起有功能专属的后端路由住在 `extensions/<id>/backend/`，
 // 而它们的测试在 `extensions/<id>/backend/tests/`。`broca-web/backend` 的 pytest
 // 只收 `tests/`，所以 `poetry run pytest` 会**安静地**漏掉这些套件 —— 那种「全绿
 // 但从未运行」是最坏的绿灯。这里对每个存在的扩展测试目录各跑一次，并把每个套件
 // 的计数单独打印出来，让「真的被收集」肉眼可查。
+//
+// 另一片同类的「幽灵绿灯」：`broca-web/tests/`（unit + integration，344 个用例）。
+// 它既不在 `broca-web/backend/tests`（cwd=BACKEND 时收不到），也不能和后者在同一个
+// pytest 进程里跑 —— 两棵树都是名为 `tests` 的包，一起收集会撞
+// `ModuleNotFoundError: No module named 'tests.conftest'`。于是它长期只被人手动
+// `pytest broca-web/tests` 跑过，直到 8 个红灯里躺着唯一能发现「dev 实例读写生产
+// 数据目录」的守卫（`test_data_dir_isolation.py`）。这里给它单独一个套件（cwd=仓库根）。
 //
 // 环境：扩展测试靠自己的 conftest 前置 `broca-web/backend` 到 sys.path 才能
 // `import app.*`；这里再显式传一次 PYTHONPATH，保证 conftest 之前的收集阶段
@@ -64,6 +71,14 @@ function extensionTestSuites() {
 
 const suites = [
   { label: 'core: broca-web/backend/tests', cwd: BACKEND, pytestArgs: [], extraEnv: {} },
+  // 与上一条**必须分开跑**（两棵 `tests` 包命名冲突，见文件头）。cwd 用仓库根：
+  // 该套件的 conftest 自己把 `broca-web/backend` 前置到 sys.path。
+  {
+    label: 'core: broca-web/tests (unit + integration)',
+    cwd: ROOT,
+    pytestArgs: ['broca-web/tests'],
+    extraEnv: {},
+  },
   ...extensionTestSuites().map((backendDir) => ({
     label: `extension: ${path.relative(EXTENSIONS, backendDir).replace(/[\\/]backend$/, '')}/backend/tests`,
     cwd: backendDir,

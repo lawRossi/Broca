@@ -60,6 +60,7 @@ broca = "broca.cli.main:main"
 markers = [
     "perf: performance tests (skipped by default, run with --run-perf)",
     "integration: integration tests requiring real services",
+    "slow: 端到端验收用例（真子进程 / 真端口，需要几秒启动时间；默认仍然执行）",
 ]
 addopts = "-m 'not perf'"
 # 确保本地源码 broca/ 包优先于 PYTHONPATH 中可能存在的已安装副本

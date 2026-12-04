@@ -126,6 +126,15 @@ export function createExtensionSettingsState(options: CreateExtensionSettingsSta
       summaries.value = snapshot
       throw error
     }
+    if (result?.error) {
+      // The PUT succeeded but the backend failed to mount/unmount: the persisted flag and the
+      // live routes disagree, so the switch must not stay where the user put it. Roll back the
+      // same two things the `catch` branch rolls back, and say why (this is the only place the
+      // reason ever reaches the user).
+      options.platform.feedback.error(result.error)
+      await options.host.setEnabled(extensionId, !enabled)
+      summaries.value = snapshot
+    }
     return result
   }
 

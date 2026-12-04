@@ -562,6 +562,34 @@ class TestGeneralConfigAPI:
         assert json.loads(backup_file.read_text(encoding="utf-8")) == original
 
     @pytest.mark.asyncio
+    async def test_put_general_config_empty_rejected(
+        self, async_client: AsyncClient, auth_headers: dict, tmp_path, monkeypatch
+    ):
+        """PUT `{"config": {}}` 必须 400 且不动文件。
+
+        回归背景：settings 页面的一次半初始化保存把 `backend/configs.dev.json`
+        清成了 `{}`（并在旁边留下 `configs.dev.json.bak`）。空配置不会报错，
+        只会让所有路径字段回落默认值 —— dev 实例的 database_dir 变成 None，
+        运行时回退到 `~/.broca/data` 的生产库，重新踩回「dev 读写生产数据」的坑，
+        而且只在启动日志里有一条 warning。空配置本身没有任何正当用途。
+        """
+        config_file = tmp_path / "configs.json"
+        original = json.dumps(self.VALID_CONFIG)
+        config_file.write_text(original, encoding="utf-8")
+        monkeypatch.setattr("app.api.config.GENERAL_CONFIG_PATH", config_file)
+
+        response = await async_client.put(
+            "/api/config/general",
+            json={"config": {}},
+            headers=auth_headers,
+        )
+
+        assert response.status_code == 400
+        assert "must not be empty" in response.json().get("msg", "")
+        assert config_file.read_text(encoding="utf-8") == original
+        assert not (tmp_path / "configs.json.bak").exists()
+
+    @pytest.mark.asyncio
     async def test_put_general_config_unknown_field_rejected(
         self, async_client: AsyncClient, auth_headers: dict, tmp_path, monkeypatch
     ):
@@ -898,24 +926,57 @@ class TestGeneralConfigAPI:
         assert not missing_exec, f"ExecutionConfig 字段未加入后端 execution 白名单：{sorted(missing_exec)}"
 
     @pytest.mark.asyncio
-    async def test_put_general_config_unknown_asr_field_rejected(
+    async def test_put_general_config_deprecated_asr_key_ignored(
         self, async_client: AsyncClient, auth_headers: dict, tmp_path, monkeypatch
     ):
-        """PUT with an unknown asr field must return 400 (rather than silently drop)."""
+        """已废弃的 `asr` 键：**认识但丢弃**（不再 400），其余字段照常写回。
+
+        历史：本用例原先断言「未知 asr 子字段必须 400」。asr 参数迁到
+        `extensions/voice-input` 之后，后端刻意改成「认识但丢弃」—— 旧版前端保存
+        设置时仍会带上这些键，直接 400 会让升级顺序变成有讲究的事
+        （见 `app/api/deprecated_general_keys.py`）。所以契约变了：asr 被静默丢弃，
+        400 只留给**真正的**未知字段。
+        """
         config_file = tmp_path / "configs.json"
-        original = json.dumps(self.VALID_CONFIG)
-        config_file.write_text(original, encoding="utf-8")
+        config_file.write_text(json.dumps(self.VALID_CONFIG), encoding="utf-8")
         monkeypatch.setattr("app.api.config.GENERAL_CONFIG_PATH", config_file)
 
-        payload = {"asr": {"model_name": "foo", "bogus_asr": 1}}
+        payload = {"asr": {"model_name": "foo", "bogus_asr": 1}, "database_dir": "/new/data"}
         response = await async_client.put(
             "/api/config/general",
             json={"config": payload},
             headers=auth_headers,
         )
 
+        assert response.status_code == 200
+        saved = json.loads(config_file.read_text(encoding="utf-8"))
+        assert saved == {"database_dir": "/new/data"}
+        assert "asr" not in saved
+
+    @pytest.mark.asyncio
+    async def test_put_general_config_only_deprecated_keys_rejected(
+        self, async_client: AsyncClient, auth_headers: dict, tmp_path, monkeypatch
+    ):
+        """只剩废弃键的请求 ≠ 空配置：400 且不动文件。
+
+        这是真实事故的形态：旧版前端整表保存时只带 `asr`，剥掉废弃键后变成 `{}`，
+        于是 `<configs.json>` 被原子写成 `{}`（旁边留一份 `.bak`），所有路径字段回落
+        默认值 —— dev 实例的 database_dir 变成 None，运行时回退到 `~/.broca/data`
+        生产库。静默成功比报错危险得多。
+        """
+        config_file = tmp_path / "configs.json"
+        original = json.dumps(self.VALID_CONFIG)
+        config_file.write_text(original, encoding="utf-8")
+        monkeypatch.setattr("app.api.config.GENERAL_CONFIG_PATH", config_file)
+
+        response = await async_client.put(
+            "/api/config/general",
+            json={"config": {"asr": {"model_name": "foo"}}},
+            headers=auth_headers,
+        )
+
         assert response.status_code == 400
-        assert "bogus_asr" in response.json().get("msg", "")
+        assert "must not be empty" in response.json().get("msg", "")
         assert config_file.read_text(encoding="utf-8") == original
 
     @pytest.mark.asyncio

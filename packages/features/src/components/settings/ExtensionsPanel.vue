@@ -75,8 +75,8 @@ function missingCapabilityNames(row: ExtensionSettingsRow): string {
     <header class="extensions-panel__header">
       <div>
         <h2 class="extensions-panel__title">扩展</h2>
-        <p class="extensions-panel__hint">
-          关闭某个扩展后，它贡献的入口与页面会立即消失；刷新后仍保持关闭。后端路由需重启服务生效。
+        <p class="extensions-panel__hint" data-testid="extensions-hint">
+          关闭某个扩展后，它贡献的入口与页面会立即消失；带后端的扩展，其 /api 路由同时失效 —— 无需重启服务。
         </p>
       </div>
       <UiButton size="small" :disabled="props.busy" data-testid="extensions-reload" @click="emit('reload')">

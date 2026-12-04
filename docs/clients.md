@@ -79,7 +79,7 @@ Web 与 VS Code 的语音输入由**内置扩展 `extensions/voice-input` 提供
 | 环境变量 | **ASR 的 `BROCA_ASR_*` 通道已移除**，也没有 `configs.json` 的 `asr` 分组 —— 调参只认上面那份 JSON |
 | REST 状态 | `GET /api/voice-input/status` |
 | 音频通道 | `WS /api/asr/stream`（上行 16-bit LE PCM，下行 `status`/`partial`/`final`/`error`） |
-| 停用 | 设置 → 扩展关掉「语音输入」：**前端立刻生效，无需刷新页面**（撤销组件 token）；`WS /api/asr/stream` 与 `/api/voice-input/status` 需要重启后端才消失（路由在启动时装配） |
+| 停用 | 设置 → 扩展关掉「语音输入」：**前端立刻生效，无需刷新页面**（撤销组件 token）；`WS /api/asr/stream` 与 `/api/voice-input/status` **同时立刻 404**（后端运行期摘除路由，无需重启） |
 | 依赖 | 识别引擎 `sherpa-onnx` 是后端**主依赖**（随 `broca-web/backend` 一起装）；模型文件路径由配置的 `model_dir` 决定 |
 
 排障与验收命令（含真实麦克风演示步骤）见 `extensions/voice-input/README.md`。

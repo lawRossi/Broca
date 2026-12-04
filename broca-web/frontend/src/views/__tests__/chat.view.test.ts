@@ -351,6 +351,9 @@ vi.mock('@broca/features', async () => {
         get agentConfigName() {
           return agentConfigName.value
         },
+        get agentConfigWorkspace() {
+          return ''
+        },
         openAgentConfig: (agentId: string) => {
           agentConfigId.value = agentId
           agentConfigVisible.value = true

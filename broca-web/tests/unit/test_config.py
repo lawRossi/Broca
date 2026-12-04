@@ -17,13 +17,37 @@ class TestSettings:
     """Test the Settings model."""
 
     def test_default_values(self):
-        """Default values should be set correctly."""
+        """Default values should be set correctly.
+
+        `port` / `socketio_port` 是**可派生**字段：`.env` 没显式设置时会从 configs.json
+        的 `api_server_url` / `socket_server_url` 里取端口
+        （`Settings._derive_ports_from_configs_json`）。本文件的 conftest 把
+        `broca.configs.get_configs` 换成了假配置（api=19001 / socket=16666），所以
+        `Settings()` 必然被派生成那两个端口 —— 这里断言的是**代码里的硬编码默认值**，
+        派生优先级由 `test_ports_derived_from_configs_json` 覆盖。
+        """
         s = Settings()
         assert s.database_type == "sqlite"
         assert s.host == "0.0.0.0"
-        assert s.port == 9001
+        assert Settings.model_fields["port"].default == 9001
+        assert Settings.model_fields["socketio_port"].default == 6666
         assert s.jwt_algorithm == "HS256"
         assert s.jwt_expire_minutes == 2880
+
+    def test_ports_derived_from_configs_json(self, monkeypatch):
+        """`.env` 未显式给端口时，端口从 configs.json 的 URL 派生。"""
+        from types import SimpleNamespace
+
+        monkeypatch.setattr(
+            "broca.configs.get_configs",
+            lambda *a, **k: SimpleNamespace(
+                api_server_url="http://localhost:8123",
+                socket_server_url="http://localhost:8124",
+            ),
+        )
+        s = Settings()
+        assert s.port == 8123
+        assert s.socketio_port == 8124
 
     def test_sqlite_async_url(self):
         """async_database_url for sqlite should use aiosqlite."""

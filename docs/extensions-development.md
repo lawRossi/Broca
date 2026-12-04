@@ -73,7 +73,7 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 | 扩展什么 | **产品功能**：聊天页入口、弹窗、整页、后端路由 | **Broca 核心组件**：LLM 客户端、工具执行器、通信器、上下文压缩器等 22 个 ABC |
 | 装配方式 | `@broca/features` 的 `ExtensionHost`（前端）+ `app/extensions/host.py`（后端） | `broca.components.ComponentRegistry`（entry point + `.broca/components.json` override） |
 | 语言/运行时 | TypeScript（Vue）+ Python FastAPI router | 纯 Python（ABC 子类） |
-| 生效方式 | 前端刷新即生效；后端需重启 | 需重启进程 |
+| 生效方式 | 前端刷新即生效；后端**运行期装卸**（`PUT` 启用即挂、停用即摘，无需重启） | 需重启进程 |
 | 文档 | 本文件 | [插件开发指南](plugin-development-guide.md) |
 
 ## 2. `extension.json` 字段表
@@ -302,7 +302,7 @@ async def shutdown() -> None:  # 可选
 | `ws_router` | 可选，`APIRouter` 实例。**固定挂 `/api`、不吃 `backend.prefix`、不带 `verify_token`** —— 见下面「ws_router」。 |
 | `startup()` / `shutdown()` | 可选、可同步可异步；异常只影响该扩展（记 warning，其余照常）。`startup()` **不要阻塞、不要抛**。 |
 | 发现根目录 | 显式 `BROCA_EXTENSIONS_DIR` 优先；否则 dev 仓库 `<repo>/extensions`（以 `pnpm-workspace.yaml` 为标记）、生产 `<broca_home>/web/extensions`。启动日志会打印实际用的目录与状态文件路径。 |
-| 停用生效 | **路由只在启动时装配** → 停用/启用都要重启后端。`PUT /api/extensions/{id}` 的响应因此固定带 `restartRequired: true`。 |
+| 停用生效 | **运行期装卸**：启用即挂、停用即摘，同一个 `FastAPI` 实例上下一次请求就 404 / 200，无需重启后端。`PUT /api/extensions/{id}` 的响应恒带 `restartRequired: false`；装载失败时 `applied: false` + `error` 说明原因（状态文件不回滚，与启动期「已启用但 import 失败」同语义）。**前提：单进程后端** —— 多 worker 时 `PUT` 只命中一个 worker，那时才需要重启（见下方「单进程前提」）。 |
 | 纯前端扩展 | 清单里不写 `backend.entry` 即可，后端发现流程会跳过它。 |
 
 ### 6.1 多文件后端扩展：`load_sibling_module`
@@ -404,12 +404,12 @@ async def stream(websocket: WebSocket) -> None:
 
 | 面 | 内容 |
 |---|---|
-| 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend, has_config}]}`（`has_config` = 磁盘上是否已有 `extensions/<id>/configs.json`，是设置页「配置」按钮显隐的唯一判定源，列表接口**只 stat 不创建**）；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: true}`；`GET /api/extensions/{id}/config` → `{id, path, content}`（原文，不解析）；`PUT /api/extensions/{id}/config` body `{content: string}` → `{id, path}`（非法 JSON / 顶层非对象 → 400，超 256 KiB → 413，**目标文件不存在 → 404 且不创建**，写入走 `.bak` 备份 + 原子替换）。**这些路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
+| 后端 API | `GET /api/extensions` → `{extensions: [{id, name, version, loading, hosts, description, enabled, error, has_backend, has_config}]}`（`has_config` = 磁盘上是否已有 `extensions/<id>/configs.json`，是设置页「配置」按钮显隐的唯一判定源，列表接口**只 stat 不创建**）；`PUT /api/extensions/{id}` body `{enabled: bool}` → `{id, enabled, restartRequired: false, applied, error}`（`restartRequired` 恒为 `false`，保留字段仅为向前兼容；`applied` 表示目标状态是否真的装到位，`error` 是装载失败原因 —— 纯前端扩展恒为 `applied: true` / `error: null`）；`GET /api/extensions/{id}/config` → `{id, path, content}`（原文，不解析）；`PUT /api/extensions/{id}/config` body `{content: string}` → `{id, path}`（非法 JSON / 顶层非对象 → 400，超 256 KiB → 413，**目标文件不存在 → 404 且不创建**，写入走 `.bak` 备份 + 原子替换）。**这些路由永远存在**（核心管理面，不受任何扩展启停影响），否则停用后就再也打不开了。 |
 | 状态文件 | 与 `configs.json` 同目录的 `extensions.json`：`{"extensions":{"<id>":{"enabled":false}}}`。文件缺失/损坏 → 一律按「启用」处理并记 warning。写入走 tmp + `os.replace`。 |
 | **扩展配置 ≠ 启停状态** | 启停是 `extensions.json`（用户点开关产生的），配置是 `extensions/<id>/configs.json`（用户手填的凭据/参数，见 §6.2）。**分开存**：切换开关不会冲掉用户填的内容，反过来也不会。 |
 | 前端生效 | **立即**：`setEnabled(id,false)` 走 `registry.removeExtension()`，UI 在下一个 tick 消失（乐观更新，失败回滚并 toast）。 |
 | **启动时生效** | 两个入口都在**建 `ExtensionHost` 之前**先取一次 `GET /api/extensions`（`resolveBootEnablement()`，`packages/features/src/extensions/enablement.ts`），把结果当作宿主的 `enabled` 策略 —— 被停用的内置扩展**从一开始就不激活**（不渲染，也不会先出现再消失）。**回归背景**：VS Code webview 曾经没有这一步，唯一的对账入口是「切进设置屏」，于是「停用消息统计」在 chat 里根本不生效，右侧栏的统计卡片一直在（一会话一 webview + `retainContextWhenHidden`，每次新面板重跑激活，所以看起来是永久的）。 |
-| 后端生效 | **需重启**：路由表在启动时装配。 |
+| 后端生效 | **立即**：`PUT` 在运行期把该扩展的 REST / WS 路由挂上或摘掉，同一个进程下一次请求即 200 / 404，**无需重启后端**。失败时响应带 `applied: false` + `error`，设置页当场弹错并回滚开关。**前提是单进程后端**（见下）。 |
 | 设置页 | 设置 → 扩展：每行显示名称/版本/来源（builtin/external）/宿主/后端徽标；**行尾开关就是启停状态本身**（开=已启用、关=已停用），不再额外渲染「已启用/已停用」徽标；只有 `failed` / `unsupported` 这类开关说不清的状态才补一枚徽标，`failed` 行同时显示失败原因；开关即 `PUT`。**有配置文件时**（`has_config` 为真）额外一个「配置」按钮：打开 JSON 编辑器直接编辑该插件的 `configs.json`（保存走原子写 + `.bak` 备份，前端先本地校验 JSON，坏 JSON 不发请求）；没有配置文件的扩展不显示该按钮。 |
 
 启动门控（上表最后第二行）的失败方向是**「全开」**，三条一起才成立：
@@ -421,6 +421,16 @@ async def stream(websocket: WebSocket) -> None:
 - 请求失败 / 响应畸形 / 超过 `BOOT_ENABLEMENT_TIMEOUT_MS`（1200 ms）→ 返回「没有策略」，
   行为退回门控之前。首屏最多为此等**一次**往返，绝不等一个挂住的请求（VS Code 宿主侧的
   HTTP 超时是 30 s，首帧等不起）。
+
+**单进程前提（运行期装卸的边界）**
+
+「启用即挂、停用即摘」依赖一个前提：**后端是单进程**（当前的 supervisor 起的就是单进程
+`uvicorn`）。机制上 `PUT` 改的是**本进程**的 `app.router.routes`，所以：
+
+- 单进程 → 一次 `PUT` 覆盖全部流量，立即生效，无需重启；
+- 多 worker（`uvicorn --workers N` / gunicorn）→ `PUT` 只命中其中一个 worker，其余 worker 的
+  路由表不变，表现为「时好时坏」。这种部署下**多 worker 时需重启**（或把装配改成请求期懒挂载，
+  本平台暂不做），`restartRequired` 字段为此保留。
 
 门控**不是锁**：设置页的开关走 `host.setEnabled(id, true)` → `runActivate(entry, false)`，
 绕过 `enabled` 策略，被门控掉的扩展随时可以手动打开。Web 端还把门控拿到的列表顺手交给

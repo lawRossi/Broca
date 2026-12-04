@@ -511,8 +511,10 @@ export interface RestParamsMap {
   getUserInfo: undefined
   addUserInfo: UserInfo
   localLogin: undefined
-  getAvailableTools: undefined
-  getAvailableSkills: undefined
+  // `workspace` 必填语义上是可选的：不传就只有内置工具 / 全局 skills；
+  // 传了才会并入 `{workspace}/.broca/tools.py` 与 `{workspace}/skills`、`{workspace}/.agents/skills`。
+  getAvailableTools: { workspace?: string }
+  getAvailableSkills: { workspace?: string }
   listExtensions: undefined
   setExtensionEnabled: { extensionId: string } & ExtensionToggleRequest
   getExtensionConfig: { extensionId: string }

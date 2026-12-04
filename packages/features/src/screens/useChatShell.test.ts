@@ -11,10 +11,11 @@
  *   - 宿主绑了 `@send` 又绑 `@send-with-files` → 一条消息发两遍。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, ref } from 'vue'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { providePlatform, resetPlatformForTests, webViewToExtensionChannels } from '@broca/protocol'
+import type { Session } from '@broca/protocol'
 import { createTestPlatform } from '../stores/testPlatform.ts'
 import type { TestPlatform } from '../stores/testPlatform.ts'
 import { useAgentStore } from '../stores/agent.ts'
@@ -254,6 +255,26 @@ describe('useChatShell — 对话框与配置保存', () => {
 
     shell.closeAgentConfig()
     expect(shell.agentConfigVisible.value).toBe(false)
+  })
+
+  /**
+   * Agent 配置弹窗靠这个 workspace 才能拿到 workspace 级自定义工具 / skill
+   * （后端 `/tools`、`/skills` 只有带 workspace 才扫描 `.broca/tools.py` 与
+   * `{workspace}/skills`、`.agents/skills`）。VS Code 再回退到「打开的文件夹」。
+   */
+  it('derives the agent-config workspace from the session, then from the host fallback', () => {
+    const session = ref<Session | undefined>({ session_id: 's-1', workspace: '/ws/project', created_at: '' })
+    const shell = useChatShell({ platform: ctx, session, fallbackWorkspace: '/ws/fallback' })
+    expect(shell.agentConfigWorkspace).toBe('/ws/project')
+
+    // 会话没记 workspace（老数据 / 手动建的会话）→ 用宿主回退值
+    session.value = { session_id: 's-1', created_at: '' }
+    expect(shell.agentConfigWorkspace).toBe('/ws/fallback')
+
+    // 两边都没有 → 空串（弹窗据此不发 workspace 参数，而不是发 `?workspace=`）
+    session.value = undefined
+    const bare = useChatShell({ platform: ctx, fallbackWorkspace: '   ' })
+    expect(bare.agentConfigWorkspace).toBe('')
   })
 
   it('answers permission / agent-query through the shared store', () => {

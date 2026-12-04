@@ -46,7 +46,7 @@ const mock = vi.hoisted(() => {
   const webExtensions = {
     rows: { value: [{ id: 'message-search', name: '消息搜索', has_backend: true }] },
     summaries: { value: [{ id: 'message-search', name: '消息搜索', has_backend: true }] },
-    setEnabled: vi.fn(() => Promise.resolve({ restartRequired: true })),
+    setEnabled: vi.fn(() => Promise.resolve({ restartRequired: false })),
     syncFromBackend: vi.fn(() => Promise.resolve()),
     reload: vi.fn(() => Promise.resolve()),
   }
@@ -136,7 +136,7 @@ beforeEach(() => {
   mock.chatStore.sessionId = 's-1'
   mock.chatStore.displayMode = 'detail'
   mock.webExtensions.setEnabled.mockReset()
-  mock.webExtensions.setEnabled.mockImplementation(() => Promise.resolve({ restartRequired: true }))
+  mock.webExtensions.setEnabled.mockImplementation(() => Promise.resolve({ restartRequired: false }))
   mock.webExtensions.reload.mockReset()
   mock.webExtensions.syncFromBackend.mockReset()
 })
@@ -203,15 +203,25 @@ describe('Settings view — extension management (Task 5.2)', () => {
     expect(options().extensionsBusy()).toBe(false)
   })
 
-  it('切换开关只调 store（乐观更新与回弹都在那里），成功后提示需重启', async () => {
+  it('切换成功不再提示需重启（后端运行期装卸，restartRequired 恒 false）', async () => {
+    mount(Settings)
+    // `onToggleExtension` 是异步的，等它真的跑完再断言「无提示」，否则断言的是空转。
+    await (options().onToggleExtension('message-search', false) as unknown as Promise<void>)
+
+    expect(mock.webExtensions.setEnabled).toHaveBeenCalledWith('message-search', false)
+    // 乐观更新与回弹都在 store 里，宿主这一层对成功不该再说话。
+    expect(mock.platform.feedback.info).not.toHaveBeenCalled()
+    expect(mock.platform.feedback.error).not.toHaveBeenCalled()
+  })
+
+  it('老后端仍提示需重启（restartRequired: true 的防御分支）', async () => {
+    mock.webExtensions.setEnabled.mockImplementationOnce(() => Promise.resolve({ restartRequired: true }))
     mount(Settings)
     options().onToggleExtension('message-search', false)
 
-    expect(mock.webExtensions.setEnabled).toHaveBeenCalledWith('message-search', false)
     await vi.waitFor(() => {
       expect(mock.platform.feedback.info).toHaveBeenCalledWith('后端扩展路由变更需重启服务生效')
     })
-    expect(mock.platform.feedback.error).not.toHaveBeenCalled()
   })
 
   it('切换失败时 toast 错误（开关已由 store 回弹）', async () => {

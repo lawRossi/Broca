@@ -8,8 +8,10 @@
   ``error`` 字段，绝不变 500。每条摘要带 ``has_config``（磁盘上是否已有
   ``extensions/<id>/configs.json``，是设置页「配置」按钮显隐的唯一判定源）——
   它**只看磁盘**，列表接口绝不创建配置文件。
-- ``PUT /extensions/{extension_id}``：写状态文件。改动需要重启后端才生效
-  （路由表在启动时装配），所以响应固定带 ``restartRequired: true``。
+- ``PUT /extensions/{extension_id}``：写状态文件**并立即装卸后端路由**（启用即挂、
+  停用即摘），不需要重启后端进程 —— 前提是单进程部署（多 worker 时只命中一个 worker，
+  那时才需要重启）。响应里 ``restartRequired`` 恒为 ``false``（保留字段仅为向前兼容），
+  ``applied`` / ``error`` 如实反映本次运行期装卸的结果。
 - ``GET /extensions/{extension_id}/config``：读某个扩展配置文件的**原文**
   （``<id>/configs.json``，旧布局 ``<id>.json`` 会先自动迁移）。没有配置文件 → 404。
 - ``PUT /extensions/{extension_id}/config``：改写原文（先解析校验，坏输入不落盘：
@@ -102,14 +104,56 @@ async def list_extensions() -> ApiResponse:
 
 @router.put("/extensions/{extension_id}", response_model=ApiResponse)
 async def set_extension_enabled(extension_id: str, payload: ExtensionToggleRequest) -> ApiResponse:
-    """启用/停用某个扩展（写入 extensions.json，重启后生效）。"""
+    """启用/停用某个扩展 —— **运行期立即生效**（挂上/摘下它的 `/api` 路由）。
+
+    顺序是硬要求：**先落盘、再装卸**。状态真源先更新，于是「启用成功但装载失败」也
+    只是「已启用 + 有 error」，与启动期「已启用但 import 失败只记 error」同一套语义；
+    装载失败不回滚状态文件。
+
+    响应字段：
+
+    - ``restartRequired``：恒为 ``false``（保留字段仅为向前兼容：多 worker 部署或老
+      后端才可能为 ``true``）。
+    - ``applied``：本次请求是否真的让运行期状态到位。带后端的扩展要求它被成功装载
+      （``entry`` 非空且 ``error`` 为空）；纯前端扩展没有后端可装，写状态即完成 →
+      ``true``。
+    - ``error``：装载失败的原因（前端据此弹错并回滚开关，避免「开了但没反应」）。
+    """
     # 未知 id：绝不能写状态文件（否则会留下永远匹配不上的垃圾条目）
     _require_known_extension(extension_id)
 
+    host = extension_host.get_extension_host()
+    manifest = next((item for item in host.discover() if item.id == extension_id), None)
+    has_backend = bool(manifest is not None and manifest.has_backend)
+
     set_enabled(extension_id, payload.enabled)
-    logger.info("扩展 {} 已{}（重启后生效）", extension_id, "启用" if payload.enabled else "停用")
+
+    entry = await host.apply_state(extension_id)
+    applied = True if not has_backend else (entry is not None and entry.error is None)
+    error = None if not has_backend else (entry.error if entry is not None else None)
+
+    if has_backend and not applied:
+        logger.warning(
+            "扩展 {} 已{}并落盘，但运行期装载失败（重启后可能恢复）：{}",
+            extension_id,
+            "启用" if payload.enabled else "停用",
+            error,
+        )
+    else:
+        logger.info(
+            "扩展 {} 已{}（运行期即时生效，无需重启）",
+            extension_id,
+            "启用" if payload.enabled else "停用",
+        )
+
     return ApiResponse.success(
-        {"id": extension_id, "enabled": payload.enabled, "restartRequired": True}
+        {
+            "id": extension_id,
+            "enabled": payload.enabled,
+            "restartRequired": False,
+            "applied": applied,
+            "error": error,
+        }
     )
 
 

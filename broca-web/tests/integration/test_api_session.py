@@ -548,6 +548,8 @@ class TestSessionTurnsAPI:
     @pytest.mark.asyncio
     async def test_get_turns(self, async_client: AsyncClient, auth_headers: dict, sample_session):
         """Get turns should return turn list."""
+        from broca.session.service import TurnPage
+
         with (
             patch("app.api.session.get_session_service") as mock_get_session_service,
             patch("app.api.session.get_turn_service") as mock_get_turn_service,
@@ -557,27 +559,17 @@ class TestSessionTurnsAPI:
             mock_session_svc.get = AsyncMock(return_value=sample_session)
             mock_get_session_service.return_value = mock_session_svc
 
+            # 端点已改为「一次 get_turn_page（含翻页游标）+ 一次批量摘要」，
+            # per-turn 的 get_turns_by_session / count_turns_by_session 不再被调用。
             mock_turn_svc = MagicMock()
-            mock_turn_svc.count_turns_by_session = AsyncMock(return_value=0)
-            mock_turn_svc.get_turns_by_session = AsyncMock(return_value=[])
-            mock_turn_svc.get_turn_time_range = AsyncMock(return_value=(None, None))
-            mock_turn_svc.get_turn_stats = AsyncMock(
-                return_value={
-                    "is_reverted": False,
-                    "user_message": None,
-                    "total_steps": 0,
-                    "tool_call_stats": {},
-                    "current_file_path": None,
-                    "current_todo_list": [],
-                    "final_response": None,
-                    "last_message_id": None,
-                    "changed_files": {},
-                }
+            mock_turn_svc.get_turn_page = AsyncMock(
+                return_value=TurnPage(turns=[], total=0, consumed=0, next_skip=0)
             )
+            mock_turn_svc.get_turn_page_summaries = AsyncMock(return_value={})
             mock_get_turn_service.return_value = mock_turn_svc
 
             mock_agent_svc = MagicMock()
-            mock_agent_svc.get = AsyncMock(return_value=None)
+            mock_agent_svc.get_batch = AsyncMock(return_value=[])
             mock_get_agent_service.return_value = mock_agent_svc
 
             response = await async_client.get(
@@ -585,7 +577,10 @@ class TestSessionTurnsAPI:
                 headers=auth_headers,
             )
             assert response.status_code == 200
-
+            payload = response.json()["data"]
+            assert payload["turns"] == []
+            assert payload["total"] == 0
+            assert payload["next_skip"] == 0
 
     @pytest.mark.asyncio
     async def test_get_turns_uses_batch_and_preserves_contract(
@@ -597,7 +592,7 @@ class TestSessionTurnsAPI:
         agent_service.get；若退回旧实现，本用例的 assert_not_called 与
         assert_awaited_once_with 会失败。
         """
-        from broca.session.service import TurnSummaryBundle
+        from broca.session.service import TurnPage, TurnSummaryBundle
 
         t1 = MagicMock()
         t1.turn_id = "turn-001"
@@ -662,8 +657,9 @@ class TestSessionTurnsAPI:
             mock_get_session_service.return_value = mock_session_svc
 
             mock_turn_svc = MagicMock()
-            mock_turn_svc.count_turns_by_session = AsyncMock(return_value=2)
-            mock_turn_svc.get_turns_by_session = AsyncMock(return_value=[t1, t2])
+            mock_turn_svc.get_turn_page = AsyncMock(
+                return_value=TurnPage(turns=[t1, t2], total=2, consumed=2, next_skip=2)
+            )
             mock_turn_svc.get_turn_page_summaries = AsyncMock(return_value=bundles)
             mock_get_turn_service.return_value = mock_turn_svc
 

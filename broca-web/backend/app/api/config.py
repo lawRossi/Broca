@@ -399,6 +399,20 @@ def _validate_general_config(config: Any) -> None:
     """
     if not isinstance(config, dict):
         raise HTTPException(status_code=400, detail="General config must be an object")
+    # 空配置一律拒绝：写回 `{}` 会让所有路径字段回落到默认值 —— dev 环境下
+    # database_dir 变成 None → 运行时回退到 ~/.broca/data（生产库），
+    # log_dir / snapshot_home 直接指回 ~/.broca。真实事故：settings 页面的一次
+    # 半初始化保存把 backend/configs.dev.json 清成了 {}，日志里只剩一条
+    # "General config saved"。（该文件被 .gitignore 之外的方式备份成了
+    # configs.dev.json.bak，正是 `_atomic_write_json` 的产物。）
+    if not config:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "General config must not be empty: 空配置会把 configs.json 清成 {}，"
+                "所有路径字段回落默认值（dev 会因此指回 ~/.broca 生产目录）。"
+            ),
+        )
     unknown = [key for key in config if key not in KNOWN_GENERAL_CONFIG_FIELDS]
     if unknown:
         raise HTTPException(

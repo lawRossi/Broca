@@ -162,6 +162,9 @@ const currentSession = useCurrentSession({
 const shell = useChatShell({
   session: currentSession,
   flush: true,
+  // 会话没记 workspace 时（老数据 / 手动填的会话），配置弹窗回退到 VS Code 当前打开的
+  // 文件夹 —— 否则 `{folder}/.broca/tools.py` 与 `.agents/skills` 里的自定义能力看不见。
+  fallbackWorkspace: defaultWorkspace,
   // 整个 `NavigationRef` 原样交给导航端口：只取 `screen` 会丢掉 `params`
   // （共享屏幕的「切换会话」会带 `{ source, session_id }`）。
   onNavigate: (ref) => {
@@ -194,7 +197,7 @@ const { diffVisible, agentConfigVisible } = shell
  * webview 没有 runtime loader（没有 HTTP 源可 `fetch` 内置扩展目录），但「开关」这条
  * 路径与 Web 完全一致：列表来自 `GET /api/extensions`（`passthrough` op 直接转 HTTP），
  * 状态来自扩展宿主的 `states`。逻辑本身在 `createExtensionSettingsState`（共享实现），
- * 这一层只负责「成功后提示需重启 / 失败后 toast」。
+ * 这一层只负责「成功无需提示（`restartRequired` 恒 false，保留防御分支）/ 失败后 toast」。
  */
 const extensionHost = useExtensionHostOrNull()
 const extensionSettings = extensionHost ? createExtensionSettingsState({ host: extensionHost, platform }) : null
@@ -205,6 +208,8 @@ async function toggleExtension(extensionId: string, enabled: boolean): Promise<v
   togglingExtensions.value = true
   try {
     const result = await extensionSettings.setEnabled(extensionId, enabled)
+    // 防御分支：单进程新后端的 `restartRequired` 恒为 false（运行期装卸已生效），
+    // 只有老后端或多 worker 部署才会走到这里 —— 那时才提醒需要在重启后生效。
     if (
       result?.restartRequired &&
       extensionSettings.summaries.value.find((row) => row.id === extensionId)?.has_backend
@@ -575,6 +580,7 @@ function refreshPage(): void {
       :session-id="chat.sessionId"
       :agent-id="shell.agentConfigId"
       :agent-name="shell.agentConfigName"
+      :workspace="shell.agentConfigWorkspace"
       @update:visible="agentConfigVisible = $event"
       :save-handler="shell.saveAgentConfig"
     />

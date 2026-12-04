@@ -109,7 +109,13 @@ class Settings(BaseSettings):
 
     @property
     def broca_config_path(self) -> Path | None:
-        """BROCA_CONFIG 的绝对路径；未设置时返回 None。"""
+        """BROCA_CONFIG 的绝对路径。
+
+        未设置（空串 / None）时**走默认发现链**（项目 configs/configs.json →
+        ~/.broca/configs/configs.json → ~/.broca/configs.json），只有整条链都找不到才
+        返回 None —— 与 `broca.configs.resolve_configs_path()` 同一语义，不要在这里
+        另造一套回退（扩展配置目录 `<broca_config_path>.parent/extensions/<id>/` 依赖它）。
+        """
         return resolve_broca_config_path(self.broca_config)
 
     @model_validator(mode="before")

@@ -79,8 +79,9 @@ stats.value = await http.get<SessionStats>(`/session/${id}/stats`, { silent: tru
 `get_message_stats_by_session` **留在核心** `broca/session/service.py`：它是数据层的聚合能力
 （与 `search_messages` 同类，TUI / 未来客户端都可能直接用），扩展只拥有 HTTP 面。
 
-> 停用本扩展会让 `/api/session/{id}/stats` 直接 404 —— 这正是「扩展拥有端点」的应有表现
-> （同 `message-search` / `file-preview`）；卡片此时也随 `right` 槽一起消失。
+> 停用本扩展会让 `/api/session/{id}/stats` 直接 404（立即生效，无需重启后端）—— 这正是
+> 「扩展拥有端点」的应有表现（同 `message-search` / `file-preview`）；卡片此时也随 `right`
+> 槽一起消失。重新启用则端点与卡片同时回来，点 🔄 后统计数字即为真实值。
 
 ## 贡献点（`src/frontend/activate.ts`）
 

@@ -110,7 +110,8 @@ curl -s -X POST localhost:9001/api/feishu-bridge/reload | jq '{action,running,co
 # {"action":"started","running":true,"connected":false,"config_error":null}
 ```
 
-需要重启后端的只有**扩展启停开关**（`extensions.json`，路由在启动时装配）和**后端代码升级**。
+需要重启后端的只剩**后端代码升级**：扩展启停开关（`extensions.json`）在运行期即装卸，
+停用那一刻飞书桥接的 `/api/feishu-bridge/*` 与 WS 监听就一起消失，重新启用即回来。
 
 ## 4. 状态端点
 

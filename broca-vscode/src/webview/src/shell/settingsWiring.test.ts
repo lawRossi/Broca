@@ -62,7 +62,8 @@ describe('settings screen wiring', () => {
 
   it('扩展 tab 的启停只在「面板内设置屏」接线（Task 5.2）', () => {
     const app = source('App.vue')
-    // 列表/状态来自扩展宿主，启停走共享实现 —— 宿主只剩「提示需重启 / 失败 toast」。
+    // 列表/状态来自扩展宿主，启停走共享实现 —— 宿主只剩「防御性提示需重启（仅老后端 /
+    // 多 worker 走得到，逐进程后端恒 false）/ 失败 toast」。
     expect(app).toContain('useExtensionHostOrNull()')
     expect(app).toContain('createExtensionSettingsState({ host: extensionHost, platform })')
     expect(app).toContain('extensions: () => extensionSettings?.rows.value ?? []')

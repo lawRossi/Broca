@@ -99,7 +99,14 @@ def state_path(tmp_path, monkeypatch) -> Path:
     return target
 
 
-def _client(monkeypatch, root: Path, tmp_path: Path, *, enabled: bool = True) -> TestClient:
+def _client(
+    monkeypatch,
+    root: Path,
+    tmp_path: Path,
+    *,
+    enabled: bool = True,
+    resolver=None,
+) -> TestClient:
     """构造只挂 extensions router 的 TestClient。
 
     `tmp_path` 用来把 `settings.broca_config` 重定向到临时 `configs.json`，于是
@@ -110,7 +117,12 @@ def _client(monkeypatch, root: Path, tmp_path: Path, *, enabled: bool = True) ->
     避免 import 副作用污染用例）。
     """
     monkeypatch.setattr(settings, "broca_config", str(tmp_path / "configs.json"))
-    host = ExtensionHost(root=root, enabled_resolver=lambda _extension_id: enabled)
+    # resolver=None → 用**真实状态真源**（extensions.json，已被 state_path fixture 重定向
+    # 到 tmp）：常量 lambda 会让 host 把「PUT 停用」继续看成「启用」，`applied` 就成了
+    # 假值 —— 那种 harness 与生产不一致，且会把热装卸的 bug 藏起来。
+    host = ExtensionHost(
+        root=root, enabled_resolver=resolver or (lambda _extension_id: enabled)
+    )
     monkeypatch.setattr(extension_host, "get_extension_host", lambda: host)
     app = FastAPI()
     app.include_router(extensions_api.router, prefix="/api")
@@ -130,7 +142,7 @@ def _list_by_id(client: TestClient) -> dict[str, dict]:
 
 @pytest.fixture
 def client(state_path, monkeypatch, tmp_path) -> TestClient:
-    return _client(monkeypatch, FIXTURES_DIR, tmp_path)
+    return _client(monkeypatch, FIXTURES_DIR, tmp_path, resolver=extension_state.is_enabled)
 
 
 def test_list_extensions_includes_fixture_extension(client):
@@ -140,9 +152,10 @@ def test_list_extensions_includes_fixture_extension(client):
     assert body["code"] == 200
 
     extensions = body["data"]["extensions"]
-    # fixtures 根目录里还有 ext-capabilities（Phase 1 平台能力集成 fixture）；
-    # 列表顺序 = 目录名排序，两者都必须被列出（不是"只列 ext-demo"）。
-    assert [item["id"] for item in extensions] == ["ext-capabilities", DEMO_ID]
+    # fixtures 根目录里还有 ext-capabilities（Phase 1 平台能力集成 fixture）与
+    # ext-demo-twin（热装卸计划 Phase 1 的「兄弟扩展」fixture，与 ext-demo 共用
+    # /demo 前缀）；列表顺序 = 目录名排序，三者都必须被列出（不是"只列 ext-demo"）。
+    assert [item["id"] for item in extensions] == ["ext-capabilities", DEMO_ID, "ext-demo-twin"]
 
     item = next(entry for entry in extensions if entry["id"] == DEMO_ID)
     assert set(item) == SUMMARY_KEYS
@@ -162,7 +175,16 @@ def test_put_extension_writes_state_file(client, state_path):
 
     resp = client.put(f"/api/extensions/{DEMO_ID}", json={"enabled": False})
     assert resp.status_code == 200
-    assert resp.json()["data"] == {"id": DEMO_ID, "enabled": False, "restartRequired": True}
+    # restartRequired 恒为 false：卸下路由是运行期动作，不再要求重启后端。
+    # 该扩展此刻没被装载/挂载（管理面单测不装配扩展路由）→ 目标状态本就到位，
+    # 于是 applied=True、error=None。
+    assert resp.json()["data"] == {
+        "id": DEMO_ID,
+        "enabled": False,
+        "restartRequired": False,
+        "applied": True,
+        "error": None,
+    }
 
     stored = json.loads(state_path.read_text(encoding="utf-8"))
     assert stored == {"extensions": {DEMO_ID: {"enabled": False}}}
@@ -276,10 +298,13 @@ def test_put_pure_frontend_extension_persists_state(tmp_path, state_path, monkey
     client = _client(monkeypatch, root, tmp_path)
     resp = client.put("/api/extensions/ext-front-only", json={"enabled": False})
     assert resp.status_code == 200
+    # 纯前端扩展：没有后端可装，写状态即完成 → applied=True、error=None
     assert resp.json()["data"] == {
         "id": "ext-front-only",
         "enabled": False,
-        "restartRequired": True,
+        "restartRequired": False,
+        "applied": True,
+        "error": None,
     }
 
     stored = json.loads(state_path.read_text(encoding="utf-8"))

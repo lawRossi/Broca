@@ -7,7 +7,8 @@
  * 绑定层、把 `navigate` 意图翻译成路由。
  *
  * Task 5.2 追加第四件事：扩展启停。乐观更新与失败回弹都在 `useWebExtensions()` 里
- * （共享实现，VS Code 用的是同一份），本层只负责「成功后提示需重启 / 失败后 toast」。
+ * （共享实现，VS Code 用的是同一份），本层只负责「成功无需提示（`restartRequired` 恒 false，
+ * 保留防御分支）/ 失败后 toast」。
  */
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -32,7 +33,8 @@ async function onToggleExtension(id: string, enabled: boolean): Promise<void> {
   toggling.value = true
   try {
     const result = await webExtensions.setEnabled(id, enabled)
-    // 后端路由在启动时装配，前端贡献即时生效、后端要重启 —— 只在真有后端时提示。
+    // 防御分支：单进程新后端的 `restartRequired` 恒为 false（运行期装卸已生效），
+    // 只有老后端或多 worker 部署才会走到这里 —— 那时才提醒需要在重启后生效。
     if (result?.restartRequired && webExtensions.summaries.value.find((row) => row.id === id)?.has_backend) {
       platform.feedback.info('后端扩展路由变更需重启服务生效')
     }

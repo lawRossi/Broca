@@ -134,6 +134,19 @@ describe('Agent 配置保存统一走共享绑定层', () => {
     expect(webChat).not.toMatch(/updateAgentConfig/)
   })
 
+  /**
+   * 回归：弹窗查 tools/skills 必须带 workspace，否则 workspace 级自定义工具与 skill
+   * 在列表里根本不存在（后端只有带 workspace 才扫 `.broca/tools.py` / `skills`）。
+   * 收口到共享弹窗时漏过一次，两端同时丢能力。
+   */
+  it('两端都把 workspace 传给弹窗（否则自定义工具/skill 找不到）', () => {
+    expect(flat(app)).toContain(':workspace="shell.agentConfigWorkspace"')
+    expect(flat(webChat)).toContain(':workspace="shell.agentConfigWorkspace"')
+    expect(shell).toMatch(/const agentConfigWorkspace = computed\(/)
+    // VS Code 用「打开的文件夹」兜住没记 workspace 的老会话
+    expect(flat(app)).toContain('fallbackWorkspace: defaultWorkspace')
+  })
+
   it('请求与成功反馈只有共享 store 一份实现（无平台分支）', () => {
     expect(shell).toMatch(/async function saveAgentConfig\(/)
     expect(shell).toMatch(/await agentStore\.saveAgentConfig\(/)

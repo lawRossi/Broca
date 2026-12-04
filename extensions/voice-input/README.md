@@ -90,9 +90,9 @@ HTTPBearer 与 WebSocket 握手不兼容）。
   页面上没有麦克风。**不需要刷新页面**：`ComponentRegistry` 的 token 订阅是响应式的
   （`useComponentToken` + register/unregister 的 revision bump）；录音中被停用会先 `stop()`
   再卸载，麦克风指示灯立刻熄灭、`WS /api/asr/stream` 关闭。
-- 后端：`ws_router` / `router` 不装配 → `/api/asr/stream` 与 `/api/voice-input/status` 404。
-  **路由只在启动时装配，需重启后端**（`PUT /api/extensions/voice-input` 的响应因此固定带
-  `restartRequired: true`）。
+- 后端：`ws_router` / `router` 在停用的瞬间被摘掉 → `/api/asr/stream` 与 `/api/voice-input/status`
+  立即 404。**无需重启后端**：`PUT /api/extensions/voice-input` 在运行期装卸，响应恒带
+  `restartRequired: false`（装载失败时 `applied: false` + `error`；前提是单进程后端）。
 
 ## 排障
 

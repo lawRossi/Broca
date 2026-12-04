@@ -1,5 +1,4 @@
 from fastapi import APIRouter
-from loguru import logger
 
 from .auth import router as auth_router
 from .commands import router as commands_router
@@ -33,23 +32,9 @@ api_router.include_router(skills_router, prefix="/skills", tags=["skills"])
 api_router.include_router(extensions_router, tags=["extensions"])
 
 
-# === 扩展路由（必须在核心路由之后，避免扩展路径抢占核心路径）===
-# api_router 在 import 时装配，而扩展目录可能不存在 / manifest 可能损坏 / 扩展 import
-# 可能抛异常 —— ExtensionHost 只记 warning 并跳过，这里再兜一层，保证核心 API 起得来。
-# 扩展 router 不得自带 /api 前缀（api_router 整体挂在 /api 下），manifest.prefix 用于
-# /session 这类公共前缀。
-#
-# 注意：**WS 由 app/main.py 单独装配，且不吃 manifest.prefix**（固定挂 /api、不带
-# verify_token，见 app/extensions/host.py::mount_extension_ws_routers）。本文件只装 router。
-try:
-    from app.extensions.host import get_extension_host
+# === 扩展路由 ===
+# 扩展路由**不在本文件装配**：它挪到了 app/main.py 的
+# `get_extension_host().mount_app_routes(app, dependencies=[Depends(verify_token)])`，
+# 与运行期「启用/停用扩展」的装卸走同一条代码路径（否则两套实现必然漂移：
+# 测试绿而真机不生效）。位置仍在核心 api_router 之后，扩展路径不会抢占核心路径。
 
-    for _ext in get_extension_host().load():
-        if _ext.router is not None:
-            api_router.include_router(
-                _ext.router,
-                prefix=_ext.manifest.prefix or "",
-                tags=[f"ext:{_ext.manifest.id}"],
-            )
-except Exception as exc:
-    logger.warning("扩展路由装配失败，核心 API 不受影响: {}", exc)

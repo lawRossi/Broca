@@ -265,16 +265,19 @@ async def health_check() -> dict[str, Any]:
 # HTTP API router — auth via verify_token (Bearer token)
 app.include_router(api_router, prefix="/api", dependencies=[Depends(verify_token)])
 
-# 扩展 WebSocket 路由 —— 固定挂 /api，**不带** verify_token、**不吃** manifest.prefix。
-# （HTTPBearer 与 WS 握手不兼容；WS URL 被客户端硬编码，例如 /api/asr/stream。）
-# 规则与 `ExtensionHost.load()` 里的 ws_router 校验同源，见
-# app/extensions/host.py::mount_extension_ws_routers 与 docs/extensions-development.md §6。
+# 扩展路由（REST + WS）—— 统一由 ExtensionHost.mount_app_routes 装配，位置在核心
+# api_router 之后（扩展路径不得抢占核心路径）。
+# REST：挂 `/api` + `manifest.prefix`，**带** verify_token。
+# WS：固定挂 `/api`、**不吃** manifest.prefix、**不带** verify_token —— HTTPBearer 与
+# WS 握手不兼容，且 WS URL 被客户端硬编码（例如 /api/asr/stream），鉴权由扩展自己做。
+# 与运行期装卸同一条代码路径，见 app/extensions/host.py::ExtensionHost.mount_app_routes
+# 与 docs/extensions-development.md §6。
 try:
-    from app.extensions.host import mount_extension_ws_routers
+    from app.extensions.host import get_extension_host
 
-    mount_extension_ws_routers(app)
+    get_extension_host().mount_app_routes(app, dependencies=[Depends(verify_token)])
 except Exception:
-    logger.exception("扩展 WebSocket 路由装配失败，核心 API 不受影响")
+    logger.exception("扩展路由装配失败，核心 API 不受影响")
 
 # 语音输入的 ASR WebSocket 路由（``/api/asr/stream``）不再由核心装配：它随
 # ``extensions/voice-input`` 迁移，走上一条的 ``ws_router`` 通用通道 —— 扩展停用即端点消失，

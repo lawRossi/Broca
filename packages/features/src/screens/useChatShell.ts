@@ -101,6 +101,14 @@ export interface UseChatShellOptions {
    * scope 拿 `sessionId`。绑定层因此不再需要 `stats` 通道（两端都没有人再传它）。
    */
   session?: MaybeRef<Session | null | undefined>
+  /**
+   * 会话没有 workspace 时给 Agent 配置弹窗用的回退值。
+   *
+   * 对齐 VS Code 老路径 `resolveConfigWorkspace`：会话记录优先，没有就用当前打开的文件夹
+   * —— 否则用户在「未绑定 workspace 的会话」里打开配置弹窗，`{folder}/.broca/tools.py`
+   * 里的自定义工具与 `.agents/skills` 依然看不见。Web 不传（没有「打开的文件夹」概念）。
+   */
+  fallbackWorkspace?: string
   /** 满高贴边布局（VS Code）；Web 保持默认的卡片式留白。 */
   flush?: boolean
   /** 自动滚到底部；两端默认开启。 */
@@ -127,6 +135,11 @@ export interface ChatShellBinding {
   readonly agentConfigVisible: Ref<boolean>
   readonly agentConfigId: string
   readonly agentConfigName: string
+  /**
+   * Agent 配置弹窗要用的 workspace：会话记录的优先，缺省回退 `options.fallbackWorkspace`
+   * （VS Code 传当前打开的文件夹）。弹窗据此拉 workspace 级自定义工具与 skill。
+   */
+  readonly agentConfigWorkspace: string
   /** 动作（模板事件 / 宿主回调复用）。 */
   openDiff: (turnId: string, filePath: string) => void
   openAgentConfig: (agentId: string) => void
@@ -153,6 +166,8 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
   const chatActions = getCurrentInstance() ? inject(BrocaChatActionsKey, null) : null
 
   const session = computed(() => unref(options.session) ?? undefined)
+  /** `fallbackWorkspace` 允许宿主后期才拿到值（VS Code 的 `workspacePath` 来自 init-data）。 */
+  const fallbackWorkspace = computed(() => (unref(options.fallbackWorkspace) || '').trim())
   const isMobile = computed(() => chat.isMobile)
 
   /** 输入框「发送给: xxx」展示的目标 agent。 */
@@ -200,6 +215,11 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     const id = agentConfigId.value
     return agentStore.agents.find((agent) => agent.agent_id === id)?.name || id
   })
+  /**
+   * 弹窗拿它去查 workspace 级自定义工具/skill。空串 → 弹窗按「不传」处理
+   * （只列内置工具 + 全局 skills），不会把空 workspace 发到后端。
+   */
+  const agentConfigWorkspace = computed(() => session.value?.workspace || fallbackWorkspace.value || '')
 
   function openDiff(turnId: string, filePath: string): void {
     diffTurnId.value = turnId
@@ -411,6 +431,9 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
     },
     get agentConfigName() {
       return agentConfigName.value
+    },
+    get agentConfigWorkspace() {
+      return agentConfigWorkspace.value
     },
     openDiff,
     openAgentConfig,

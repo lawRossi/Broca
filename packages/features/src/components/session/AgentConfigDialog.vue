@@ -10,6 +10,9 @@ import { usePlatform, type ApiClient } from '@broca/protocol'
  * (getAgentConfig / getLLMProviders / getLLMModels / getAvailableTools /
  * getAvailableSkills) so behaviour is identical on Web + VS Code; `apiClient` can
  * still be injected for tests.
+ *
+ * `workspace` 由宿主透传（Web 取会话 workspace，VS Code 再回退到当前打开文件夹），
+ * 少了它会看不到 workspace 级自定义工具与 skill —— 详见 prop 注释。
  */
 export interface AgentConfigForm {
   name: string
@@ -66,8 +69,16 @@ const props = withDefaults(
       agentId: string
       config: Record<string, unknown>
     }) => Promise<boolean | void> | boolean | void
+    /**
+     * 当前会话的 workspace。**必须传**，否则工具/skill 列表只剩内置与全局的那批：
+     * 后端 `/tools` 只有带 `workspace` 才扫描 `{workspace}/.broca/tools.py`，
+     * `/skills` 只有带 `workspace` 才并入 `{workspace}/skills` 与 `{workspace}/.agents/skills`
+     * （见 `broca-web/backend/app/api/tools.py` / `skills.py`）。重构前 Web 的
+     * `AgentSidebar` 与 VS Code 的 `resolveConfigWorkspace` 都解析过这段，收口时漏了。
+     */
+    workspace?: string
   }>(),
-  { agentName: '', config: () => ({}), apiClient: undefined, saveHandler: undefined },
+  { agentName: '', config: () => ({}), apiClient: undefined, saveHandler: undefined, workspace: '' },
 )
 
 const emit = defineEmits<{
@@ -217,12 +228,15 @@ async function loadAll(): Promise<void> {
   if (!api) return
   loading.value = true
   error.value = ''
+  // 空白串等价于「没有 workspace」：后端把 `?workspace=` 当成 falsy 处理，这里统一成 undefined，
+  // 免得 URL 上挂一个空参（也让调用断言只有一种形态）。
+  const workspace = (props.workspace || '').trim() || undefined
   try {
     const [cfg, providers, toolsRes, skillsRes] = await Promise.all([
       api.call('getAgentConfig', { session_id: props.sessionId, agent_id: props.agentId }),
       api.call('getLLMProviders', undefined),
-      api.call('getAvailableTools', undefined),
-      api.call('getAvailableSkills', undefined),
+      api.call('getAvailableTools', { workspace }),
+      api.call('getAvailableSkills', { workspace }),
     ])
     availableProviders.value = providers ?? []
     availableTools.value = toolsRes.tools ?? []

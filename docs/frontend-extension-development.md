@@ -45,7 +45,8 @@
 **生效时机**：注册发生在扩展激活时（页面加载即可用）；**运行期撤销即时生效** —— `ComponentRegistry`
 的 `register()`/`unregister()` 会 bump 内部 revision，`useComponentToken()` 返回的 `computed`
 当场失效，所以「设置页关掉语音扩展 → 麦克风消失」**不需要刷新页面**（DOM 重渲染仍需一个 tick）。
-`ws_router` 那侧不同：后端路由只在启动时装配，`/api/asr/stream` 要重启后端才消失。
+`ws_router` 那侧同样即时：停用后后端把该扩展的 REST / WS 路由一并摘掉，`/api/asr/stream`
+立刻 404（下一次请求即可见，无需重启后端）。
 
 **挂载点**（核心侧唯一残留，`packages/features/src/components/input/ChatInput.vue`）：
 `inject(BrocaRegistryKey, defaultRegistry)` + `useComponentToken(registry, 'AudioInput')`，有实现就

@@ -86,8 +86,9 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
     )
     expect(client.call).toHaveBeenCalledWith('getAgentConfig', { session_id: 's-1', agent_id: 'a1' })
     expect(client.call).toHaveBeenCalledWith('getLLMProviders', undefined)
-    expect(client.call).toHaveBeenCalledWith('getAvailableTools', undefined)
-    expect(client.call).toHaveBeenCalledWith('getAvailableSkills', undefined)
+    // 未传 workspace 的宿主：明确发 `{ workspace: undefined }`（而不是把空串挂上 URL）。
+    expect(client.call).toHaveBeenCalledWith('getAvailableTools', { workspace: undefined })
+    expect(client.call).toHaveBeenCalledWith('getAvailableSkills', { workspace: undefined })
 
     await wrapper.find('[data-testid="config-save"]').trigger('click')
     const saved = wrapper.emitted('save')?.[0]?.[0] as {
@@ -100,6 +101,45 @@ describe('shared AgentConfigDialog (aligned with main branch rich form)', () => 
     expect(saved.config.name).toBe('Alice')
     expect(saved.config.tools).toContain('bash')
     expect(wrapper.emitted('close')).toHaveLength(1)
+  })
+
+  /**
+   * 回归：workspace 必须随 getAvailableTools / getAvailableSkills 一起下发。
+   *
+   * 后端 `/tools` 只有带 workspace 才扫描 `{workspace}/.broca/tools.py`，`/skills` 才并入
+   * `{workspace}/skills` 与 `{workspace}/.agents/skills`。收口到共享弹窗时这段被漏掉，
+   * 结果是 workspace 级自定义工具/skill 在列表里根本不存在 → 选不到、删了加不回来、
+   * 「全选」也漏掉它们。
+   */
+  it('把 workspace 透传给 tools/skills 接口，让自定义工具与 skill 进入选项', async () => {
+    const client = {
+      call: vi.fn().mockImplementation(async (op: string) => {
+        if (op === 'getAgentConfig') {
+          return { config_content: { name: 'Alice', role: '', tools: [], skills: [], provider: '' } }
+        }
+        if (op === 'getLLMProviders') return []
+        if (op === 'getAvailableTools') return { tools: ['bash', 'my_custom_tool'] }
+        if (op === 'getAvailableSkills') return { skills: ['review', 'workspace-skill'] }
+        return {}
+      }),
+    } as unknown as ApiClient
+    const wrapper = mount(AgentConfigDialog, {
+      props: { ...base, workspace: ' /ws/project ', apiClient: client },
+    })
+
+    await vi.waitFor(() => expect(client.call).toHaveBeenCalledWith('getAvailableTools', { workspace: '/ws/project' }))
+    expect(client.call).toHaveBeenCalledWith('getAvailableSkills', { workspace: '/ws/project' })
+
+    // 「全选」把 workspace 级条目一起选上 —— 断言列表本身完整，而不只是调用参数。
+    await vi.waitFor(() => expect(wrapper.find('[data-testid="config-tools"]').exists()).toBe(true))
+    const [toolsAll, skillsAll] = wrapper.findAll('.broca-agent-config__links')
+    await toolsAll!.find('button').trigger('click')
+    await skillsAll!.find('button').trigger('click')
+    await wrapper.find('[data-testid="config-save"]').trigger('click')
+    const saved = wrapper.emitted('save')?.[0]?.[0] as { config: Record<string, unknown> }
+    expect(saved.config.tools).toContain('my_custom_tool')
+    // skills 全选 == 后端哨兵值 'all'（保持「跟随全部技能」语义）
+    expect(saved.config.skills).toBe('all')
   })
 
   it('最大并行工具数为紧凑数字输入（对齐 VS Code 原实现）', async () => {

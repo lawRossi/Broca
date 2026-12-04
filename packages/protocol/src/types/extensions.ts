@@ -52,8 +52,15 @@ export interface ExtensionToggleRequest {
 export interface ExtensionToggleResult {
   readonly id: string
   readonly enabled: boolean
-  /** Routers are assembled at startup, so a toggle only takes effect after a restart. */
+  /**
+   * 恒为 false（后端已支持运行期装卸）；保留字段仅为向前兼容 —— 只在多 worker
+   * 部署或老后端时才为 true。
+   */
   readonly restartRequired: boolean
+  /** 后端是否真的把目标状态装到位；装载失败时 false。 */
+  readonly applied?: boolean
+  /** 装载失败原因；成功为 null。 */
+  readonly error?: string | null
 }
 /**
  * Response of `GET /extensions/{extensionId}/config`.

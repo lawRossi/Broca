@@ -45,7 +45,14 @@ function summary(overrides: Partial<ExtensionSummary> = {}): ExtensionSummary {
   }
 }
 
-function platformWith(call: PlatformContext['apiClient']['call']): PlatformContext {
+/**
+ * `feedback` 可注入：失败回流的断言要能 spy 到 `error()`，而默认的空实现是个黑盒。
+ * 其余字段仍是替身 —— 本文件只关心「开关 → 贡献 / 列表 / 提示」这条链。
+ */
+function platformWith(
+  call: PlatformContext['apiClient']['call'],
+  feedback: PlatformContext['feedback'] = { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
+): PlatformContext {
   return {
     platform: 'web',
     apiClient: { call } as unknown as PlatformContext['apiClient'],
@@ -53,7 +60,7 @@ function platformWith(call: PlatformContext['apiClient']['call']): PlatformConte
     hostBridge: {} as PlatformContext['hostBridge'],
     http: {} as PlatformContext['http'],
     storage: { get: () => null, set: () => {}, remove: () => {} },
-    feedback: { success() {}, info() {}, warn() {}, error() {}, confirm: async () => true },
+    feedback,
     capabilities: {
       nativeAudio: false,
       nativeFilePicker: false,
@@ -66,9 +73,11 @@ function platformWith(call: PlatformContext['apiClient']['call']): PlatformConte
 }
 
 /** 真实宿主 + 真实 store + 真实面板：只有 HTTP 是假的。 */
-async function harness(call: PlatformContext['apiClient']['call']) {
+async function harness(call: PlatformContext['apiClient']['call'], feedback?: PlatformContext['feedback']) {
+  // 宿主与 store 共用同一个 platform：反馈对象只有一个，spy 才不会被分身骗过。
+  const platform = platformWith(call, feedback)
   const host = createExtensionHost({
-    platform: platformWith(call),
+    platform,
     navigation: createNavigation(),
     host: 'web',
     vue,
@@ -88,7 +97,7 @@ async function harness(call: PlatformContext['apiClient']['call']) {
     },
     MANIFEST,
   )
-  const state = createExtensionSettingsState({ host, platform: platformWith(call) })
+  const state = createExtensionSettingsState({ host, platform })
   state.summaries.value = [summary()]
   return { host, state }
 }
@@ -123,6 +132,36 @@ describe('extension toggle', () => {
     // …只写一次后端，且写的是「关」。
     expect(call).toHaveBeenCalledTimes(1)
     expect(call).toHaveBeenCalledWith('setExtensionEnabled', { extensionId: 'message-search', enabled: false })
+  })
+
+  it('reports backend error from PUT response', async () => {
+    // G4：`PUT` 200 但 `applied:false` + `error` —— 后端没装到位，UI 必须当场说原因并回滚开关，
+    // 否则用户看到的是一个「关掉了」的开关和一个照样在跑的 `/api`。
+    const call = vi.fn(async () => ({
+      id: 'message-search',
+      enabled: false,
+      restartRequired: false,
+      applied: false,
+      error: 'import failed: boom',
+    }))
+    const feedback = { success() {}, info() {}, warn() {}, error: vi.fn(), confirm: async () => true }
+    const { host, state } = await harness(call as unknown as PlatformContext['apiClient']['call'], feedback)
+
+    await state.setEnabled('message-search', false)
+
+    expect(feedback.error).toHaveBeenCalledWith('import failed: boom')
+    // 宿主贡献回到原位（列表状态也要跟着回到 active，而不是停在 failed/disabled）。
+    expect(host.registry.contributionsFor('header-actions')).toHaveLength(1)
+    expect(state.rows.value[0]?.status).toBe('active')
+    expect(state.rows.value[0]?.enabled).toBe(true)
+  })
+
+  it('hint tells users toggles are immediate', () => {
+    const wrapper = mount(ExtensionsPanel, { props: { extensions: [] } })
+    const hint = wrapper.find('[data-testid="extensions-hint"]').text()
+    expect(hint).toContain('无需重启')
+    // 旧文案的反向断言：这句话说的正好是相反的（后端路由要重启才生效）。
+    expect(hint).not.toContain('需重启服务生效')
   })
 
   it('toggle_failure_rolls_back_switch', async () => {

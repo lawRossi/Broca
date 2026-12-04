@@ -131,12 +131,21 @@ class _FakeRunnerManager:
 
 
 class _FakeTurnService:
-    async def count_turns_by_session(self, session_id, execution_id=None, include_internal_agents=False):
-        return 0
+    """核心 `/turns` 端点的当前契约：一次 `get_turn_page`（含翻页游标）+ 一次批量摘要。
 
-    async def get_turns_by_session(self, session_id, order_by=None, skip=None, limit=None,
-                                   execution_id=None, include_internal_agents=False):
-        return []
+    回归点：这里曾只实现 `count_turns_by_session` / `get_turns_by_session`。端点切到
+    `get_turn_page` 之后（turns 分页改造），fake 缺方法 → `/turns` 500 →
+    「核心端点仍 200」这条存活断言变红，而它本该是接口迁移的安全网。
+    """
+
+    async def get_turn_page(self, session_id, order_by=None, skip=None, limit=None,
+                            execution_id=None, include_internal_agents=False):
+        from broca.session.service import TurnPage
+
+        return TurnPage(turns=[], total=0, consumed=0, next_skip=0)
+
+    async def get_turn_page_summaries(self, turn_ids):
+        return {}
 
 
 class _FakeAgentService:
