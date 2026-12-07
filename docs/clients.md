@@ -22,7 +22,13 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 - **组件**：Web 与 VS Code 共用一套协议表（`@broca/protocol`）+ 共享 UI（`@broca/ui`）+ 共享业务组件与屏幕（`@broca/features`）；app 只保留平台适配层与薄 view
 - **状态管理**：Pinia stores（由 `@broca/features` 统一导出，app 通过 re-export 使用）
 - **实时通信**：Socket.IO 客户端订阅 Agent 消息流
-- **特性**：Markdown 渲染、代码高亮、文件拖拽上传、主题切换、非阻塞追加消息提示、简洁模式过滤 `tool_injected` 消息、回到页面软刷新保留未发送草稿
+- **特性**：Markdown 渲染、LaTeX 公式、代码高亮、文件拖拽上传、主题切换、非阻塞追加消息提示、简洁模式过滤 `tool_injected` 消息、回到页面软刷新保留未发送草稿
+- **Markdown 与公式**：单一渲染器 `@broca/protocol` 的 `renderMarkdown()`（marked + GFM + 自研
+  sanitizer）。LaTeX（`$…$` / `$$…$$` / `\(…\)` / `\[…\]`）**分两层**：渲染器只输出
+  `<broca-math data-tex>` 占位元素，真正排版由 `@broca/features` 的 `v-math` 指令在 DOM 挂载后
+  按需 `import('katex')` 水合 —— KaTeX 压缩后约 260 kB，静态引入会撑爆首屏预算
+  （`scripts/frontend/__tests__/bundle-budget.test.mjs`），水合完成前占位元素里显示 TeX 源码。
+  两个宿主都要引入 `katex/dist/katex.min.css`；VS Code webview 的 CSP 为此外开了 `font-src`。
 
 ### 对话页的两种显示模式（Web / VS Code 共用）
 

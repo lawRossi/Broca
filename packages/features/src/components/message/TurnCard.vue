@@ -10,6 +10,7 @@ import {
   countLines,
   renderSafeMarkdown,
 } from './messageModel.ts'
+import { vMath } from './mathHydration.ts'
 import { resolveMediaUrl, useMediaBase } from './mediaUrl.ts'
 import { imageGallery, isImageAttachment } from './imageGallery.ts'
 import ImageLightbox from './ImageLightbox.vue'
@@ -402,6 +403,7 @@ function openDiff(filePath: string): void {
             :class="{ 'broca-turn-card__final--clamped': responseClamped }"
             data-testid="turn-final"
             v-html="finalHtml"
+            v-math
           />
           <UiButton
             v-if="responseIsLong"

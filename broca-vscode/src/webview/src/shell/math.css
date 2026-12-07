@@ -1,0 +1,48 @@
+/*
+ * KaTeX 公式在 VS Code webview 里的宿主样式。
+ *
+ * 排版主体来自 `katex/dist/katex.min.css`（由 `platform/index.ts` 与这份文件一起
+ * import，三个 webview 入口都经过 `createWebviewApp`，所以只需接一次）。这里只补
+ * webview 特有的两条兜底，与 `broca-web/frontend/src/styles/index.css` 末尾保持一致：
+ *
+ *   1. VS Code 侧栏面板很窄，display 公式（`$$…$$`）经常宽于面板。让它自己横向滚动，
+ *      比把整个 webview 撑出横向滚动条好。
+ *   2. `.katex` 的默认字号是 1.21em，中文行里显得过大；压到 1.05em 与正文匹配。
+ *
+ * 字体：`katex.min.css` 用 `url(fonts/KaTeX_*.woff2)` 相对引用，Vite 会把字体
+ * 资源与 CSS 一起放进 `dist/webview/assets/`，相对路径自然成立；但 webview 的 CSP
+ * 是 `default-src 'none'`，**必须**放行 `font-src ${webview.cspSource}`
+ * （见 `extension/chatWebView.ts::addCSP`），否则公式会退化成有衬线乱码。
+ */
+/* 水合完成前，占位元素 `<broca-math>` 里是转义后的 TeX 源码：排成等宽小字，
+   避免 `\frac{a}{b}` 以正文字号插在中文行里。 */
+broca-math {
+  /* 相对当前正文字号的局部尺度（webview 字号跟随 VS Code 设置），用局部私有变量
+     声明而不是 px 设计 token。 */
+  --broca-local-math-source-size: 0.92em;
+  --broca-local-math-typeset-size: 1.05em;
+}
+
+broca-math:not([data-math-ready]) {
+  font-family: var(--vscode-editor-font-family, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--broca-local-math-source-size);
+  opacity: 0.75;
+}
+
+/* display 公式（`$$…$$`）独占一行；面板很窄时自己横向滚动。 */
+broca-math[data-display='1'] {
+  display: block;
+  margin: var(--broca-space-2) 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--broca-space-1) 0;
+}
+
+.katex {
+  font-size: var(--broca-local-math-typeset-size);
+}

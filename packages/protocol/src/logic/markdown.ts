@@ -1,6 +1,12 @@
 import { marked } from 'marked'
+import { mathExtensions } from './markdownMath.ts'
 
 marked.setOptions({ breaks: true, gfm: true })
+
+// LaTeX：`$$…$$` / `$…$` / `\(…\)` / `\[…\]` 交给 KaTeX。分词器注册在任何人调用
+// `renderMarkdown()` 之前，且扩展在 marked 内置 escape/text 规则之前执行，所以
+// `\,`、`\(` 这类「反斜杠 + 标点」不会被当成转义吃掉。
+marked.use({ extensions: mathExtensions })
 
 /**
  * GFM only defines `~~text~~` as strikethrough, but marked's tokenizer accepts a

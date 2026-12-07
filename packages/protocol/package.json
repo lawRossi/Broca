@@ -16,8 +16,8 @@
     "format:check": "prettier --check src"
   },
   "devDependencies": {
-    "vitest": "^4.0.18",
-    "@types/node": "^24.10.13"
+    "@types/node": "^24.10.13",
+    "vitest": "^4.0.18"
   },
   "dependencies": {
     "marked": "^17.0.5"

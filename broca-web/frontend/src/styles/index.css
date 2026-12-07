@@ -162,3 +162,45 @@
     color: black !important;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   KaTeX 公式（消息正文里的 `$…$` / `$$…$$`）。
+
+   KaTeX 的排版样式由 `src/main.ts` 引入的 `katex/dist/katex.min.css` 提供；公式
+   DOM 由 `@broca/features` 的 `v-math` 指令在挂载后「水合」——KaTeX 约 270 kB，
+   静态 import 会撑爆首屏预算，所以它是按需 chunk。水合完成前占位元素
+   `<broca-math>` 里显示的是转义后的 TeX 源码，这里把它排成等宽小字，避免
+   一段 `\frac{a}{b}` 以正文字号插在中文行里。
+   --------------------------------------------------------------------------- */
+broca-math {
+  /* 相对「当前正文字号」的局部尺度：简洁模式 12px / 明细模式 16px 都跟着走，
+     所以不能用 px 的设计 token。私有变量按 D8 用 `--broca-local-*` 声明。 */
+  --broca-local-math-source-size: 0.92em;
+  --broca-local-math-typeset-size: 1.05em;
+}
+
+broca-math:not([data-math-ready]) {
+  font-family: var(--font-family-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: var(--broca-local-math-source-size);
+  opacity: 0.75;
+}
+
+/* display 公式（`$$…$$`）独占一行；窄屏（手机 / 侧栏）宽于卡片时自己横向滚动，
+   而不是把整个消息列表撑出横向滚动条。 */
+broca-math[data-display='1'] {
+  display: block;
+  margin: var(--space-2) 0;
+  text-align: center;
+  overflow-x: auto;
+}
+
+.katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: var(--space-1) 0;
+}
+
+/* KaTeX 默认 1.21em 在中文正文里偏大，压到 1.05em 与正文匹配。 */
+.katex {
+  font-size: var(--broca-local-math-typeset-size);
+}

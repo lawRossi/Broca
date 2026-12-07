@@ -114,10 +114,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1048.0",
-    "@types/node": "^24.19.4",
-    "axios": "^1.16.1",
-    "socket.io-client": "^4.8.3",
-    "ws": "^8.22.0",
     "@broca/ext-file-preview": "workspace:*",
     "@broca/ext-message-search": "workspace:*",
     "@broca/ext-message-stats": "workspace:*",
@@ -125,7 +121,12 @@
     "@broca/ext-voice-input": "workspace:*",
     "@broca/features": "workspace:*",
     "@broca/protocol": "workspace:*",
-    "@broca/ui": "workspace:*"
+    "@broca/ui": "workspace:*",
+    "@types/node": "^24.19.4",
+    "axios": "^1.16.1",
+    "katex": "^0.19.1",
+    "socket.io-client": "^4.8.3",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@broca/protocol": "workspace:*",

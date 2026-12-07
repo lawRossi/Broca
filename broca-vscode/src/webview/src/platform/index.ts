@@ -14,6 +14,10 @@ import { createPinia } from 'pinia'
 // `createWebviewApp`，所以在这里 import 一次即可覆盖 chat / config / crew。
 // 少了它，VS Code 注入的 `body { padding: 0 20px }` 会露出宿主底色 → 两侧黑边。
 import '../shell/documentShell.css'
+// KaTeX 排版样式 + 字体资源（webview 侧兜底规则见 shell/math.css）。
+// 消息正文的公式由 `renderMarkdown()` 生成 KaTeX DOM，样式由宿主负责引入。
+import 'katex/dist/katex.min.css'
+import '../shell/math.css'
 import { providePlatform, type PlatformContext } from '@broca/protocol'
 import { createBrocaPlugin } from '@broca/features'
 import type { NavigationPort } from '@broca/features'

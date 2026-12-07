@@ -26,6 +26,8 @@ import {
   toolStatus,
   userFiles,
 } from './messageModel.ts'
+import { vMath } from './mathHydration.ts'
+
 import type { MessageAction, ToolDisplayOptions } from './messageModel.ts'
 import { resolveMediaUrl, useMediaBase } from './mediaUrl.ts'
 import { imageGallery, isImageAttachment } from './imageGallery.ts'
@@ -485,7 +487,7 @@ function toggleAllDiffLines(): void {
     </div>
 
     <!-- Agent response / system / command_result: markdown -->
-    <div v-else class="broca-message__body" data-testid="message-body" v-html="html" />
+    <div v-else class="broca-message__body" data-testid="message-body" v-html="html" v-math />
     <!-- 共享图片放大预览（点击图片附件打开） -->
     <ImageLightbox v-model:index="previewIndex" :images="imageFiles" />
   </article>

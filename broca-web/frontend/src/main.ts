@@ -27,6 +27,11 @@ import { useWebExtensions } from './extensions/state'
 
 // Shared CSS tokens/themes; no Element Plus (removed in Task 4.1).
 import './styles/index.css'
+// KaTeX 的排版样式与字体（`dist/fonts/*.woff2`，由 Vite 作为资源随包发出）。
+// 消息正文里的公式由 `@broca/protocol` 的 `renderMarkdown()` 生成 KaTeX DOM，
+// 样式必须由宿主引入 —— 放在 `@broca/protocol` 里会把 `.css` 拖进 VS Code
+// extension host 的 esbuild bundle（那是 Node 侧的纯 JS 产物）。
+import 'katex/dist/katex.min.css'
 
 // Review R3.1 (Phase 4 Critical #5): persisted theme must be on <html> before the
 // first render, otherwise a dark-theme user sees a light flash on every reload.

@@ -158,6 +158,9 @@ describe('ChatWebViewManager — panel lifecycle', () => {
     const html = panel.webview.html
     // CSP 必须存在，且相对资源路径已换成 webview URI（否则 webview 里加载不到脚本）
     expect(html).toContain("default-src 'none'")
+    // KaTeX 的排版字体是 bundle 内的 woff2 资源；`default-src 'none'` 不放开 `font-src`
+    // 就会把字体拦掉，公式退化成有衬线乱码。
+    expect(html).toContain('font-src vscode-webview:')
     expect(html).toContain('vscode-webview://stub/')
     expect(html).not.toContain('src="./assets/')
 

@@ -1840,7 +1840,10 @@ export class ChatWebViewManager {
     // `img-src` must allow the backend origin for local-disk attachments
     // (`<serverUrl>/api/files/raw?path=…`, plain http on a dev machine) as well as
     // cloud-storage public URLs (https).
-    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'unsafe-eval'; img-src ${webview.cspSource} https: http://localhost:* http://127.0.0.1:* data:; connect-src ${webview.cspSource} https: http://localhost ws://localhost;">`
+    // `font-src` must allow the bundle's own origin: KaTeX ships its 排版字体 as
+    // `dist/webview/assets/KaTeX_*.woff2`, referenced from `katex.min.css`. Without it
+    // `default-src 'none'` blocks the fonts and every 公式 falls back to a serif mush.
+    const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'unsafe-eval'; font-src ${webview.cspSource}; img-src ${webview.cspSource} https: http://localhost:* http://127.0.0.1:* data:; connect-src ${webview.cspSource} https: http://localhost ws://localhost;">`
     return html.replace('<head>', `<head>${csp}`)
   }
 
