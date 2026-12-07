@@ -780,6 +780,12 @@ class ChatStore:
                 ] + self.turn_summaries
             else:
                 self.turn_summaries = new_turns
+                # 第一页重载会把卡片正文整体换成后端快照（只含已落库的调用），
+                # 之前的「当前调用」tracker 不再代表卡片正文 —— 必须丢弃，否则正在
+                # 流式输出的那次调用的后续增量会接在快照后面（表现为「有时是累加」）。
+                for t in new_turns:
+                    self._turn_content_msg_id.pop(t.turn_id, None)
+                    self._turn_last_response_msg_id.pop(t.turn_id, None)
                 # undo 重载完成后，允许后续新消息清除 redo 按钮
                 self._preserve_redo = False
 
@@ -969,10 +975,12 @@ class ChatStore:
     def update_turn_on_agent_response(
         self, turn_id: str, data: dict[str, Any], message_id: str = ""
     ):
-        """Agent 回复消息到达时累加 finalResponse。
+        """Agent 回复正文到达时更新卡片的 finalResponse。
 
-        同一 message_id 的 streaming chunks 连续拼接（同一 LLM 调用的输出流片段），
-        不同 message_id（不同 LLM 调用）之间加空行分隔，对齐 Web ChatStore 行为。
+        卡片只展示**当前这一次 LLM 调用**的输出：
+        - 同一 message_id 的 streaming chunks 连续拼接（同一调用的输出流片段）；
+        - 不同 / 未知 message_id（新调用，或刷新后卡片正文来自历史快照）→ **覆盖**，
+          不是拼接、也不加空行分隔（对齐 Web `turnsSlice.foldResponseText`）。
 
         注意：对齐 Web 行为，不清除 current_tool / current_file_path / current_todo_list。
         TurnCard 的 compose 已通过 status 和字段值的组合条件控制显隐：

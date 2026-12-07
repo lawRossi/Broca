@@ -196,7 +196,9 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
   const activeTurnIndex = ref(-1)
   const pendingScrollPercentage = ref<number | null>(null)
   const dialogClosers: Array<(turnId: string) => void> = []
+  /** 最近一次「拥有」卡片状态的响应来源（user_message / tool_call / agent_response）。 */
   const lastResponseIds = new Map<string, string>()
+  /** 卡片正文当前展示的是哪一次 LLM 调用（`message_id`）——决定拼接还是覆盖。 */
   const contentIds = new Map<string, string>()
   const seenToolIds = new Map<string, Set<string>>()
   const seenUserIds = new Map<string, Set<string>>()
@@ -220,6 +222,22 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     seenToolIds.clear()
     seenUserIds.clear()
     seenChunkKeys.clear()
+  }
+
+  /**
+   * 丢掉已经不存在的 turn 的实时归并状态。
+   *
+   * 同会话刷新（`loadTurnHistory` 第一页 / 切回精简模式）会保留本地实时卡片，
+   * 此时它们的 tracker **必须保留**：正文仍是同一次调用的增量，清掉就会把「拼接」
+   * 变成「覆盖」，正在流式输出的正文会被后半段截断。
+   */
+  function pruneTurnTrackers(): void {
+    const alive = new Set(turnSummaries.value.map((t) => t.turnId))
+    for (const map of [lastResponseIds, contentIds, seenToolIds, seenUserIds, seenChunkKeys]) {
+      for (const turnId of [...map.keys()]) {
+        if (!alive.has(turnId)) map.delete(turnId)
+      }
+    }
   }
 
   function stopDurationTimer(): void {
@@ -261,6 +279,23 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       turn.currentToolCallId = null
       turn.currentFilePath = null
     }
+  }
+
+  /**
+   * 把一段正文（`agent_response` 的 `content`）折进卡片的实时正文。
+   *
+   * 卡片只展示**当前这一次 LLM 调用**的输出：
+   * - 同一 `message_id`（同一次调用的后续增量）→ 拼接；
+   * - 不同 / 未知 `message_id`（新调用；或刷新后卡片正文来自历史快照）→ **覆盖**。
+   *
+   * 旧实现把「未知」也当成拼接，于是同会话刷新（`loadTurnHistory` 清了 tracker）、
+   * 或刷新页面后卡片正文来自后端快照时，新调用的正文会接在上一次调用后面 ——
+   * 这就是「预期覆盖、有时却累加」的来源。
+   */
+  function foldResponseText(turn: TurnSummary, turnId: string, messageId: string, text: string): void {
+    const current = contentIds.get(turnId)
+    turn.finalResponse = current !== undefined && current === messageId ? turn.finalResponse + text : text
+    contentIds.set(turnId, messageId)
   }
 
   function updateTurnSummaryOnMessage(message: Message): void {
@@ -349,12 +384,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
           seen.add(chunkKey)
           seenChunkKeys.set(turnId, seen)
           const isNew = lastResponseIds.get(turnId) !== message.message_id
-          if (parsed.content) {
-            const prev = contentIds.get(turnId)
-            turn.finalResponse =
-              prev !== undefined && prev !== message.message_id ? parsed.content : turn.finalResponse + parsed.content
-            contentIds.set(turnId, message.message_id)
-          }
+          if (parsed.content) foldResponseText(turn, turnId, message.message_id, parsed.content)
           if (parsed.reasoning_content) {
             turn.reasoningContent = isNew ? parsed.reasoning_content : turn.reasoningContent + parsed.reasoning_content
           }
@@ -365,10 +395,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
           // reasoning fragment survives.)
           lastResponseIds.set(turnId, message.message_id)
         } catch {
-          const prev = contentIds.get(turnId)
-          turn.finalResponse =
-            prev !== undefined && prev !== message.message_id ? content : turn.finalResponse + content
-          contentIds.set(turnId, message.message_id)
+          foldResponseText(turn, turnId, message.message_id, content)
         }
       }
       if (canUpdateTurnRunningStatus(turn)) turn.status = 'thinking'
@@ -526,7 +553,14 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       if (loadingMoreTurns.value || loadingTurns.value || !hasMoreTurns.value) return
       loadingMoreTurns.value = true
     } else {
-      if (resetExisting) turnSummaries.value = []
+      // 只在**卡片被丢掉**（`resetExisting`：undo/redo / clear_history）时清实时归并
+      // 状态。同会话刷新会保留本地实时卡片（见 `fetchTurnPage` 的合并规则），它们的
+      // tracker 仍然有效 —— 清掉会把正在流式输出的那次调用误判成「新调用」，正文被
+      // 后半段覆盖截断；会话切换 / 首屏加载留下的陈旧条目由 `pruneTurnTrackers` 收尾。
+      if (resetExisting) {
+        turnSummaries.value = []
+        clearTurnTrackers()
+      }
       // 只有换会话 / 显式重置才把游标归零。同一会话内的刷新（例如从明细模式切回
       // 精简模式）必须保留翻页进度，否则列表里已有的 turn 比游标多，下一次
       // 「加载更多」会拉到已渲染的一页（看起来点了没反应）。
@@ -538,7 +572,6 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       // empty session) once it resolves, and stays true on failure so a retry is offered.
       hasMoreTurns.value = true
       activeTurnIndex.value = -1
-      clearTurnTrackers()
     }
     try {
       // 一次「加载更多」可能要连翻几页：整页都是已撤销 / 已渲染的 turn 时不能停在
@@ -616,6 +649,9 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     const unique = new Map<string, TurnSummary>()
     for (const turn of [...incoming, ...existing]) unique.set(turn.turnId, turn)
     turnSummaries.value = [...unique.values()].sort(compareTurnOrder)
+    // 合并后清掉已消失 turn 的实时归并状态（同会话刷新时**保留**存活 turn 的 tracker，
+    // 否则正在流式输出的调用会被当成新调用）。
+    pruneTurnTrackers()
     // 游标只能按「消耗分页配额的行数」前进，用后端给的 `next_skip`：默认模式下内部
     // 子 agent 的 turn 会附加在每页结果里但不占 limit 配额，若按 `response.turns.length`
     // 前进，每个附加行都会多推进一格 → 每翻一页就整页跳过主 agent 的 turn

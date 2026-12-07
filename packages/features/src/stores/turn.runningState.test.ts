@@ -216,3 +216,119 @@ describe('turn card live state — 当前调用文件路径归属', () => {
     expect(turn().currentFilePath).toBe('/repo/step2.ts')
   })
 })
+
+// ===== 卡片正文（agent response）的实时语义 =====
+// 期望：卡片永远只展示**当前这次 LLM 调用**的流式输出 ——
+//   同一 message_id（同一次调用）的增量拼接；
+//   不同 / 未知 message_id（新调用、刷新后新调用）一律覆盖，绝不累加。
+function backendTurn(overrides: Record<string, unknown> = {}) {
+  return {
+    turn_id: 't-1',
+    sequence_number: 1,
+    agent_id: 'a-main',
+    agent_name: 'Main',
+    started_at: new Date().toISOString(),
+    ended_at: null,
+    duration_seconds: 0,
+    created_at: '',
+    status: 'active',
+    user_message: null,
+    user_messages: [],
+    total_steps: 0,
+    tool_call_stats: [],
+    current_file_path: null,
+    current_todo_list: [],
+    final_response: '',
+    is_reverted: false,
+    last_message_id: null,
+    is_active: true,
+    ...overrides,
+  }
+}
+
+/** 覆盖 `call` 实现，让 `getSessionTurns` 返回指定 snapshot。 */
+function stubTurnHistory(turns: Array<Record<string, unknown>>) {
+  const api = new Map<string, unknown>([
+    ['getSessionAgents', [{ agent_id: 'a-main', name: 'Main', role: 'main_agent', status: 'idle' }]],
+    ['getAgentConfig', { agent_id: 'a-main', config_content: {} }],
+    ['getSessionMessages', { total: 0, messages: [] }],
+    ['getSessionTurns', { total: turns.length, turns, next_skip: turns.length }],
+    ['getRunnerStatus', { status: 'alive' }],
+  ])
+  vi.spyOn(ctx.apiClient, 'call').mockImplementation((async (op: string) => {
+    if (!api.has(op)) throw new Error(`unexpected op: ${op}`)
+    return api.get(op)
+  }) as never)
+}
+
+describe('turn card live response — 覆盖 / 拼接', () => {
+  it('appends deltas of one LLM call', async () => {
+    const chat = boot()
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 0, { content: '第一' }))
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 1, { content: '段' }))
+
+    expect(turn().finalResponse).toBe('第一段')
+  })
+
+  it('overwrites the card when a new LLM call (new message_id) starts', async () => {
+    const chat = boot()
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 0, { content: '调用的想法' }))
+    ctx.emitEvent(messageEvent.name, msg('tool_call', { tool_call_id: 'tc-1', tool_name: 'bash' }))
+    ctx.emitEvent(messageEvent.name, chunk('mc-2', 0, { content: '最终答案' }))
+
+    expect(turn().finalResponse).toBe('最终答案')
+  })
+
+  it('still appends the same call after a same-session turn-history refresh', async () => {
+    const chat = boot()
+    chat.sessionId = 's-1'
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 0, { content: '第一' }))
+    // 流式过程中同会话刷新 turn 历史（切显示模式 / 重连 / undo 后的重载）。
+    stubTurnHistory([])
+    await chat.loadTurnHistory('s-1')
+    expect(turn().finalResponse).toBe('第一')
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 1, { content: '段' }))
+    expect(turn().finalResponse).toBe('第一段')
+  })
+
+  it('does not accumulate a new call on top of text kept across a same-session refresh', async () => {
+    const chat = boot()
+    chat.sessionId = 's-1'
+    await chat.doConnect()
+    const turn = startTurn(chat)
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-1', 0, { content: '上一次调用' }))
+    stubTurnHistory([])
+    await chat.loadTurnHistory('s-1')
+    expect(turn().finalResponse).toBe('上一次调用')
+
+    ctx.emitEvent(messageEvent.name, chunk('mc-2', 0, { content: '新调用' }))
+    expect(turn().finalResponse).toBe('新调用')
+  })
+
+  it('overwrites a card restored from history when a new call streams in', async () => {
+    // 刷新页面：本地卡片不存在，卡片正文来自后端落库的最后一次调用。
+    const chat = boot()
+    chat.sessionId = 's-1'
+    await chat.doConnect()
+    stubTurnHistory([backendTurn({ final_response: '已落库的答案' })])
+    await chat.loadTurnHistory('s-1')
+
+    const card = () => chat.turnSummaries.find((t) => t.turnId === 't-1')!
+    expect(card().finalResponse).toBe('已落库的答案')
+
+    // 进行中的那次调用继续流式输出 → 覆盖，而不是接在落库文本后面。
+    ctx.emitEvent(messageEvent.name, chunk('mc-9', 0, { content: '这次调用' }))
+    expect(card().finalResponse).toBe('这次调用')
+  })
+})

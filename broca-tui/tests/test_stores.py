@@ -8,6 +8,7 @@ Covers:
 - CrewStore: execution list, submit with running check, abort
 """
 
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -330,6 +331,71 @@ class TestChatStore:
         found = store._find_turn("t2")
         assert found is not None
         assert found.agent_id == "a2"
+
+    # ----- 卡片正文（agent response）：同调用拼接 / 新调用覆盖 -----
+    @staticmethod
+    def _response(text: str, index: int = 0) -> dict:
+        """一条 `agent_response` 消息的 data payload（与 wire 格式一致）。"""
+        return {
+            "content": json.dumps(
+                {"content": text, "reasoning_content": "", "index": index}
+            )
+        }
+
+    @pytest.mark.asyncio
+    async def test_agent_response_appends_within_one_call(self, store):
+        store.create_turn_summary("t1", "a1", "Agent")
+        store.update_turn_on_agent_response("t1", self._response("第一"), "m1")
+        store.update_turn_on_agent_response("t1", self._response("段", 1), "m1")
+        assert store.turn_summaries[0].final_response == "第一段"
+
+    @pytest.mark.asyncio
+    async def test_agent_response_overwrites_on_new_call(self, store):
+        """不同 message_id（不同 LLM 调用）必须覆盖，不能拼接、不能加空行分隔。"""
+        store.create_turn_summary("t1", "a1", "Agent")
+        store.update_turn_on_agent_response("t1", self._response("调用一"), "m1")
+        store.update_turn_on_agent_response("t1", self._response("调用二"), "m2")
+        assert store.turn_summaries[0].final_response == "调用二"
+
+    @pytest.mark.asyncio
+    async def test_turn_history_reload_drops_stale_stream_tracker(self, store):
+        """第一页重载会整体换成后端快照 → 旧 tracker 失效，同一调用的后续增量不能再拼上去。"""
+        store.session_id = "s1"
+        store.create_turn_summary("t1", "a1", "Agent")
+        store.update_turn_on_agent_response("t1", self._response("上一次调用"), "m1")
+
+        store._api.get_session_turns = AsyncMock(
+            return_value={
+                "total": 1,
+                "next_skip": 1,
+                "turns": [
+                    {
+                        "turn_id": "t1",
+                        "sequence_number": 1,
+                        "agent_id": "a1",
+                        "agent_name": "Agent",
+                        "started_at": None,
+                        "ended_at": None,
+                        "duration_seconds": 0,
+                        "created_at": "",
+                        "status": "active",
+                        "user_message": None,
+                        "total_steps": 0,
+                        "tool_call_stats": [],
+                        "current_todo_list": [],
+                        "final_response": "已落库的答案",
+                        "is_reverted": False,
+                        "last_message_id": None,
+                    }
+                ],
+            }
+        )
+        await store.load_turn_history()
+        assert store.turn_summaries[0].final_response == "已落库的答案"
+
+        # 同一个 message_id 的后续增量：卡片正文已换成快照，只能覆盖。
+        store.update_turn_on_agent_response("t1", self._response("尾巴", 5), "m1")
+        assert store.turn_summaries[0].final_response == "尾巴"
 
     def test_increment_turn_steps(self, store):
         """Test incrementing turn step count."""
