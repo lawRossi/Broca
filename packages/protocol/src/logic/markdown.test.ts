@@ -61,6 +61,27 @@ test('neutralises javascript: URLs in links and images', () => {
   expect(html).toContain('alt="img"')
 })
 
+test('keeps a lone tilde literal instead of turning it into strikethrough', () => {
+  // Only `~~text~~` is GFM strikethrough. A single `~` shows up in everyday text
+  // (POSIX paths, ranges, approximations) and must never be paired into <del>.
+  const samples = ['路径 ~/Broca 与 ~/tmp', '耗时 1~2 天 ~ 大约', 'pipe ~ stdout ~ stderr', 'a~b~c']
+  for (const source of samples) {
+    const html = renderMarkdown(source)
+    expect(html).not.toContain('<del>')
+    expect(html).toContain(source)
+  }
+})
+
+test('still renders strikethrough for the double-tilde form', () => {
+  expect(renderMarkdown('a ~~gone~~ b')).toContain('<del>gone</del>')
+  expect(renderMarkdown('~~two words~~')).toContain('<del>two words</del>')
+  // Inline formatting inside the deleted span must still be parsed.
+  expect(renderMarkdown('~~**bold** gone~~')).toContain('<del><strong>bold</strong> gone</del>')
+  // Unbalanced delimiters and code spans keep their literal text.
+  expect(renderMarkdown('~~unclosed')).not.toContain('<del>')
+  expect(renderMarkdown('`a~b~c`')).toContain('<code>a~b~c</code>')
+})
+
 test('still renders ordinary markdown', () => {
   const html = renderMarkdown('# Title\n\n- one\n- two\n\n`code`')
   expect(html).toContain('<h1>Title</h1>')

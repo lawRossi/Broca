@@ -3,6 +3,26 @@ import { marked } from 'marked'
 marked.setOptions({ breaks: true, gfm: true })
 
 /**
+ * GFM only defines `~~text~~` as strikethrough, but marked's tokenizer accepts a
+ * single tilde pair too, so ordinary prose — `a~b~c`, `1~2 天`, two `~/path`
+ * occurrences in one line — silently turns into `<del>` spans. Shadow the `del`
+ * tokenizer with one that requires the double-tilde form; a lone `~` then falls
+ * through to the plain-text rule and is rendered literally.
+ */
+const STRIKETHROUGH = /^~~(?=[^\s~])([\s\S]*?[^\s~])~~(?!~)/
+
+marked.use({
+  tokenizer: {
+    del(src: string) {
+      const match = STRIKETHROUGH.exec(src)
+      if (!match) return undefined
+      const text = match[1] ?? ''
+      return { type: 'del', raw: match[0], text, tokens: this.lexer.inlineTokens(text) }
+    },
+  },
+})
+
+/**
  * Elements that must never survive rendering. Their tags — and, for container
  * elements, everything between the opening and closing tag — are dropped.
  */
