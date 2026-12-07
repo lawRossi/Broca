@@ -53,6 +53,25 @@ describe('web 首屏体积', () => {
     }
   })
 
+  it('webview 产物文件名必须带内容 hash（否则装新扩展仍会跑旧 JS）', () => {
+    // VS Code 的 webview 资源缓存按 URI 记，而扩展安装路径不带版本目录
+    // （`~/.vscode/extensions/broca.broca-chat-0.1.0/…`）。用固定名 `assets/index.js`
+    // 时，重装 vsix 后 webview 仍可能命中上一代缓存 —— 回归：公式渲染上线后
+    // 重装扩展依然不渲染。hash 让每次构建都是新 URI。
+    const config = source('broca-vscode/vite.config.ts')
+    for (const field of ['entryFileNames', 'chunkFileNames', 'assetFileNames']) {
+      const line = config.split('\n').find((l) => l.includes(field)) ?? ''
+      expect(line, `${field} 必须带 [hash]`).toContain('[hash]')
+    }
+  })
+
+  it('web 入口必须 no-cache、hash 资源必须 immutable（nginx 模板）', () => {
+    // 同一类陈旧缓存问题的 Web 侧配置（详细断言在 broca/tests/test_static_asset_cache.py）。
+    const install = source('scripts/install.sh')
+    expect(install).toContain('location = /index.html {')
+    expect(install).toContain('immutable')
+  })
+
   it('keeps the extension runtime barrels lazy (no `import * as` in the entries)', () => {
     // `@broca/ui` / `@broca/features` / `@broca/protocol` 是 barrel：名字空间对象一旦挂到
     // `window.__brocaExtensionGlobals` 上就没法被 tree-shake（Rollup 必须留下每个导出）。

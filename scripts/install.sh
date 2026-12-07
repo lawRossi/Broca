@@ -829,6 +829,10 @@ if $IS_MACOS; then
     # 需要设置权限让 nginx 能访问前端静态文件
     NGINX_DIST_DIR="$BROCA_HOME/frontend-dist"
     mkdir -p "$NGINX_DIST_DIR"
+    # 先清空再拷贝：`cp -r` 只覆盖不删除，旧代的 index-<hash>.js 会一直留着，
+    # 被缓存住的旧 index.html 因此仍然能启动（前端「正常」但跑旧代码），
+    # 同时 assets 目录随每次安装无限膨胀。
+    find "$NGINX_DIST_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
     cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
     # 让 _www 用户可以读取前端文件（o+x 可遍历目录，o+r 可读文件）
     chmod o+x "$HOME"
@@ -856,6 +860,8 @@ else
     if $IS_ROOT; then
         # root 用户直接操作，无需 sudo（云容器常见场景）
         mkdir -p "$NGINX_DIST_DIR"
+        # 先清空再拷贝（理由见 macOS 分支）：避免旧代 chunk 残留让旧入口继续可启动。
+        find "$NGINX_DIST_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
         cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         # chown 到 nginx 实际运行用户（若用户不存在会静默失败）
         if id "$NGINX_USER" &>/dev/null; then
@@ -868,6 +874,7 @@ else
         info "前端静态文件已部署到: $NGINX_DIST_DIR (root 直接写入, 用户: $NGINX_USER)"
     elif command -v sudo &>/dev/null; then
         sudo mkdir -p "$NGINX_DIST_DIR"
+        sudo find "$NGINX_DIST_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
         sudo cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         if id "$NGINX_USER" &>/dev/null; then
             sudo chown -R "${NGINX_USER}:${NGINX_USER}" "$NGINX_DIST_DIR" 2>/dev/null || true
@@ -879,6 +886,7 @@ else
     else
         warn "未找到 sudo，请手动复制前端文件:"
         echo "    sudo mkdir -p $NGINX_DIST_DIR"
+        echo "    sudo find $NGINX_DIST_DIR -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
         echo "    sudo cp -r $WEB_DIST_DIR/* $NGINX_DIST_DIR/"
         echo "    sudo chown -R ${NGINX_USER}:${NGINX_USER} $NGINX_DIST_DIR"
         echo "    sudo chmod o+x / /var /var/www /var/www/broca   # 确保 nginx 可遍历"
@@ -886,6 +894,7 @@ else
         # 回退到 ~/.broca/
         NGINX_DIST_DIR="$BROCA_HOME/frontend-dist"
         mkdir -p "$NGINX_DIST_DIR"
+        find "$NGINX_DIST_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
         cp -r "$WEB_DIST_DIR/"* "$NGINX_DIST_DIR/"
         warn "已回退部署到 $NGINX_DIST_DIR"
         echo "  如遇权限错误，运行: chmod o+x ~ ~/.broca $NGINX_DIST_DIR"
@@ -971,6 +980,18 @@ server {
         proxy_set_header X-Forwarded-Proto https;
     }
 
+    # index.html 不带内容 hash：必须每次回源校验。否则浏览器会把旧入口和它引用的
+    # 旧 chunk 一起缓存住，新产物上线后页面「照常打开、控制台无报错」，但跑的仍是
+    # 旧 JS（回归：公式渲染上线后前端看起来没更新）。
+    location = /index.html {
+        add_header Cache-Control "no-cache, must-revalidate";
+    }
+
+    # /assets 下的文件名带内容 hash，可以长期强缓存。
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
+    }
+
     # SPA 路由: 所有非文件请求返回 index.html
     location / {
         try_files \$uri \$uri/ /index.html;
@@ -1020,6 +1041,18 @@ server {
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto http;
+    }
+
+    # index.html 不带内容 hash：必须每次回源校验。否则浏览器会把旧入口和它引用的
+    # 旧 chunk 一起缓存住，新产物上线后页面「照常打开、控制台无报错」，但跑的仍是
+    # 旧 JS（回归：公式渲染上线后前端看起来没更新）。
+    location = /index.html {
+        add_header Cache-Control "no-cache, must-revalidate";
+    }
+
+    # /assets 下的文件名带内容 hash，可以长期强缓存。
+    location /assets/ {
+        add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
     # SPA 路由: 所有非文件请求返回 index.html

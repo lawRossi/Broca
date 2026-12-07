@@ -1124,6 +1124,17 @@ http {{
             proxy_set_header X-Forwarded-Proto $scheme;
         }}
 
+        # index.html 不带内容 hash：必须每次回源校验。否则浏览器会把旧入口和它引用的
+        # 旧 chunk 一起缓存住，新产物上线后页面「照常打开、控制台无报错」，但跑的仍是旧 JS。
+        location = /index.html {{
+            add_header Cache-Control "no-cache, must-revalidate";
+        }}
+
+        # /assets 下的文件名带内容 hash，可以长期强缓存。
+        location /assets/ {{
+            add_header Cache-Control "public, max-age=31536000, immutable";
+        }}
+
         # SPA 路由: 所有非文件请求返回 index.html
         location / {{
             try_files $uri $uri/ /index.html;
