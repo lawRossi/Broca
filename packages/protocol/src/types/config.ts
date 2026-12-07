@@ -134,13 +134,18 @@ export interface ExecutionConfig {
   step_max_errors?: number
   llm_retry_delay?: number
   tool_call_timeout?: number
-  assign_task_timeout?: number
   llm_timeout?: number
   llm_first_chunk_timeout?: number
   dead_loop_window?: number
   message_queue_size?: number
   permission_request_timeout?: number
   agent_query_timeout?: number
+  /** Agent 暂停机制总开关（false ⇒ agent_pause 工具与 /pause 命令都拒绝） */
+  agent_pause_enabled?: boolean
+  /** 暂停时长下限（秒）：工具/命令传入的 timeout 只能往上抬 */
+  agent_pause_min_timeout?: number
+  /** bash 后台命令结束时是否自动产生一条完成通知（AGENT_NOTIFY 语义） */
+  bash_background_auto_notify?: boolean
   tool_execution_mode?: 'parallel' | 'serial'
   execution_mode?: 'blocking' | 'non_blocking'
   max_parallel_tools?: number

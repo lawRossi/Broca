@@ -41,6 +41,10 @@ def _make_agent():
     agent.persistent_memory_manager = None
     agent._seen_message_ids = set()
     agent._DEDUP_MAX_SIZE = 2000
+    # 暂停机制（与 Agent.__init__ 保持一致；_receive_message 会读它做唤醒）
+    from broca.agent_pause import PauseController
+
+    agent.pause_controller = PauseController(agent.agent_id, min_timeout=60.0)
     return agent
 
 

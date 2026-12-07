@@ -99,6 +99,9 @@ const statusConfig: Record<string, StatusCfg> = {
   running: { color: 'var(--broca-color-primary)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
   busy: { color: 'var(--broca-color-primary)', bg: 'rgba(59, 130, 246, 0.12)', label: '运行中' },
   connecting: { color: 'var(--broca-color-warning)', bg: 'rgba(234, 179, 8, 0.12)', label: '连接中' },
+  // 显式暂停（/pause 或 request_pause）：后端 agent_status 会落成 "paused"，
+  // 少了这一项就会落到 disconnected 兜底、把"已暂停"显示成"断开"。
+  paused: { color: 'var(--broca-color-warning)', bg: 'rgba(234, 179, 8, 0.12)', label: '已暂停' },
   disconnected: { color: 'var(--broca-color-fg-muted)', bg: 'rgba(156, 163, 175, 0.12)', label: '断开' },
 }
 function statusCfg(status?: string): StatusCfg {

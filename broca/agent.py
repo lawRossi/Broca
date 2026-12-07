@@ -10,6 +10,11 @@ import uuid
 from typing import Any, Optional
 
 from broca.agent_configs import AgentConfig
+from broca.agent_pause import (
+    PauseController,
+    WakeSource,
+    agent_wake_registry,
+)
 from broca.context import Context
 from broca.llm import LLMClient
 from broca.logging_config import get_logger
@@ -35,6 +40,8 @@ class Agent:
     STATUS_IDLE = "idle"
     STATUS_RUNNING = "running"
     STATUS_DISCONNECTED = "disconnected"
+    # 显式暂停（只有 agent_pause 工具 / /pause 命令会写入；永远不做自动暂停）
+    STATUS_PAUSED = "paused"
 
     def __init__(
         self,
@@ -79,6 +86,19 @@ class Agent:
         # 消息去重：防止 SocketIO 重连/retry 导致同一 message_id 重复入队
         self._seen_message_ids: set[str] = set()
         self._DEDUP_MAX_SIZE = 2000
+
+        # ── 暂停机制 ──────────────────────────────────────────────────
+        # 状态机：只能被 agent_pause 工具 / /pause 命令显式触发（无自动暂停）。
+        self.pause_controller = PauseController(
+            self.agent_id,
+            min_timeout=getattr(
+                self.config.execution_config, "agent_pause_min_timeout", 60
+            ),
+        )
+        # 进程内查表：让 Scheduler 能把"后台命令结束"直投给本 agent。
+        # 在 __init__ 注册（WeakValueDictionary 不阻止回收），否则 turn 尚未结束
+        # 就结束的后台命令会查不到 agent 而退化到 socket 路径。
+        agent_wake_registry.register(self)
 
     @classmethod
     async def create(
@@ -326,6 +346,178 @@ class Agent:
         except Exception as e:
             logger.warning(f"Failed to persist agent status {new_status}: {e}")
 
+    # ── 暂停 / 唤醒（唯一的状态写入点）──────────────────────────────
+    async def pause(
+        self,
+        reason: str,
+        *,
+        timeout: Optional[float] = None,
+        detail: Optional[str] = None,
+    ) -> bool:
+        """显式进入暂停状态。
+
+        只有两个入口会调用它：``agent_pause`` 工具与 ``/pause`` 命令。
+        **无条件** ``_set_status(PAUSED)``：``agent_pause(wait)`` 与 ``/pause``
+        都不在 idle 语境，若只在"非 running"时置位，``paused`` 就永远写不进
+        DB ⇒ Web/TUI 看不见（v3 的真实 bug）。
+
+        Returns:
+            ``True`` 已进入暂停；``False`` 暂停机制被配置关闭（调用方据此报错）。
+        """
+        exec_cfg = getattr(self.config, "execution_config", None)
+        if not getattr(exec_cfg, "agent_pause_enabled", True):
+            logger.info(f"Agent {self.agent_id}: pause refused (disabled by config)")
+            return False
+
+        await self.pause_controller.pause(reason, timeout=timeout, detail=detail)
+        await self._set_status(self.STATUS_PAUSED)
+        return True
+
+    async def resume(
+        self, source: str, detail: Optional[str] = None
+    ) -> None:
+        """解除暂停 —— 唯一的**状态回落点**。
+
+        有 turn 在执行（``_abort_task`` 未清空）时回 ``running``，否则回 ``idle``；
+        一律回 idle 会让前端把仍在跑的 turn 误判为结束。
+        """
+        await self.pause_controller.wake(source, detail=detail)
+        await self._set_status(
+            self.STATUS_RUNNING if self._abort_task is not None else self.STATUS_IDLE
+        )
+
+    @staticmethod
+    def _infer_wake_source(message: Message) -> str:
+        """从消息推断唤醒来源（写入 ``last_wake_source``）。"""
+        data = message.data or {}
+        if data.get("kind") == "background_job":
+            return WakeSource.BACKGROUND_JOB
+        if message.message_type == MessageType.USER_MESSAGE:
+            return WakeSource.USER_MESSAGE
+        if message.message_type in (
+            MessageType.AGENT_NOTIFY,
+            MessageType.AGENT_REQUEST,
+            MessageType.AGENT_DELEGATE,
+            MessageType.AGENT_QUERY,
+        ):
+            return WakeSource.AGENT_MESSAGE
+        return WakeSource.AGENT_MESSAGE
+
+    def _is_duplicate(self, message_id: str) -> bool:
+        """消息去重（SocketIO 重连/retry 会导致同一 message_id 重复投递）。"""
+        if message_id in self._seen_message_ids:
+            return True
+        self._seen_message_ids.add(message_id)
+        if len(self._seen_message_ids) > self._DEDUP_MAX_SIZE:
+            # 淘汰最早的消息 ID（set 无序，清除一半即可）
+            it = iter(self._seen_message_ids)
+            to_remove = set(list(it)[: self._DEDUP_MAX_SIZE // 2])
+            self._seen_message_ids -= to_remove
+        return False
+
+    def _take_background_notices(self) -> list[Message]:
+        """摘出队列里已到达的后台命令完成通知（**同步方法，内部无 await**）。
+
+        ``agent_pause(wait)`` 返回前调用：这些通知的内容已经作为工具结果返回，
+        若不摘走，``start()`` 会在 turn 结束后再取到它并多开一轮 turn。
+
+        无 await 点 ⇒ 事件循环不会在"弹出 / 放回"之间切走，回填数量 ≤ 弹出数量
+        ⇒ ``QueueFull`` 不可达，不需要锁。
+        """
+        capacity = self.message_queue.qsize()
+        kept: list[Message] = []
+        taken: list[Message] = []
+        for _ in range(capacity):
+            try:
+                msg = self.message_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if (msg.data or {}).get("kind") == "background_job":
+                taken.append(msg)
+            else:
+                kept.append(msg)
+        for msg in kept:
+            try:
+                self.message_queue.put_nowait(msg)
+            except asyncio.QueueFull:  # 理论不可达
+                logger.warning(
+                    f"Agent {self.agent_id}: queue full while re-queueing {msg.message_type}"
+                )
+        return taken
+
+    def _drop_oldest_background_notice(self) -> bool:
+        """丢掉最旧的一条后台通知以腾出队列空位（同步，无 await）。"""
+        capacity = self.message_queue.qsize()
+        kept: list[Message] = []
+        dropped = False
+        for _ in range(capacity):
+            try:
+                msg = self.message_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if not dropped and (msg.data or {}).get("kind") == "background_job":
+                dropped = True
+                continue
+            kept.append(msg)
+        for msg in kept:
+            try:
+                self.message_queue.put_nowait(msg)
+            except asyncio.QueueFull:
+                logger.warning(
+                    f"Agent {self.agent_id}: queue full while restoring messages"
+                )
+        return dropped
+
+    async def deliver_background_notice(
+        self, *, job_id: str, content: str, payload: dict
+    ) -> None:
+        """后台命令完成通知的**唯一**消息构造点。
+
+        构造一条普通 ``AGENT_NOTIFY``（与其它 agent notify 完全同权），因此天然
+        继承既有语义：空闲时 ``start()`` 开一次普通 turn、turn 内被引擎注入、
+        暂停时唤醒。**不建缓冲、不延迟、不特判 kind。**
+
+        **投递永不阻塞**：本方法在对 ``Scheduler._wait_and_record`` 的 await 链上
+        被调用，一旦挂住，该 job 的 ``create_execution`` 落库也会被卡住。丢一条
+        通知是可接受的（``execution`` 记录仍是自查出口），丢落库记录不可接受。
+        """
+        payload = payload or {}
+        message = Message(
+            message_type=MessageType.AGENT_NOTIFY,
+            role=MessageRole.USER,
+            sender_id="process_manager",
+            receiver_id=self.agent_id,
+            session_id=self.session_id,
+            data={
+                "source_agent": "process_manager",
+                "content": content,
+                "kind": "background_job",
+                "job_id": job_id,
+                "exit_code": payload.get("exit_code"),
+            },
+        )
+        if self._is_duplicate(message.message_id):
+            return
+        try:
+            self.message_queue.put_nowait(message)
+        except asyncio.QueueFull:
+            if not self._drop_oldest_background_notice():
+                logger.warning(
+                    f"Agent {self.agent_id}: message_queue full, dropping "
+                    f"background notice job={job_id}"
+                )
+                return
+            try:
+                self.message_queue.put_nowait(message)
+            except asyncio.QueueFull:
+                logger.warning(
+                    f"Agent {self.agent_id}: message_queue full, dropping "
+                    f"background notice job={job_id}"
+                )
+                return
+        if self.pause_controller.is_paused:
+            await self.resume(source=WakeSource.BACKGROUND_JOB)
+
     def get_stats(self) -> dict[str, Any]:
         """Get current statistics"""
         return {
@@ -405,22 +597,21 @@ class Agent:
         )
 
     async def _receive_message(self, message: Message):
-        """Receive message from communication channel (with dedup)"""
+        """Receive message from communication channel (with dedup + wake)"""
         # 去重：防止 SocketIO 重连/retry 导致同一 message_id 重复处理
-        if message.message_id in self._seen_message_ids:
+        if self._is_duplicate(message.message_id):
             logger.debug(
                 f"Agent {self.agent_id}: deduplicated message {message.message_id}"
             )
             return
-        self._seen_message_ids.add(message.message_id)
-        if len(self._seen_message_ids) > self._DEDUP_MAX_SIZE:
-            # 淘汰最早的消息 ID（set 无序，清除一半即可）
-            it = iter(self._seen_message_ids)
-            to_remove = set(list(it)[: self._DEDUP_MAX_SIZE // 2])
-            self._seen_message_ids -= to_remove
 
         logger.info(f"Received message {message.message_type}")
         await self.message_queue.put(message)
+
+        # 唤醒漏斗：用户消息 / agent 消息 / 后台通知都走这里。
+        # 消息**留在队列里**由 start() 照常处理（与既有语义一致，不丢不重）。
+        if self.pause_controller.is_paused:
+            await self.resume(source=self._infer_wake_source(message))
 
     async def _handle_incoming_request(self, comm: AgentCommunication):
         """Handle an incoming ``AGENT_REQUEST``: process autonomously and *guarantee*
@@ -518,13 +709,17 @@ class Agent:
         """Handle Socket.io disconnect event — mark as disconnected.
 
         SocketIOClient 在检测到底层连接断开时触发 "disconnect" 事件。
-        仅在非 running 状态下标记为 disconnected，避免覆盖任务执行中的
-        running 状态（长工具执行期间 Socket.IO 可能短暂断连）。
+        仅在非 running / 非 paused 状态下标记为 disconnected，避免覆盖
+        任务执行中的 running 状态，也避免把「已暂停」冲成「断开连接」
+        （短时 socket 抖动不应改写业务状态；paused 的权威出口只有
+        resume() / 到点超时）。
         """
-        if self.status == self.STATUS_RUNNING:
+        if self.status in (self.STATUS_RUNNING, self.STATUS_PAUSED):
             logger.info(
-                "Agent %s socket disconnected during running, keeping running status",
+                "Agent %s socket disconnected during %s, keeping %s status",
                 self.agent_id,
+                self.status,
+                self.status,
             )
             return
         logger.info(
@@ -607,6 +802,12 @@ class Agent:
         await self.permission_provider.handle_permission_response(message)
 
     def stop(self):
+        # 同步踢出暂停分支：runner._shutdown 只等 2s 就 cancel，不能等超时
+        self.pause_controller.wake_nowait(WakeSource.STOPPED)
+        if self.status == self.STATUS_PAUSED:
+            # 同步方法无法 await _set_status；内存态立刻离开 paused，
+            # DB 由随后的 disconnect()/_set_status 收口。
+            self.status = self.STATUS_IDLE
         self.running = False
 
     def _drain_user_messages(self, first_msg: Message) -> list[Message]:
@@ -679,6 +880,13 @@ class Agent:
                         await self._set_status(self.STATUS_DISCONNECTED)
                         self.running = False
                         break
+                # 暂停分支：不消费 message_queue，只等唤醒事件 / 到点。
+                # 唤醒后走唯一的 resume()（状态校正 + 记录 last_wake_source），
+                # 再把控制权交回循环继续取消息。
+                if self.pause_controller.is_paused:
+                    source = await self.pause_controller.wait_for_wakeup()
+                    await self.resume(source)
+                    continue
                 message = await asyncio.wait_for(self.message_queue.get(), timeout=1)
                 if message.message_type == MessageType.USER_MESSAGE:
                     if not await self._try_dispatch_inline_command(message):
@@ -806,7 +1014,13 @@ class Agent:
                 if not self.config.save_history:
                     await self.reset()
                 self._abort_task = None
-                await self._set_status(self.STATUS_IDLE)
+                # 状态只由 is_paused 决定：**没有**任何自动暂停逻辑。
+                # 后台命令在跑 / turn 如何收尾都不会让状态变成 paused。
+                await self._set_status(
+                    self.STATUS_PAUSED
+                    if self.pause_controller.is_paused
+                    else self.STATUS_IDLE
+                )
 
     async def _handle_command(
         self, name: str, args: str, original_message: Message
@@ -887,6 +1101,12 @@ class Agent:
         """
         logger.info("Aborting agent execution")
 
+        # 顺序敏感：executor 对 CancelledError 不吞，工具 finally 里的 await resume()
+        # 在取消路径上可能被截断 ⇒ 必须先 resume（先落库回 idle/running）再 cancel，
+        # 否则会留下"cancel 后 paused 永不复位"。
+        if self.pause_controller.is_paused:
+            await self.resume(WakeSource.STOPPED)
+
         self.execution_engine.abort()
         if self._abort_task and not self._abort_task.done():
             logger.info("Cancelling execution task...")
@@ -960,6 +1180,10 @@ class Agent:
         3. ``registry.release(agent_id)`` — release all per-agent instances
         """
         self.execution_engine.abort()
+        # 停机清理：暂停态先解除（同步/落库），再注销进程内唤醒表
+        if self.pause_controller.is_paused:
+            await self.resume(WakeSource.STOPPED)
+        agent_wake_registry.unregister(self.agent_id)
         await self.communicator.disconnect()
         await self._set_status(self.STATUS_DISCONNECTED)
 

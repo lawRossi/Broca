@@ -736,6 +736,7 @@ class FakeRunAgent:
 
     STATUS_RUNNING = "running"
     STATUS_IDLE = "idle"
+    STATUS_PAUSED = "paused"
 
     def __init__(self, messenger, agent_id="A", execution_mode="non_blocking"):
         self.agent_id = agent_id
@@ -751,6 +752,13 @@ class FakeRunAgent:
             "C", (), {"save_history": True, "execution_config": execution_config}
         )()
         self._status = None
+        # 暂停机制：run() 的 finally 只按 is_paused 写状态；_receive_message 用它唤醒
+        from broca.agent_pause import PauseController
+
+        self.pause_controller = PauseController(agent_id, min_timeout=60.0)
+        self._seen_message_ids = set()
+        self._DEDUP_MAX_SIZE = 1000
+        self._is_duplicate = lambda message_id: Agent._is_duplicate(self, message_id)
 
     async def _set_status(self, status):
         self._status = status

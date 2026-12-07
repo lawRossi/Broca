@@ -40,6 +40,7 @@ class AutoDiscoverToolManager(ToolManagerABC):
         "web_fetch",
         "web_search",
         "ask_user",
+        "agent_pause",
         "communicate",
         "task_management",
         "todo_management",

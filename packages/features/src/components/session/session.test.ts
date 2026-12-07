@@ -370,3 +370,56 @@ describe('shared sidebars', () => {
     expect(wrapper.emitted('navigate')?.at(-1)).toEqual(['jobs'])
   })
 })
+
+/**
+ * Task 4.1 / G4：`paused` 在**真实组件渲染**里必须是「已暂停」。
+ *
+ * 起因（审查发现的真实缺陷）：Web 侧栏的状态胶囊走的是组件内的 `statusConfig`
+ * 映射，而不是 store 里的 `getStatusText()`。当初只补了 store，paused 就落到
+ * `disconnected` 兜底、把「已暂停」渲染成「断开」——单测（store 层）全绿而界面错。
+ * 因此这里必须断言**组件 DOM**：文案 + `data-status` + 着色，三者缺一都不算"看得见"。
+ */
+describe('AgentSidebar paused 渲染（G4）', () => {
+  const pausedAgents: Agent[] = [
+    { agent_id: 'p1', config_id: 'c1', session_id: 's-1', name: 'Broca', status: 'paused', created_at: '2025-01-01' },
+    { agent_id: 'p2', config_id: 'c2', session_id: 's-1', name: 'Idle', status: 'idle', created_at: '2025-01-01' },
+    {
+      agent_id: 'p3',
+      config_id: 'c3',
+      session_id: 's-1',
+      name: 'Gone',
+      status: 'disconnected',
+      created_at: '2025-01-01',
+    },
+  ]
+
+  it('paused 胶囊文案为「已暂停」且取 warning 配色（不退化成「断开」）', () => {
+    const wrapper = mount(AgentSidebar, { props: { agents: pausedAgents } })
+    const card = wrapper.get('[data-testid="agent-card-p1"]')
+    const pill = card.get('.broca-agent-sidebar__status')
+
+    expect(pill.text()).toBe('已暂停')
+    expect(pill.attributes('data-status')).toBe('paused')
+    expect(pill.text()).not.toBe('断开')
+    expect(pill.text()).not.toBe('空闲')
+    // 与 running/idle 可区分：warning 色，不是 muted 灰（断开）
+    expect(pill.attributes('style')).toContain('var(--broca-color-warning)')
+    expect(pill.attributes('style')).not.toContain('var(--broca-color-fg-muted)')
+  })
+
+  it('同一侧栏里 paused / idle / disconnected 三者文案互不相同', () => {
+    const wrapper = mount(AgentSidebar, { props: { agents: pausedAgents } })
+    const label = (id: string): string =>
+      wrapper.get(`[data-testid="agent-card-${id}"] .broca-agent-sidebar__status`).text()
+
+    expect([label('p1'), label('p2'), label('p3')]).toEqual(['已暂停', '空闲', '断开'])
+  })
+
+  it('paused 不显示中断按钮（只有 running/busy 才有），也不带 running 的脉冲点', () => {
+    const wrapper = mount(AgentSidebar, { props: { agents: pausedAgents } })
+    const card = wrapper.get('[data-testid="agent-card-p1"]')
+
+    expect(card.find('[data-testid="agent-stop-btn"]').exists()).toBe(false)
+    expect(card.get('.broca-agent-sidebar__status-dot').classes()).not.toContain('is-pulse')
+  })
+})

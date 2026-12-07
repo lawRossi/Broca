@@ -334,6 +334,59 @@ describe('agent slice', () => {
     expect(agents.agentConfigs.value.size).toBe(0)
     expect(agents.parseMention('@Coder x')).toEqual({ targetAgentId: null, cleanText: '@Coder x' })
   })
+
+  // ── 暂停可见性（agent-pause-mechanism / Task 3.3）─────────────────────────
+  it('renders paused with its own label/colour instead of falling back', () => {
+    const agents = createAgentSlice()
+
+    expect(agents.getStatusText('paused')).toBe('已暂停')
+    expect(agents.getStatusColor('paused')).toBe('warning')
+  })
+
+  it('keeps status "paused" coming from getSessionAgents', async () => {
+    api(ctx, {
+      getSessionAgents: () => [{ ...AGENT_MAIN, status: 'paused' }],
+      getAgentConfig: () => ({ agent_id: 'a-main', config_content: {} }),
+    })
+    const agents = createAgentSlice()
+
+    await agents.fetchAgents('s-1')
+
+    expect(agents.agents.value[0]?.status).toBe('paused')
+    // preserveRunning 的兜底不能把 paused 洗成 running/idle
+    await agents.fetchAgents('s-1', { preserveRunning: true })
+    expect(agents.agents.value[0]?.status).toBe('paused')
+  })
+
+  it('paused is sticky against turn_end idle but yields to the fetchAgents poll', async () => {
+    const list = [{ ...AGENT_MAIN, status: 'paused' }]
+    api(ctx, {
+      getSessionAgents: () => list,
+      getAgentConfig: () => ({ agent_id: 'a-main', config_content: {} }),
+    })
+    const agents = createAgentSlice()
+    await agents.fetchAgents('s-1')
+
+    agents.updateAgentStatus('a-main', 'paused')
+    expect(agents.getAgentById('a-main')?.status).toBe('paused')
+
+    // turn_end / reconcileWithAgentStatus 无条件写 idle —— 不能冲掉已显示的 paused
+    agents.updateAgentStatus('a-main', 'idle')
+    expect(agents.getAgentById('a-main')?.status).toBe('paused')
+
+    // 但 paused→running / paused→disconnected 照常生效（不要过度粘滞）
+    agents.updateAgentStatus('a-main', 'running')
+    expect(agents.getAgentById('a-main')?.status).toBe('running')
+    agents.updateAgentStatus('a-main', 'paused')
+    agents.updateAgentStatus('a-main', 'disconnected')
+    expect(agents.getAgentById('a-main')?.status).toBe('disconnected')
+    agents.updateAgentStatus('a-main', 'paused')
+
+    // 后端恢复后，下一次 fetchAgents 是最终权威
+    list[0] = { ...AGENT_MAIN, status: 'idle' }
+    await agents.fetchAgents('s-1')
+    expect(agents.agents.value[0]?.status).toBe('idle')
+  })
 })
 
 async function events(agents: ReturnType<typeof createAgentSlice>, sessionId: string, agentId: string) {

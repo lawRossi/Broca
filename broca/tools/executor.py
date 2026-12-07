@@ -317,6 +317,13 @@ class DefaultToolExecutor(ToolExecutor):
         wrapped by the outer watchdog:
 
         * ``ask_user`` — waits for a user answer (``agent_query_timeout``)
+        * ``agent_pause`` — waits for a wake-up; its own budget is
+          ``PauseController.effective_timeout + grace`` (the pause duration,
+          floored by ``agent_pause_min_timeout``). Wrapping it in
+          ``tool_call_timeout`` would silently truncate a legitimate wait.
+          NOTE: this is **not** a dead-loop exemption — ``DeadLoopHook`` is
+          untouched, so 3 identical ``agent_pause`` calls still trip
+          ``DEAD_LOOP``.
         * ``bash --background`` — returns immediately, runs detached
         * ``communicate`` — blocks on the target's reply; its single timeout
           is ``CommunicationPolicy.request_timeout`` in the messenger.
@@ -327,7 +334,7 @@ class DefaultToolExecutor(ToolExecutor):
                 return bool(args_dict.get("background", False))
             except (json.JSONDecodeError, TypeError):
                 return False
-        if tool_name in ("ask_user", "communicate"):
+        if tool_name in ("ask_user", "agent_pause", "communicate"):
             return True
         return False
 

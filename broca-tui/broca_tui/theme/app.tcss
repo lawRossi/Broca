@@ -311,6 +311,10 @@ Label {
     color: $warning;
 }
 
+.agent-status.paused {
+    color: $warning;
+}
+
 .agent-status.disconnected {
     color: $gray-400;
 }

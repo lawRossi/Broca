@@ -254,6 +254,30 @@ class TestParseMessageRawInput:
         result = llm_client.parse_message("openai", "gpt-4o", msg)
         assert result["raw_input"] == "[Delegate task-1 receipt from assistant]: done"
 
+    def test_agent_notify_prefix_is_not_doubled(self, llm_client):
+        """回归: 正文已自带 ``[Notify from ...]: `` 前缀时不得再包一层。
+
+        生产日志里出现过 ``[Notify from process_manager]: [Notify from process_manager]:
+        [Background job finished] ...``：`Scheduler._build_completion_notification`
+        为了满足"工具结果里也能看出是 notify"自带前缀，而这里又无条件包一层。
+        """
+        msg = MagicMock(spec=Message)
+        msg.message_type = MessageType.AGENT_NOTIFY
+        msg.data = {
+            "source_agent": "process_manager",
+            "content": (
+                "[Notify from process_manager]: [Background job finished] job_id: job-1"
+            ),
+            "kind": "background_job",
+        }
+
+        result = llm_client.parse_message("openai", "gpt-4o", msg)
+
+        assert result["raw_input"] == (
+            "[Notify from process_manager]: [Background job finished] job_id: job-1"
+        )
+        assert result["raw_input"].count("[Notify from ") == 1
+
 
 class TestAggregateFunctions:
     """测试聚合函数"""

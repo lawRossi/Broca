@@ -376,3 +376,99 @@ class TestAgentConfigDialog:
                 ids = [o[1] if isinstance(o, tuple) else o.value
                        for o in model_select._options]
                 assert "glm-4.7" in ids
+
+
+# ============================================================================
+# AgentCard paused visibility (agent-pause-mechanism / Task 3.3)
+# ============================================================================
+
+def make_agent_card(**kwargs):
+    """Create an AgentCard payload with sensible defaults."""
+    defaults = {
+        "agent_id": "a-paused",
+        "session_id": "s-1",
+        "name": "Paused Agent",
+        "role": "code_assistant",
+        "description": "",
+        "agent_status": "paused",
+        "total_llm_calls": 3,
+        "last_context_length": 1024,
+        "total_input_tokens": 10,
+        "total_output_tokens": 20,
+    }
+    defaults.update(kwargs)
+    return defaults
+
+
+class TestAgentCardPausedStatus:
+    """暂停状态必须「看得见」：文案 + 真的挂上的 CSS 类。
+
+    只加 `.agent-status.paused` 配色规则不够 —— 若 compose 没把 `paused` 拼进
+    `classes`，规则就是死代码，用户看到的还是默认颜色。这里把两者一起固定。
+    """
+
+    def test_status_display_text(self):
+        """`_get_status_display("paused")` 返回「⏸ 已暂停」。"""
+        from broca_tui.widgets.agent_sidebar import AgentCard
+
+        assert AgentCard._get_status_display("paused") == "⏸ 已暂停"
+
+    def test_theme_has_paused_rule(self):
+        """主题里必须有 `.agent-status.paused` 的配色规则（配合上面的挂类断言）。"""
+        from pathlib import Path
+
+        import broca_tui
+
+        tcss = Path(broca_tui.__file__).parent / "theme" / "app.tcss"
+        assert ".agent-status.paused" in tcss.read_text(encoding="utf-8")
+
+    @pytest.mark.asyncio
+    async def test_paused_card_mounts_label_and_class(self):
+        """挂载 1 个 paused 卡片：Label 文案为「⏸ 已暂停」且带 `paused` 类。"""
+        from textual.app import App
+        from textual.widgets import Label
+
+        from broca_tui.widgets.agent_sidebar import AgentCard
+
+        class CardApp(App):
+            def compose(self):
+                yield AgentCard(make_agent_card())
+
+        app = CardApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            card = app.query_one(AgentCard)
+            label = card.query_one(".agent-status", Label)
+            assert str(label.render()) == "⏸ 已暂停"
+            assert "paused" in label.classes
+            # 旧状态类不能残留（classes 是整体替换的）
+            assert "idle" not in label.classes
+
+    @pytest.mark.asyncio
+    async def test_status_update_switches_class_to_paused(self):
+        """运行中 → 暂停时，in-place 更新也要切文案 + 换类。"""
+        from textual.app import App
+        from textual.widgets import Label
+
+        from broca_tui.widgets.agent_sidebar import AgentCard
+
+        agent = make_agent_card(agent_status="running")
+
+        class CardApp(App):
+            def compose(self):
+                yield AgentCard(agent)
+
+        app = CardApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            card = app.query_one(AgentCard)
+            label = card.query_one(".agent-status", Label)
+            assert "running" in label.classes
+
+            card._agent["agent_status"] = "paused"
+            card._update_status_display()
+            await pilot.pause()
+
+            assert str(label.render()) == "⏸ 已暂停"
+            assert "paused" in label.classes
+            assert "running" not in label.classes

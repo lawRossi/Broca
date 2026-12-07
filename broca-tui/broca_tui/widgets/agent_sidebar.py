@@ -659,6 +659,7 @@ class AgentCard(Widget):
             "idle": "● 空闲",
             "running": "▶ 运行中",
             "connecting": "◐ 连接中",
+            "paused": "⏸ 已暂停",
             "disconnected": "○ 已断开",
         }
         return status_map.get(status, status)

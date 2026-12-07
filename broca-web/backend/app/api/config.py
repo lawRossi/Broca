@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from loguru import logger
 
 from app.api.deprecated_general_keys import strip_deprecated_general_keys
+from app.api.deprecated_execution_keys import strip_deprecated_execution_keys
 from app.schemas.schemas import (
     ApiResponse,
     GeneralConfigUpdateRequest,
@@ -46,18 +47,21 @@ KNOWN_GENERAL_CONFIG_FIELDS = (
     "storage",
     "search",
 )
-# execution 分组下的已知字段（数字型，执行引擎相关；顺序保持写回）
+# execution 分组下的已知字段（执行引擎相关；顺序保持写回）
 KNOWN_EXECUTION_CONFIG_FIELDS = (
     "step_max_errors",
     "llm_retry_delay",
     "tool_call_timeout",
-    "assign_task_timeout",
     "llm_timeout",
     "llm_first_chunk_timeout",
     "dead_loop_window",
     "message_queue_size",
     "permission_request_timeout",
     "agent_query_timeout",
+    # ── Agent 暂停机制（显式暂停；无任何自动暂停）──
+    "agent_pause_enabled",
+    "agent_pause_min_timeout",
+    "bash_background_auto_notify",
     "tool_execution_mode",
     "execution_mode",
     "max_parallel_tools",
@@ -70,6 +74,8 @@ KNOWN_EXECUTION_CONFIG_FIELDS = (
     "runner_log_gc_days",
     "runner_log_gc_interval",
 )
+# execution 分组中允许布尔类型的字段（其余字段必须为非负数字）
+_EXECUTION_BOOL_FIELDS = frozenset({"agent_pause_enabled", "bash_background_auto_notify"})
 # execution 分组中允许字符串类型的字段（其余字段必须为非负数字）
 _EXECUTION_STRING_FIELDS = frozenset({"tool_execution_mode", "execution_mode"})
 # execution 分组中的枚举字段：字符串字段里必须进一步取值合法的
@@ -323,6 +329,15 @@ def _validate_execution_config(config: Any) -> None:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Execution config field '{key}' must be one of {sorted(allowed)}, got '{value}'",
+                )
+        elif key in _EXECUTION_BOOL_FIELDS:
+            # 布尔开关（agent_pause_enabled / bash_background_auto_notify）：
+            # 只接受真正的 bool —— 数字 0/1 会被前端 input-number 误写进来，
+            # 而 `bool("false")` / `int` 混用会让"关掉的通知"在运行时被当成开启。
+            if not isinstance(value, bool):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Execution config field '{key}' must be a boolean",
                 )
         elif isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise HTTPException(
@@ -725,8 +740,11 @@ async def update_general_config(request: GeneralConfigUpdateRequest) -> ApiRespo
     """保存基础配置：校验 + 仅写回已知字段（未知字段丢弃）+ 备份 + 原子写"""
     try:
         # 旧前端仍会带已废弃的键：先丢掉再校验，否则会以「未知字段」400
-        # （见 app/api/deprecated_general_keys.py）。
-        config = strip_deprecated_general_keys(request.config)
+        # （见 app/api/deprecated_general_keys.py；execution 组内的已废弃键见
+        # app/api/deprecated_execution_keys.py）。
+        config = strip_deprecated_execution_keys(
+            strip_deprecated_general_keys(request.config)
+        )
         _validate_general_config(config)
         filtered = _filter_general_config(config)
         _atomic_write_json(GENERAL_CONFIG_PATH, filtered)

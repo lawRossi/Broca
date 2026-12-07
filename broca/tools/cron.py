@@ -69,7 +69,7 @@ class CronTool(Tool):
                 },
                 "command": {
                     "type": "string",
-                    "description": "the shell command to execute (required for add_command)",
+                    "description": "the shell command to execute (required for add_command). After each run a completion notification is delivered to you as an agent notify (this never pauses the agent).",
                 },
                 "trigger_type": {
                     "type": "string",
@@ -251,6 +251,8 @@ class CronTool(Tool):
             trigger_config = self._parse_trigger_config(trigger_type, trigger)
 
             # 添加任务到调度器
+            # notify=True：与 bash 后台命令对齐——定时命令每次跑完都以一条
+            # 普通 AGENT_NOTIFY 通知发起 agent（永不因此自动暂停）。
             job_id = await self.scheduler.add_job(
                 session_id=context.session_id,
                 name=name,
@@ -259,11 +261,16 @@ class CronTool(Tool):
                 trigger_config=trigger_config,
                 content=command,
                 agent_id=agent_id,
+                notify=True,
             )
 
             return ToolResult(
                 status=ToolStatus.SUCCESS,
-                content=f"定时命令已添加\nID: {job_id}\n名称: {name}\n命令: {command}",
+                content=(
+                    f"定时命令已添加\nID: {job_id}\n名称: {name}\n命令: {command}\n"
+                    "A completion notification will be delivered to you as an agent "
+                    "notify after each run; this never pauses the agent automatically."
+                ),
             )
 
         except Exception as e:

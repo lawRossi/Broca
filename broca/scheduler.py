@@ -16,11 +16,18 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 
+from broca.agent_pause import agent_wake_registry
 from broca.logging_config import get_logger
 from broca.errors import ValidationError
 from broca.process_manager import ProcessManager
 from broca.components.scheduler import SchedulerABC
-from broca.session.models import JobStatus, JobType, MessageProtocol
+from broca.session.models import (
+    JobStatus,
+    JobType,
+    Message,
+    MessageRole,
+    MessageType,
+)
 from broca.session.service import get_job_execution_service, get_job_service
 from broca.utils.datetime_util import serialize_dt
 
@@ -57,11 +64,30 @@ class Scheduler(SchedulerABC):
             self.execution_service = get_job_execution_service()
             self._job_process_map: Dict[str, str] = {}  # job_id → process_id
             self._job_notify_map: Dict[str, bool] = {}  # job_id → notify flag
+            self._job_agent_map: Dict[str, str] = {}  # job_id → agent_id
             logger.info("Scheduler initialized")
 
     @property
     def running(self):
         return self.apscheduler.running
+
+    def running_job_ids(self, agent_id: str) -> List[str]:
+        """返回该 agent **在本进程**仍在运行的 job id 列表。
+
+        同步方法：只读内存映射，既不打 DB 也不 await，可被任何同步/异步调用方
+        直接使用（例如工具里判断"我还有没有后台命令在跑"）。
+
+        刻意**不查数据库**：DB 里可能残留历史记录 / 其他进程的记录，这里要的是
+        "本进程确实还有一个活着子进程"这一事实，因此要求 job 同时存在于
+        ``_job_process_map``（进程启动时写入、``_wait_and_record`` 结束时清除）。
+        """
+        if not agent_id:
+            return []
+        return [
+            job_id
+            for job_id, owner in self._job_agent_map.items()
+            if owner == agent_id and job_id in self._job_process_map
+        ]
 
     def _serialize_trigger_config(
         self, trigger_config: Dict[str, Any]
@@ -248,6 +274,11 @@ class Scheduler(SchedulerABC):
             # 存储 notify 标志（仅 COMMAND 类型）
             if job_type == JobType.COMMAND and notify:
                 self._job_notify_map[job_id] = True
+
+            # 记录归属 agent（供 running_job_ids 查询；提醒类 job 也会记录，
+            # 但它们不会进入 _job_process_map，因此不会被视为"在跑"）
+            if agent_id:
+                self._job_agent_map[job_id] = agent_id
 
             logger.info(
                 f"Added job: {name} (ID: {job_id}), next run: {aps_job.next_run_time}, notify={notify}"
@@ -460,12 +491,20 @@ class Scheduler(SchedulerABC):
                 f"Executing reminder job: {job_id}, message: {message}, agent_id: {agent_id}"
             )
 
-            # 如果指定了agent_id，向该agent发送消息
             message = "Reminder:" + message
-            await self._send_message_to_agent(agent_id, message)
-
-            # 记录执行结果
-            result = f"Reminder sent: {message}"
+            if agent_id:
+                # 提醒同样走 notify 语义（kind="reminder"）
+                await self._send_message_to_agent(
+                    agent_id, message, kind="reminder", job_id=job_id
+                )
+                result = f"Reminder sent: {message}"
+            else:
+                # 没有 agent_id 时旧实现会以 receiver_id=None 发一条注定投不出去
+                # 的消息并谎报成功；这里显式跳过并如实记录。
+                logger.warning(
+                    f"Reminder job {job_id} has no agent_id; nothing to deliver"
+                )
+                result = f"Reminder not delivered: job {job_id} has no agent_id"
 
             await self.execution_service.create_execution(
                 job_id=job_id, success=True, result=result
@@ -495,6 +534,9 @@ class Scheduler(SchedulerABC):
             pm = ProcessManager()
             info = await pm.start_process(command, process_id=job_id)
             self._job_process_map[job_id] = info.process_id
+            if agent_id:
+                # 恢复的历史 job 不经过 add_job，这里补登归属
+                self._job_agent_map[job_id] = agent_id
 
             # 后台等待进程结束（不阻塞 APScheduler 调度循环）
             asyncio.create_task(
@@ -504,12 +546,19 @@ class Scheduler(SchedulerABC):
         except Exception as e:
             error_msg = f"命令执行失败: {command}, 错误: {str(e)}"
             logger.error(error_msg)
+            # 进程没能起来：_wait_and_record 不会跑，归属映射在这里自清
+            self._job_agent_map.pop(job_id, None)
 
             if agent_id:
                 try:
                     await self._send_message_to_agent(
                         agent_id,
-                        f"命令{job_id}执行失败，可通过cron工具的get_job查看详细结果",
+                        f"[Background job failed to start] job_id: {job_id}\n"
+                        f"status: failed\n"
+                        f"detail: 命令{job_id}启动失败，可通过 cron 工具的 get_job 查看",
+                        kind="background_job",
+                        job_id=job_id,
+                        exit_code=None,
                     )
                 except Exception as e:
                     logger.warning(
@@ -557,33 +606,50 @@ class Scheduler(SchedulerABC):
                 pass
 
             output = (
-                f"job id: {job_id}\n"
-                f"返回码: {exit_code}\n"
-                f"输出文件: {process_info.stdout_path}\n"
-                f"错误文件: {process_info.stderr_path}\n"
+                f"job_id: {job_id}\n"
+                f"exit_code: {exit_code}\n"
+                f"status: {'completed' if exit_code == 0 else 'failed'}\n"
+                f"stdout: {process_info.stdout_path}\n"
+                f"stderr: {process_info.stderr_path}\n"
             )
             if stdout_preview:
-                output += f"输出预览: {stdout_preview}\n"
+                output += f"output_preview: {stdout_preview}\n"
             if stderr_preview:
-                output += f"错误预览: {stderr_preview}\n"
+                output += f"stderr_preview: {stderr_preview}\n"
 
             logger.info(
                 f"Command job {job_id} finished: exit_code={exit_code}"
             )
 
-            # 如果设置了 notify，通知 Agent
+            # 命令结束 ⇒ 一条普通 AGENT_NOTIFY（同进程直投，跨进程回退 socket）
             notify = self._job_notify_map.get(job_id, False)
             if notify and agent_id:
-                try:
-                    await self._send_message_to_agent(
-                        agent_id,
-                        f"命令 {job_id} 执行完成, "
-                        f"返回码: {exit_code}",
-                    )
-                except Exception as e:
-                    logger.warning(
-                        f"Failed to send completion to agent {agent_id}: {e}"
-                    )
+                notification = self._build_completion_notification(
+                    job_id=job_id,
+                    exit_code=exit_code,
+                    stdout_path=process_info.stdout_path,
+                    stderr_path=process_info.stderr_path,
+                    stdout_preview=stdout_preview,
+                    stderr_preview=stderr_preview,
+                )
+                delivered = await agent_wake_registry.notify(
+                    agent_id,
+                    job_id=job_id,
+                    content=notification,
+                    payload={"exit_code": exit_code},
+                )
+                if not delivered:
+                    try:
+                        await self._send_message_to_agent(
+                            agent_id,
+                            notification,
+                            job_id=job_id,
+                            exit_code=exit_code,
+                        )
+                    except Exception as e:
+                        logger.warning(
+                            f"Failed to send completion to agent {agent_id}: {e}"
+                        )
 
             # 记录执行结果
             await self.execution_service.create_execution(
@@ -603,9 +669,45 @@ class Scheduler(SchedulerABC):
             # 清理映射关系
             self._job_process_map.pop(job_id, None)
             self._job_notify_map.pop(job_id, None)
+            self._job_agent_map.pop(job_id, None)
 
             # 清理一次性任务
             await self._cleanup_one_time_job(job_id)
+
+    @staticmethod
+    def _build_completion_notification(
+        *,
+        job_id: str,
+        exit_code: int,
+        stdout_path: Any = None,
+        stderr_path: Any = None,
+        stdout_preview: str = "",
+        stderr_preview: str = "",
+    ) -> str:
+        """构造后台命令完成通知文本（成功 / 失败共用一条路径）。
+
+        这是一条**普通 agent 通知**的内容，不含任何"要求 agent 暂停/等待"的语义，
+        也不假设调用方会因此改变状态。
+
+        前缀与仓库既有 agent 通知约定一致（``AgentMessenger.notify`` 产出
+        ``[Notify from {source}]: ...``），来源是 ``process_manager`` —— 计划 G1
+        要求"上下文含 ``[Notify from process_manager]``"，也让模型一眼看出这是
+        一条 notify 而不是工具结果。
+        """
+        status_word = "completed" if exit_code == 0 else "failed"
+        preview = (
+            (stdout_preview or "").strip()
+            or (stderr_preview or "").strip()
+        )
+        lines = [
+            f"[Notify from process_manager]: [Background job finished] job_id: {job_id}",
+            f"exit_code: {exit_code}",
+            f"status: {status_word}",
+            f"stdout: {stdout_path}",
+            f"stderr: {stderr_path}",
+            f"output_preview: {preview}",
+        ]
+        return "\n".join(lines)
 
     def _tail_file(self, path, max_bytes: int = 500) -> str:
         """读取文件尾部内容"""
@@ -652,8 +754,23 @@ class Scheduler(SchedulerABC):
             )
         return success
 
-    async def _send_message_to_agent(self, agent_id: str, content: str):
-        """向指定agent发送消息"""
+    async def _send_message_to_agent(
+        self,
+        agent_id: str,
+        content: str,
+        *,
+        kind: str = "background_job",
+        job_id: Optional[str] = None,
+        exit_code: Optional[int] = None,
+    ):
+        """向指定 agent 发送一条 ``AGENT_NOTIFY``（跨进程路径）。
+
+        所有由 Scheduler 发起的 agent 消息都是 notify 语义、载荷形状统一：
+        ``kind="background_job"``（命令结束 / 启动失败）与 ``kind="reminder"``
+        （定时提醒）共用同一套字段（``source_agent`` / ``content`` / ``kind`` /
+        ``job_id`` / ``exit_code``），与进程内直投
+        :meth:`Agent.deliver_background_notice` 保持一致 —— agent 侧无需区分。
+        """
         try:
             # 获取服务器URL，从 configs.json 读取
             from broca.configs import get_configs
@@ -672,9 +789,21 @@ class Scheduler(SchedulerABC):
             # 连接到服务器
             await client.connect()
 
-            # 创建用户消息发送给agent
-            message = MessageProtocol.create_user_message(
-                content=content, sender_id="scheduler", receiver_id=agent_id
+            source_agent = (
+                "process_manager" if kind == "background_job" else "scheduler"
+            )
+            message = Message(
+                message_type=MessageType.AGENT_NOTIFY,
+                role=MessageRole.USER,
+                sender_id=source_agent,
+                receiver_id=agent_id,
+                data={
+                    "source_agent": source_agent,
+                    "content": content,
+                    "kind": kind,
+                    "job_id": job_id,
+                    "exit_code": exit_code,
+                },
             )
 
             # 发送消息
@@ -738,6 +867,7 @@ class Scheduler(SchedulerABC):
 
         self._job_process_map.clear()
         self._job_notify_map.clear()
+        self._job_agent_map.clear()
 
         await self.shutdown()
         logger.info("Scheduler cleaned up")

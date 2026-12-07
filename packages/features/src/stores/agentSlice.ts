@@ -4,7 +4,7 @@ import type { Ref } from 'vue'
 import type { Agent as ProtocolAgent } from '@broca/protocol'
 import { errorText, useCtx } from './context.ts'
 
-export type AgentStatus = 'idle' | 'running' | 'connecting' | 'disconnected'
+export type AgentStatus = 'idle' | 'running' | 'connecting' | 'disconnected' | 'paused'
 export interface AgentConfig {
   config_id: string
   agent_name: string
@@ -105,9 +105,11 @@ export function createAgentSlice(): AgentSlice {
         let status: AgentStatus =
           agent.status === 'running' || agent.status === 'connecting'
             ? agent.status
-            : agent.status === 'disconnected'
-              ? 'disconnected'
-              : 'idle'
+            : agent.status === 'paused'
+              ? 'paused'
+              : agent.status === 'disconnected'
+                ? 'disconnected'
+                : 'idle'
         if (options.preserveRunning && status === 'idle' && !SUBAGENT_ROLES.has(agent.role || '')) {
           if (previous.find((a) => a.agent_id === agent.agent_id)?.status === 'running') status = 'running'
         }
@@ -226,7 +228,13 @@ export function createAgentSlice(): AgentSlice {
 
   function updateAgentStatus(agentId: string, status: AgentStatus): void {
     const index = agents.value.findIndex((a) => a.agent_id === agentId)
-    if (index !== -1) agents.value.splice(index, 1, { ...agents.value[index]!, status })
+    if (index === -1) return
+    const previous = agents.value[index]!.status
+    // 暂停粘性：turn_end 与 reconcileWithAgentStatus 会无条件写 idle，若直接采信，
+    // 用户刚看到的 "已暂停" 会被立刻冲回 "空闲"。这里只挡 paused→idle 这一条
+    // （running / disconnected 照常覆盖），最终权威仍是 10s 一次的 fetchAgents。
+    if (previous === 'paused' && status === 'idle') return
+    agents.value.splice(index, 1, { ...agents.value[index]!, status })
   }
 
   function parseMention(text: string): { targetAgentId: string | null; cleanText: string } {
@@ -277,9 +285,12 @@ export function createAgentSlice(): AgentSlice {
     getAgentById: (id) => agents.value.find((a) => a.agent_id === id),
     getAgentConfigById: (id, agentId) => agentConfigs.value.get(`${id}_${agentId}`),
     getStatusColor: (status) =>
-      ({ idle: 'success', running: 'primary', connecting: 'warning', disconnected: 'danger' })[status] ?? 'info',
+      ({ idle: 'success', running: 'primary', connecting: 'warning', paused: 'warning', disconnected: 'danger' })[
+        status
+      ] ?? 'info',
     getStatusText: (status) =>
-      ({ idle: '空闲', running: '运行中', connecting: '连接中', disconnected: '断开连接' })[status] ?? '未知',
+      ({ idle: '空闲', running: '运行中', connecting: '连接中', paused: '已暂停', disconnected: '断开连接' })[status] ??
+      '未知',
     getTypeIcon: (type) =>
       ({
         assistant: 'User',

@@ -361,3 +361,45 @@ describe('shared settings panels (C10)', () => {
     expect(wireKeys('llm')).toContain('__default__')
   })
 })
+
+describe('Agent 暂停 / 后台通知配置项（execution 分组）', () => {
+  /**
+   * 真实事故回归：Phase 1–3 新增了 `agent_pause_enabled` /
+   * `agent_pause_min_timeout` / `bash_background_auto_notify` 三个配置项，但设置页
+   * 没渲染它们、后端白名单也没收录 ⇒ 生产环境设置页「保存」一直 400。
+   * 这里锁住三点：三项都能在面板上编辑、保存时是真正的布尔、已废弃的
+   * `assign_task_timeout` 不再出现在面板上（它已从 `ExecutionConfig` 删除）。
+   */
+  const withPause: GeneralConfig = {
+    ...general,
+    execution: {
+      agent_pause_enabled: true,
+      agent_pause_min_timeout: 60,
+      bash_background_auto_notify: true,
+    },
+  }
+
+  it('renders the two switches plus the floor field, and drops assign_task_timeout', () => {
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause } })
+    expect(wrapper.find('[data-testid="general-agent-pause-enabled"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="general-bash-background-auto-notify"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="general-execution-agent_pause_min_timeout"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="general-execution-assign_task_timeout"]').exists()).toBe(false)
+  })
+
+  it('saves the toggles as real booleans (never strings/numbers)', async () => {
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause } })
+    const switches = wrapper.findAllComponents({ name: 'UiSwitch' })
+    expect(switches).toHaveLength(2)
+
+    await switches[1]!.vm.$emit('update:modelValue', false)
+    await nextTick()
+    await wrapper.find('[data-testid="general-save"]').trigger('click')
+
+    const payload = wrapper.emitted('save')?.[0]?.[0] as GeneralConfig
+    expect(payload.execution?.agent_pause_enabled).toBe(true)
+    expect(payload.execution?.bash_background_auto_notify).toBe(false)
+    expect(typeof payload.execution?.bash_background_auto_notify).toBe('boolean')
+    expect(payload.execution?.agent_pause_min_timeout).toBe(60)
+  })
+})

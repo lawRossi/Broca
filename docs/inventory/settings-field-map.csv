@@ -3,8 +3,10 @@ client,serverUrl,no,yes,yes
 client,wsUrl,no,yes,yes
 general,api_server_url,yes,no,yes
 general,database_dir,yes,no,yes
+general,execution.agent_pause_enabled,yes,yes,yes
+general,execution.agent_pause_min_timeout,yes,yes,yes
 general,execution.agent_query_timeout,yes,yes,yes
-general,execution.assign_task_timeout,yes,yes,yes
+general,execution.bash_background_auto_notify,yes,yes,yes
 general,execution.dead_loop_window,yes,yes,yes
 general,execution.llm_first_chunk_timeout,yes,yes,yes
 general,execution.llm_retry_delay,yes,yes,yes

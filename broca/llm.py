@@ -234,7 +234,16 @@ class LiteLLMClient(LLMClientABC):
                     f"{data.get('content', '')}"
                 )
             else:
-                text_content = f"[Notify from {source}]: {data.get('content', '')}"
+                notify_text = str(data.get("content", ""))
+                # 幂等去重：部分发送方（如 `Scheduler._build_completion_notification`）
+                # 已在正文里带了 ``[Notify from process_manager]: `` 前缀（计划 G1 要求
+                # 工具结果里也能看出这是一条 notify）。这里再包一层会得到
+                # ``[Notify from process_manager]: [Notify from process_manager]: ...``
+                # —— 生产日志里真实出现过，模型会误以为是两条不同的通知。
+                if notify_text.lstrip().startswith("[Notify from "):
+                    text_content = notify_text
+                else:
+                    text_content = f"[Notify from {source}]: {notify_text}"
         else:
             return {}
         if image_content:

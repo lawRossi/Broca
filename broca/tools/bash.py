@@ -45,6 +45,10 @@ class Bash(Tool):
             "2. Only run shell code supported by the current platform.\n"
             "3. For long-running commands (dev servers, watchers, etc.), "
             "set `background: true` to run in background without timeout. "
+            "When `execution.bash_background_auto_notify` is enabled (default), "
+            "a finished background command sends you an agent notify; "
+            "**this never pauses the agent automatically**. "
+            "Whether you get that notification depends on `execution.bash_background_auto_notify`. "
         )
 
     @property
@@ -122,6 +126,21 @@ class Bash(Tool):
         agent = getattr(context, "agent", None)
         config = getattr(agent, "config", None) if agent is not None else None
         return bool(getattr(config, "bash_security_check", True))
+
+    @staticmethod
+    def _background_auto_notify(context: ToolCallContext) -> bool:
+        """后台命令结束时是否自动开通知（``execution.bash_background_auto_notify``）。
+
+        注意读的是 ``agent.config.execution_config``（``AgentConfig`` 上没有
+        ``config.execution``）。配置缺失时默认 ``True``，与 ``ExecutionConfig``
+        的默认值保持一致。
+        """
+        agent = getattr(context, "agent", None)
+        config = getattr(agent, "config", None) if agent is not None else None
+        execution_config = getattr(config, "execution_config", None)
+        return bool(
+            getattr(execution_config, "bash_background_auto_notify", True)
+        )
 
     def _validate_code(self, code: str) -> tuple[bool, str, str]:
         """Validate code using shared security module.
@@ -255,6 +274,7 @@ class Bash(Tool):
         self, code: str, context: ToolCallContext
     ) -> ToolResult:
         """Schedule code execution via the scheduler for background running."""
+        auto_notify = self._background_auto_notify(context)
         try:
             scheduler = Scheduler()
             if not scheduler.running:
@@ -267,19 +287,32 @@ class Bash(Tool):
                 trigger_config={},
                 content=code,
                 agent_id=context.agent.agent_id,
+                notify=auto_notify,
             )
             # 基于 job_id 预测输出路径
             stdout_path = ProcessManager.OUTPUT_DIR / job_id / "stdout.log"
             stderr_path = ProcessManager.OUTPUT_DIR / job_id / "stderr.log"
-            return ToolResult(
-                status=ToolStatus.SUCCESS,
-                content=(
-                    f"Code scheduled for background execution\n"
-                    f"Job ID: {job_id}\n"
-                    f"stdout: {stdout_path}\n"
-                    f"stderr: {stderr_path}\n"
-                ),
+            content = (
+                f"Code scheduled for background execution\n"
+                f"job_id: {job_id}\n"
+                f"stdout: {stdout_path}\n"
+                f"stderr: {stderr_path}\n"
             )
+            # 文案按开关分支：关闭通知时绝不能承诺"会收到通知"（那是在骗 agent）
+            if auto_notify:
+                content += (
+                    "A completion notification will be delivered to you as an agent "
+                    "notify when this job finishes. To block until then, call "
+                    "agent_pause(reason='waiting for job <job_id>')."
+                )
+            else:
+                content += (
+                    "Completion notifications are disabled for background jobs "
+                    "(execution.bash_background_auto_notify=false); this job will not "
+                    "wake you. Poll with bash(...) or re-run with notifications "
+                    "enabled if you need to know."
+                )
+            return ToolResult(status=ToolStatus.SUCCESS, content=content)
         except Exception as e:
             logger.error(f"Failed to schedule background execution: {e}")
             return ToolResult(
