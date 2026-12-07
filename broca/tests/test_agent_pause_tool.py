@@ -206,7 +206,7 @@ async def scheduler_ctx():
 class TestAgentPauseWait:
     @pytest.mark.asyncio
     async def test_wait_blocks_until_woken(self):
-        """AC: 无事件时持续阻塞；收到一条 agent 消息后 1s 内返回，含来源与 reason。"""
+        """AC: 无事件时持续阻塞；收到一条 agent 消息后 1s 内返回，含来源。"""
         agent = _make_agent(min_timeout=5.0)
         tool = AgentPause()
         loop = asyncio.get_running_loop()
@@ -226,9 +226,35 @@ class TestAgentPauseWait:
 
         assert result.status == ToolStatus.SUCCESS
         assert "Woke up: agent_message" in result.content
-        assert "waiting for peer reply" in result.content
         assert elapsed < 1.0, f"wake-up took {elapsed:.2f}s (AC: < 1s)"
         assert agent.pause_controller.is_paused is False
+
+    @pytest.mark.asyncio
+    async def test_result_does_not_echo_reason_or_queue_size(self):
+        """★ AC: 结果只回「为什么醒 / 等了多久」。
+
+        ``reason`` 已经在调用参数里，回显纯属重复；``queued_messages``（消息队列
+        积压条数）与「这次等待是否值得」无关，已删除 —— 两者都不许回到结果里。
+        """
+        agent = _make_agent(min_timeout=5.0)
+        tool = AgentPause()
+        # 队列里压几条消息，确保「排队条数」真有可报的值（否则断言是空转）
+        for i in range(3):
+            await agent.message_queue.put(_user_message(f"queued-{i}", msg_id=f"q-{i}"))
+        assert agent.message_queue.qsize() == 3
+
+        reason = "waiting for the build of module X"
+        task = asyncio.create_task(tool.execute(_wait_args(reason, 5), _ctx(agent)))
+        await asyncio.sleep(0.05)
+        await agent._receive_message(_agent_notify("peer ready"))
+        result = await asyncio.wait_for(task, timeout=2.0)
+
+        assert result.status == ToolStatus.SUCCESS
+        assert result.content.startswith("Woke up: agent_message")
+        assert reason not in result.content
+        assert "reason:" not in result.content
+        assert "queued_messages" not in result.content
+        assert "qsize" not in result.content
 
     @pytest.mark.asyncio
     async def test_wait_returns_background_notice_content(self):

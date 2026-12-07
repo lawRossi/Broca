@@ -182,22 +182,19 @@ class AgentPause(Tool):
 
             # 5) 摘走已到达的后台通知：内容已经返回给模型，不能留到 turn 之后
             notices = pre_arrived + self._take_notices(agent)
-            queued = self._queue_size(agent)
 
+            # 结果只回「为什么醒了 / 等了多久」，不回显 reason（调用参数本来就带着）
+            # 也不回消息队列长度（与「是否值得继续等」无关，纯噪声）。
             lines: list[str] = []
             if source in (WakeSource.TIMEOUT, WakeSource.STOPPED):
                 lines.append(f"Wait ended: {source} after {waited}s.")
             elif pre_arrived:
                 lines.append(
                     f"Woke up: {source} (the job had already finished before this "
-                    f"wait started; waited {waited}s). reason: {reason}. "
-                    f"queued_messages: {queued}."
+                    f"wait started; waited {waited}s)."
                 )
             else:
-                lines.append(
-                    f"Woke up: {source}. reason: {reason}. "
-                    f"queued_messages: {queued}."
-                )
+                lines.append(f"Woke up: {source}.")
             for notice in notices:
                 content = (getattr(notice, "data", None) or {}).get("content", "")
                 if content:
@@ -237,16 +234,6 @@ class AgentPause(Tool):
         except Exception as exc:  # noqa: BLE001 - 摘通知失败不能毁掉整个等待结果
             logger.warning(f"agent_pause: _take_background_notices failed: {exc}")
             return []
-
-    @staticmethod
-    def _queue_size(agent: Any) -> int:
-        queue = getattr(agent, "message_queue", None)
-        if queue is None:
-            return 0
-        try:
-            return int(queue.qsize())
-        except Exception:  # noqa: BLE001
-            return 0
 
     @staticmethod
     def _notifications_enabled(agent: Any) -> bool:
