@@ -23,22 +23,39 @@ export function findSessionIdForPanel<K>(panels: Iterable<readonly [string, K]>,
 export type SessionSwitchPlan =
   /** 不动面板：只更新「上次打开的会话」记录（载荷为空 / 面板归属未知 / 同一会话）。 */
   | { type: 'noop'; sessionId: string }
-  /** 换面板：在同一列新开 `to`，成功后关掉 `from`。 */
+  /** 换面板：在同一列新开 `to`，成功后关掉 `from`。`to === ''` 表示换成空状态面板。 */
   | { type: 'swap'; from: string; to: string }
 
 /**
  * 依据「面板当前会话」与 webview 上报的目标会话决定动作。
  *
- * - 载荷为空 / 全空白 → `noop`（不换面板，也不记录空 id）；
- * - 面板归属未知（不在 `panels` 里）→ `noop`：无法安全关掉旧面板，只更新记录；
+ * - 载荷缺字段 / 全空白 → `noop`（没有换会话的意图，也不记录空 id）；
+ * - **真·空串 `''`** → 明确的「本面板不再承载任何会话」（删掉了当前工作区最后一个会话）：
+ *   `swap { from, to: '' }` —— 宿主据此把面板换成空状态面板。`''` 正是
+ *   `NO_SESSION_PANEL_KEY`，所以「空状态」本身就是这个映射里的一个正式归属；
+ * - `currentSessionId === undefined` → 面板归属**未知**（不在 `panels` 里）→ `noop`：无法安全
+ *   关掉旧面板，只更新记录；
+ * - `currentSessionId === ''` → 面板归属**已知**，只是「这个话题上还没有会话」
+ *   （`openEmptyChat()` 开的空状态面板）→ 与普通会话切换同一套链路：`swap { from: '', to }`
+ *   （新开目标会话面板后关掉空面板，于是仍然只有一个 tab）；
  * - 与当前会话相同 → `noop`（避免白开一个面板）；
  * - 其余 → `swap`。
+ *
+ * 注意 `''` 与「空白串 `'  '`」不是一回事：后者是脏数据（没有意图），前者是显式指令。
  */
 export function planSessionSwitch(currentSessionId: string | undefined, rawNext: unknown): SessionSwitchPlan {
   const raw = (rawNext as { sessionId?: unknown } | undefined)?.sessionId
+  // 删掉当前工作区最后一个会话：webview 显式上报 `''`，请求换成空状态面板。
+  // 必须在 trim 之前判断 —— trim 之后 `''` 与「空白脏数据」分不开。
+  if (raw === '') {
+    if (currentSessionId === undefined || currentSessionId === '') return { type: 'noop', sessionId: '' }
+    return { type: 'swap', from: currentSessionId, to: '' }
+  }
   const next = String(raw ?? '').trim()
   if (!next) return { type: 'noop', sessionId: '' }
-  if (!currentSessionId) return { type: 'noop', sessionId: next }
+  // 注意：`''` 是「空状态面板」这个**已知**归属，不能与「归属未知」一起 noop —— 否则空状态页里
+  // 选中/创建会话会被卡住，最后一个 tab 永远停在空状态。
+  if (currentSessionId === undefined) return { type: 'noop', sessionId: next }
   if (next === currentSessionId) return { type: 'noop', sessionId: next }
   return { type: 'swap', from: currentSessionId, to: next }
 }

@@ -254,6 +254,45 @@ describe('ChatWebViewManager — session switching', () => {
     expect(manager.hasOpenPanels()).toBe(true)
   })
 
+  it('删掉当前工作区最后一个会话 → 同列换成空状态面板并销毁旧面板', async () => {
+    // 回归：抽屉里删掉当前会话后，以前只清 webview 本地状态，面板仍挂在已删会话的键上
+    // ——「当前工作区还没有会话」的空状态页永远不出现（输入框/侧栏照旧），
+    // 顶栏 🔄 还会拿着已删 id 去 openChat()。
+    const manager = createManager()
+    const opened: string[] = []
+    manager.onSessionOpened = (sessionId: string) => opened.push(sessionId)
+    await manager.openChat('sess-1', undefined, vscode.ViewColumn.Two)
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage(call('sessionChanged', { sessionId: '' }))
+
+    expect(oldPanel.disposed).toBe(true)
+    const live = panels().filter((panel) => !panel.disposed && panel.viewType === 'broca.chat')
+    expect(live).toHaveLength(1) // 只剩一个 tab：空面板是替换，不是并列
+    const empty = live[0]
+    expect(empty.title).toBe('Broca')
+    expect(empty.viewColumn).toBe(vscode.ViewColumn.Two) // 同一列，不甩到别的 tab / 分屏
+    // init-data.sessionId 为空 → webview 渲染空状态正文（顶栏 + 中部提示，不连 socket）
+    const initJson = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(empty.webview.html)
+    expect(JSON.parse(initJson![1])).toMatchObject({ sessionId: '' })
+    // 空 id 不是会话：不写进 globalState 的「上次会话」，也不去探测会话
+    expect(opened).toEqual(['sess-1'])
+    expect(vi.mocked(ApiClient.prototype.getSession)).toHaveBeenCalledTimes(1)
+  })
+
+  it('空串上报但面板归属未知 → 不动面板（无法安全关掉旧面板）', async () => {
+    const manager = createManager()
+    await manager.openChat('sess-1')
+    const panel = panels()[0]
+    // 让宿主「不认识」这个面板：模拟归属丢失（例如 panels 已被清理）
+    ;(manager as unknown as { panels: Map<string, unknown> }).panels.clear()
+
+    await panel.__emitMessage(call('sessionChanged', { sessionId: '' }))
+
+    expect(panel.disposed).toBe(false)
+    expect(panels().filter((candidate) => !candidate.disposed)).toHaveLength(1)
+  })
+
   it('focusMostRecentChatPanel reveals the most recently opened chat session', async () => {
     const manager = createManager()
     await manager.openChat('sess-1')
@@ -313,6 +352,124 @@ describe('ChatWebViewManager — leave / return refresh', () => {
     host.window.__setWindowFocused(true)
 
     expect(refreshed(panel)).toBe(0)
+  })
+})
+
+/**
+ * 没有会话时的 chat 面板（`openEmptyChat()`）。
+ *
+ * 产品契约：点 activity bar 图标时，就算当前 workspace 一个 Broca 会话都没有，也得拿到
+ * 一个**真实可用**的 chat 页面（顶栏 + 空状态正文），而不是只弹一条右下角通知。
+ * 空面板用 `panels` 映射的空串键承载（`sessionId === ''`），所以既有的「主题广播 /
+ * onDidDispose 清理 / 反查 / deactivate 遍历」都照常生效 —— 下面逐条锁住这些路径，
+ * 任何一条漏改都会在这里变红。
+ */
+describe('ChatWebViewManager — no-session panel', () => {
+  /** 面板 HTML 里注入的 `init-data`。 */
+  const initDataOf = (panel: FakePanel) => {
+    const matched = /<script type="application\/json" id="init-data">(.*?)<\/script>/.exec(panel.webview.html)
+    return matched ? (JSON.parse(matched[1]) as Record<string, unknown>) : {}
+  }
+
+  /** 仍活着的 Broca chat 面板（假宿主会保留已销毁的面板，故要过滤）。 */
+  const liveChatPanels = () => panels().filter((panel) => !panel.disposed && panel.viewType === 'broca.chat')
+
+  const getSessionSpy = () => vi.mocked(ApiClient.prototype.getSession)
+
+  it('打开一个「Broca」标题的空会话面板，init-data.sessionId 为空且不带 token', async () => {
+    const manager = createManager()
+
+    await manager.openEmptyChat()
+
+    expect(panels()).toHaveLength(1)
+    const panel = panels()[0]
+    expect(panel.viewType).toBe('broca.chat')
+    expect(panel.title).toBe('Broca')
+    // 空页面 = 空 sessionId，且 webview 里不得有凭据副本
+    expect(initDataOf(panel)).toMatchObject({ sessionId: '' })
+    expect(initDataOf(panel)).not.toHaveProperty('token')
+    expect(manager.hasOpenPanels()).toBe(true)
+  })
+
+  it('不去探测会话：ApiClient.getSession 一次都没被调用', async () => {
+    const manager = createManager()
+
+    await manager.openEmptyChat()
+
+    expect(getSessionSpy()).not.toHaveBeenCalled()
+  })
+
+  it('连续两次打开只 reveal，不会多开一个面板', async () => {
+    const manager = createManager()
+
+    await manager.openEmptyChat()
+    await manager.openEmptyChat()
+
+    expect(panels()).toHaveLength(1)
+    const reveals = host.__calls.filter(([name]) => name === 'webview.reveal')
+    expect(reveals).toHaveLength(1)
+    expect(reveals[0]?.[2]).toBe('Broca')
+  })
+
+  it('空面板上发 refreshChat：旧面板销毁、同一列重建空面板、仍不探测会话', async () => {
+    const manager = createManager()
+    await manager.openEmptyChat(vscode.ViewColumn.Two)
+    const oldPanel = panels()[0]
+
+    await oldPanel.__emitMessage(call('refreshChat', { draft: '不该被记住的草稿' }))
+
+    expect(oldPanel.disposed).toBe(true)
+    const fresh = panels().at(-1)!
+    expect(fresh).not.toBe(oldPanel)
+    // 同一列：刷新不能把用户甩到别的 tab / 分屏
+    expect(fresh.viewColumn).toBe(vscode.ViewColumn.Two)
+    expect(initDataOf(fresh)).toMatchObject({ sessionId: '' })
+    expect(getSessionSpy()).not.toHaveBeenCalled()
+  })
+
+  it('空面板收到 sessionChanged 后在原列换成目标会话面板，且只剩一个 tab', async () => {
+    const manager = createManager()
+    await manager.openEmptyChat(vscode.ViewColumn.Two)
+    const emptyPanel = panels()[0]
+
+    await emptyPanel.__emitMessage(call('sessionChanged', { sessionId: 'sess-1' }))
+
+    const target = panels().find((panel) => panel.title === 'Broca: S sess-1')
+    expect(target).toBeDefined()
+    // 同一列新开 + 旧（空）面板销毁：空状态页被替换，不是多开一个 tab
+    expect(target!.viewColumn).toBe(vscode.ViewColumn.Two)
+    expect(emptyPanel.disposed).toBe(true)
+    expect(liveChatPanels()).toHaveLength(1)
+  })
+
+  it('空面板关掉后既不算「有面板开着」，也不会被聚焦', async () => {
+    const manager = createManager()
+    await manager.openEmptyChat()
+
+    panels()[0].dispose()
+
+    expect(manager.hasOpenPanels()).toBe(false)
+    expect(manager.focusMostRecentChatPanel()).toBe(false)
+  })
+
+  it('空面板存在时 focusMostRecentChatPanel 会 reveal 它（再点一次图标不该毫无反应）', async () => {
+    const manager = createManager()
+    await manager.openEmptyChat()
+    host.__calls.length = 0
+
+    expect(manager.focusMostRecentChatPanel()).toBe(true)
+    const reveal = host.__calls.filter(([name]) => name === 'webview.reveal').at(-1)
+    expect(reveal?.[2]).toBe('Broca')
+  })
+
+  it('deactivate() / dispose() 遇到空会话键不抛错', async () => {
+    const manager = createManager()
+    await manager.openEmptyChat()
+
+    expect(() => manager.dispose()).not.toThrow()
+    // `deactivate()` 是扩展卸载时的真实入口（内部就是 manager.dispose()）
+    const { deactivate } = await import('./activation.ts')
+    expect(() => deactivate()).not.toThrow()
   })
 })
 

@@ -424,6 +424,50 @@ describe('ChatWorkspace', () => {
     await wrapper.find('[data-testid="open-settings"]').trigger('click')
     expect(nav.current.screen).toBe('settings')
   })
+
+  describe('noSession（VS Code 空状态页）', () => {
+    it('保留顶栏导航，隐藏左右侧栏与输入框，正文渲染 no-session 槽', () => {
+      const wrapper = mount(ChatWorkspace, {
+        props: { messages: [], session: undefined, noSession: true },
+        global: { provide: globalProvides() },
+        slots: { 'no-session': '<div data-testid="empty-state-slot">还没有会话</div>' },
+      })
+      // 顶栏导航完整可见（G1：导航栏要照常显示）
+      expect(wrapper.find('[data-testid="chat-workspace"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="open-session-drawer"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="open-settings"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="toggle-display-mode"]').exists()).toBe(true)
+      // 无意义的侧栏 / 消息列表 / 输入框全部不渲染
+      expect(wrapper.find('[data-testid="agent-sidebar"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="chat-info-sidebar"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="message-list"]').exists()).toBe(false)
+      expect(wrapper.find('[data-testid="chat-input"]').exists()).toBe(false)
+      // 槽内容落在 main 里，且带单列修饰类（否则正文会挤在 17rem 第一列）
+      expect(wrapper.find('.broca-chat-workspace__main [data-testid="empty-state-slot"]').exists()).toBe(true)
+      expect(wrapper.classes()).toContain('broca-chat-workspace--no-session')
+    })
+
+    it('传了 noSession 但宿主漏传 no-session 槽时退回默认正文，不白屏', () => {
+      const wrapper = mount(ChatWorkspace, {
+        props: { messages: [], noSession: true },
+        global: { provide: globalProvides() },
+      })
+      expect(wrapper.find('[data-testid="message-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="chat-input"]').exists()).toBe(true)
+    })
+
+    it('不传 noSession（Web 用法）时侧栏 / 消息列表 / 输入框全在，且不带修饰类', () => {
+      const wrapper = mount(ChatWorkspace, {
+        props: { messages: [message], session },
+        global: { provide: globalProvides() },
+      })
+      expect(wrapper.find('[data-testid="agent-sidebar"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="chat-info-sidebar"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="message-list"]').exists()).toBe(true)
+      expect(wrapper.find('[data-testid="chat-input"]').exists()).toBe(true)
+      expect(wrapper.classes()).not.toContain('broca-chat-workspace--no-session')
+    })
+  })
 })
 
 describe('SessionDrawer screen (I02/I03)', () => {

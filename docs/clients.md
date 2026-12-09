@@ -228,13 +228,21 @@ VS Code 的图标只能 reveal 视图、不能绑命令），图标被点开时�
    chat 抽屉切换会话也会更新）且仍然存在、且会话 workspace 属于本目录 → 进它；
 2. 否则进当前 workspace 下的第一个会话（按路径边界匹配，`/ws/project2` 不算 `/ws/project`；列表由后端
    `GET /session/sessions?workspace=…` 过滤，不受其他项目会话数量影响）；
-3. 当前 workspace 下一个会话都没有 → 提示「当前工作区（X）还没有会话」并给创建入口，**绝不跨 workspace 兜底**；
-4. 空窗口（没打开文件夹）→ 退回全局最新会话 / 提示创建。
+3. 当前 workspace 下一个会话都没有 → 打开**空状态聊天页**（顶栏导航栏照常可见，正文中部提示
+   「当前工作区（X）还没有会话」+「创建会话」入口，不再弹右下角通知），**绝不跨 workspace 兜底**；
+4. 空窗口（没打开文件夹）→ 退回全局最新会话 / 打开空状态聊天页。
 
 > 为什么要按 workspace 分键：`context.globalState` 是**整机共享**的，单键记录会让 A 项目里点过的会话被
 > B 项目的窗口读到 —— 表现为「点图标打开了别的项目的会话」。
 
-回归测试：`broca-vscode/src/extension/{sessionLanding,launcherView,activation}.test.ts`。
+> 「空状态聊天页」也是真面板：`ChatWebViewManager.openEmptyChat()` 用 `NO_SESSION_PANEL_KEY`（`''`）
+> 把它登记进 `panels` 映射，`viewType`/标题/顶栏与普通聊天页一致，但**不连 socket、不拉会话历史、
+> 不写 `globalState` 的「上次会话」**（webview 只在 `init-data.sessionId` 非空才 `autoConnectAndSubscribe`）。
+> 页面里的「创建会话」走共享抽屉的 `auto-create`：提交后 `selectSession` → `sessionChanged` → 宿主换面板
+> （见下节），所以空状态面板被替换、不会多开一个 tab。
+
+回归测试：`broca-vscode/src/extension/{sessionLanding,launcherView,activation,chatWebView}.test.ts`
+（`chatWebView.test.ts` 的 no-session panel 用例组覆盖空面板的开/聚焦/刷新/换面板/关闭）。
 
 ### 会话抽屉是「聊天页之上的一层」（VS Code 与 Web 一致）
 
@@ -258,10 +266,36 @@ chat 头部 ☰ 进入的会话管理**不是独立页面**，而是浮在聊天
 推进同一面板），而是：
 
 1. `planSessionSwitch(当前面板会话, payload.sessionId)`（纯函数，`sessionSwitch.test.ts`）判断动作：
-   载荷为空 / 面板归属未知 / 同一会话 → `noop`（只更新「上次打开的会话」记录）；
+   载荷缺字段 / 空白脏串 / 面板归属未知（`undefined`，不在 `panels` 里）/ 同一会话 → `noop`
+   （只更新「上次打开的会话」记录）；**空状态面板**（当前会话是空串，归属已知）→ 与普通会话切换一样走
+   `swap`；**真·空串 `''`**（当前工作区最后一个会话被删掉）→ `swap` 到空状态面板；
 2. 否则 `openChat(目标会话, 原列)`：目标会话已有面板就 reveal，没有就在同一列新开；
 3. 新面板拿到后 `reveal()` 并 **dispose 旧面板**（`disposeSession(旧会话)` 清掉它的 socket 与
-   runner 轮询）。打开失败时保留旧面板，不让用户两头空。
+   runner 轮询）。打开失败时保留旧面板，不让用户两头空。目标是空状态面板时第 2 步换成
+   `openEmptyChat(原列)`，同样 dispose 旧面板。
+
+> 空状态面板也走这条链路：`openEmptyChat()` 把面板登记在 `panels` 的 `''` 键上，所以在空状态页里
+> 选中 / 创建会话时 `from` 就是 `''` —— 新会话面板在原列打开后，空面板被 dispose，用户始终只有
+> 一个 Broca chat tab。
+
+### 删除当前会话：落点只在当前工作区，删空了就换成空状态面板
+
+抽屉里删掉**当前**会话后，`useSessionDeletion`（两端共用）会重拉列表并按「上次会话 → 列表第一个 →
+提示创建」选落点。VS Code 的两处宿主差异（`App.vue` 的注入）：
+
+- `resetFilters` **保留「只看当前项目」筛选**（`setFilterByWorkspace(Boolean(defaultWorkspace))`），
+  没打开文件夹时才回退全库 —— 与上面「默认落点」的 workspace 收敛规则一致。回归：以前这里会关掉
+  筛选，删掉本工作区最后一个会话后落点挑到别的项目的会话上，看起来像「面板自己换了个陌生会话」；
+- 没有落点（当前工作区一个会话都不剩）→ `onNoLanding` 清掉旧会话状态后上行
+  `sessionChanged { sessionId: '' }`，宿主按上面的 `swap` 分支换成**空状态面板**（同列 + 关旧面板）。
+  回归：以前只清 webview 本地状态，面板仍挂在已删会话的键上 —— 空状态页永远不出现（输入框/左右侧栏
+  照旧渲染），顶栏 🔄 还会拿着已删 id 去 `openChat()` 报「打开聊天失败」。由于面板会被整体替换，
+  删空后**不再**自动弹「创建新会话」弹窗：创建入口就是空状态页中间的 CTA。
+  拉列表失败（`sessionsLoaded === false`）时不上行，避免拿一张空快照误报「当前工作区没有会话」。
+
+回归测试：`broca-vscode/src/extension/sessionSwitch.test.ts`、
+`broca-vscode/src/extension/chatWebView.test.ts`（no-session panel 用例组）、
+`broca-vscode/src/webview/src/app.wiring.test.ts`（删除当前会话的落点接线）。
 
 webview 侧 `App.vue` 的 `selectSession()` 因此不再 `autoConnectAndSubscribe()`：新面板的
 `ready` 会用新会话 id 完整初始化，旧面板重连只会白跑一遍。

@@ -136,6 +136,41 @@ watch(drawerVisible, (visible) => {
   if (!visible) drawerAutoCreate.value = false
 })
 /**
+ * 空状态面板（宿主 `openEmptyChat()` 开的那个，`init-data.sessionId === ''`）。
+ *
+ * 只看 `activeSessionId`：它只来自 `init-data`（外加抽屉里切会话时的显式上行），
+ * 不会被后面任何异步流程（拉历史 / runner 轮询）改写，所以「空串」稳定地等于
+ * 「这个面板还没有会话」。正常会话面板恒为 false → 不新增任何槽内容。
+ *
+ * 注意「删掉当前工作区最后一个会话」也走这里，但**不**在本地把 `activeSessionId` 清空：
+ * 那样面板仍挂在已删会话的键上（🔄 / runner 轮询 / socket 清理都按会话 id 走）。正确做法
+ * 是上行 `sessionChanged { sessionId: '' }`，由宿主换成真正的空状态面板并销毁本面板，
+ * 于是新面板的 `init-data.sessionId` 天然是空串（见 `useSessionDeletion` 的 `onNoLanding`）。
+ */
+const noSession = computed(() => !activeSessionId.value)
+/** 当前打开项目的目录名（兼容 Windows 的 `\` 与末尾分隔符），用于空状态页文案。 */
+const workspaceName = computed(() => {
+  const trimmed = defaultWorkspace.replace(/[\\/]+$/, '')
+  const parts = trimmed.split(/[\\/]/)
+  return parts[parts.length - 1] ?? ''
+})
+/** 空状态页主文案：有项目时点名项目，没打开文件夹时说明「一个都没有」。 */
+const noSessionTitle = computed(() =>
+  workspaceName.value ? `当前工作区（${workspaceName.value}）还没有会话` : '还没有任何会话',
+)
+/**
+ * 空状态页的「创建会话」：复用抽屉的 `auto-create`。
+ *
+ * 抽屉打开后 `SessionDrawer` 会立刻弹出共享的创建弹窗，提交时走 `createFromDrawer`
+ * → `selectSession` → `sessionChanged` 上行 → 宿主 `planSessionSwitch('', id)`
+ * 在原列换面板并关掉空面板。所以这里不需要新写一套创建逻辑，「只留一个 tab」
+ * 由既有的「面板 ↔ 会话 1:1」不变量保证。
+ */
+function openCreateFromEmptyState(): void {
+  drawerAutoCreate.value = true
+  goToShellScreen(navigation, 'sessionDrawer', { source: 'chat' })
+}
+/**
  * 当前会话的元数据（标题 / workspace）。
  *
  * 不能只从列表里找：列表可能被「只看当前项目」筛过，也可能只是第 1 页 —— 找不到就
@@ -336,8 +371,8 @@ async function createFromDrawer(params: CreateSessionParams): Promise<void> {
 
 /**
  * 删除会话的落点流程与 Web 共用同一份 composable（`useSessionDeletion`）。
- * VS Code 的面板与会话 1:1：落到别的会话就是 `selectSession`（宿主换面板），
- * 删空了则清掉本面板的旧会话内容并让抽屉直接弹创建框。
+ * VS Code 的面板与会话 1:1：落到别的会话就是 `selectSession`（宿主换面板）；
+ * 当前工作区一个会话都不剩时，请宿主把本面板换成**空状态面板**（见 `onNoLanding`）。
  */
 const { removeSession } = useSessionDeletion({
   sessions,
@@ -355,15 +390,25 @@ const { removeSession } = useSessionDeletion({
     }
   },
   resetFilters: () => {
-    // 「只看当前项目」开关开着时列表会漏掉别的项目里的会话，删当前会话后要按全量选落点。
+    // 落点只在**当前工作区**内选（与宿主 `activation.ts` 的「默认进哪个会话」规则一致）。
+    // 以前这里把「只看当前项目」关掉，列表就变成了全库：删掉本工作区最后一个会话后
+    // 落点会挑到别的项目的会话上，面板看起来像「自己换了个陌生会话」而不是进空状态页。
+    // 没打开文件夹时（`defaultWorkspace` 为空）才回退到全库范围。
     sessions.setSearchKeyword('')
-    sessions.setFilterByWorkspace(false)
+    sessions.setFilterByWorkspace(Boolean(defaultWorkspace))
   },
   landOnSession: (id) => selectSession(id),
   onNoLanding: async ({ sessionsLoaded }) => {
     await chat.cleanupSession()
     chat.sessionId = ''
-    if (sessionsLoaded) drawerAutoCreate.value = true
+    // 拉列表失败时列表可能只是个空快照，不能据此断言「当前工作区没有会话」。
+    if (!sessionsLoaded) return
+    // 当前工作区一个会话都不剩 → 请宿主把本面板换成**真正的空状态面板**
+    // （同列 `openEmptyChat()` + 关掉这个挂着已删会话的面板）。只清本地状态是不够的：
+    // 面板仍属于已删会话，输入框/左右侧栏照旧渲染，顶栏 🔄 也会拿着已删 id 去
+    // `openChat()` 报「打开聊天失败」。空 id 正是宿主的 `NO_SESSION_PANEL_KEY`，
+    // `planSessionSwitch` 据此走「换成空面板」分支。
+    void getMessenger().call('sessionChanged', { sessionId: '' })
   },
 })
 
@@ -432,8 +477,22 @@ function refreshPage(): void {
 
 <template>
   <div class="broca-vscode-chat">
-    <!-- 所有 props/事件都来自共享绑定层 `useChatShell`（与 Web 同一份） -->
-    <ChatWorkspace v-if="chatMounted" v-bind="shell.props" v-on="shell.handlers">
+    <!-- 所有 props/事件都来自共享绑定层 `useChatShell`（与 Web 同一份）。
+         `:no-session` 必须写在 `v-bind` **之后**，否则会被 `shell.props` 里的同名键覆盖
+         （今天 `shell.props` 没有这个键，但顺序错了就会静默失效）。 -->
+    <ChatWorkspace v-if="chatMounted" v-bind="shell.props" v-on="shell.handlers" :no-session="noSession">
+      <!-- 空状态页正文（共享屏 `no-session` 槽）：居中提示 + 创建入口。
+           槽只在 `noSession` 为真时注册 → 正常会话面板里它压根不进入 `$slots`。 -->
+      <template v-if="noSession" #no-session>
+        <div class="broca-vscode-no-session" data-testid="no-session-prompt">
+          <div class="broca-vscode-no-session__icon" aria-hidden="true">💬</div>
+          <p class="broca-vscode-no-session__title">{{ noSessionTitle }}</p>
+          <p class="broca-vscode-no-session__hint">创建一个会话开始对话；随时可以从左上角 ☰ 切换。</p>
+          <UiButton size="small" type="primary" data-testid="no-session-create" @click="openCreateFromEmptyState"
+            >创建会话</UiButton
+          >
+        </div>
+      </template>
       <template #banner>
         <div v-if="chat.isAgentOrchestration" class="vscode-readonly-banner">
           <span>⚡ Agent 编排会话（只读）</span>
@@ -630,5 +689,33 @@ function refreshPage(): void {
   gap: var(--broca-space-2);
   align-items: center;
   padding: var(--broca-space-2);
+}
+/* 空状态页（共享屏 `no-session` 槽的内容）：在消息区里居中，不用输入框。
+ * 全部走 `--broca-*` token —— style-contract / ui-tokens 是 CI 门禁。 */
+.broca-vscode-no-session {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--broca-space-3);
+  min-height: 0;
+  padding: var(--broca-space-6);
+  text-align: center;
+}
+.broca-vscode-no-session__icon {
+  font-size: var(--broca-text-2xl);
+  line-height: 1;
+}
+.broca-vscode-no-session__title {
+  margin: 0;
+  font-size: var(--broca-text-base);
+  font-weight: var(--broca-font-semibold);
+  color: var(--broca-color-fg);
+}
+.broca-vscode-no-session__hint {
+  margin: 0;
+  font-size: var(--broca-text-sm);
+  color: var(--broca-color-fg-muted);
 }
 </style>

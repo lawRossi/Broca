@@ -39,6 +39,20 @@ export interface CreatedSession {
   category: string
 }
 
+/**
+ * 「没有会话」的 chat 面板在 `panels` 映射里的键。
+ *
+ * `panels` 是 `sessionId → panel`，但空状态面板天然不属于任何会话（`sessionId === ''`）。
+ * 复用同一张映射而不是另开一个 `emptyPanel` 字段，是因为这张表还承载了四条通用路径：
+ *   - 主题广播（`broadcastTheme()` 遍历 `panels.values()`）；
+ *   - `onDidDispose` 清理（socket / 轮询 / `sessionExecutionIds` / `webviewAwayTimestamps`）；
+ *   - `findSessionIdForPanel()` 反查（抽屉里切会话时判断「这个面板现在是哪个会话」）；
+ *   - `deactivate()` / `dispose()` 的遍历。
+ * 另开字段意味着这四条全要分叉，而空串是可安全占用的键：`openChat('')` 永远不会被调用
+ * （`getSession('')` 只会 404），所以 `''` 只可能表示「这个话题上还没有会话」。
+ */
+export const NO_SESSION_PANEL_KEY = ''
+
 /** `POST /api/files/upload` 的响应（后端本地落盘通道，无云存储时使用）。 */
 interface ApiUploadedFile {
   name: string
@@ -179,6 +193,10 @@ export class ChatWebViewManager {
    * 「同一列新开目标会话的面板 → 关掉旧面板」：
    *   - 新面板用 `to` 完整初始化（socket 订阅、编排 executionId、workspace 解析都正确）；
    *   - 旧面板 dispose 时按 `from` 清掉 socket / 轮询，不留旧会话的后台订阅。
+   *
+   * `to === ''` 是特例（删掉当前工作区最后一个会话）：换成空状态面板。这一步必须由宿主
+   * 完成，webview 只清本地状态是不够的 —— 面板仍挂在已删会话的键上，输入框/侧栏还在，
+   * 而且顶栏 🔄 会拿着已删 id 去 `openChat()`（报「打开聊天失败」）。
    */
   private async handleSessionChanged(
     panel: vscode.WebviewPanel,
@@ -190,8 +208,24 @@ export class ChatWebViewManager {
       return
     }
 
-    this.markSessionOpened(plan.to)
     const column = panel.viewColumn ?? vscode.ViewColumn.Active
+    if (plan.to === NO_SESSION_PANEL_KEY) {
+      // 不调 `markSessionOpened('')`：空 id 不是会话，不该写进 `globalState` 的「上次会话」
+      // （否则下次点图标会拿着空 id 去落地）。`openEmptyChat()` 内部只更新内存里的最近面板。
+      await this.openEmptyChat(column)
+      // 打开失败（`openEmptyChat` 已弹错误提示）时保留旧面板。
+      const empty = this.panels.get(NO_SESSION_PANEL_KEY)
+      if (!empty) return
+      try {
+        empty.reveal()
+        if (this.panels.get(plan.from) === panel) panel.dispose()
+      } catch {
+        // 旧面板已被关掉：无需再处理
+      }
+      return
+    }
+
+    this.markSessionOpened(plan.to)
     await this.openChat(plan.to, this.sessionExecutionIds.get(plan.to), column)
     // 打开失败（`openChat` 已弹错误提示）时保留旧面板，别让用户既没新会话也没旧会话。
     const opened = this.panels.get(plan.to)
@@ -226,11 +260,15 @@ export class ChatWebViewManager {
   /**
    * Reveal the most recently used chat panel. Returns `false` when no chat panel
    * is alive (crew/settings panels do not count as "the chat page").
+   *
+   * 空状态面板（`openEmptyChat()`，键为 `NO_SESSION_PANEL_KEY`）也算「聊天页面」：
+   * 用户关掉它之前再点一次 activity bar 图标，应该回到这个面板而不是毫无反应。
+   * 但**不能**因为它是空串就被当成「没有候选」——那样面板还开着也会返回 false。
    */
   focusMostRecentChatPanel(): boolean {
-    const candidates = [this.lastOpenedSessionId, ...this.panels.keys()]
+    const candidates = [this.lastOpenedSessionId ?? NO_SESSION_PANEL_KEY, ...this.panels.keys()]
     for (const sessionId of candidates) {
-      if (!sessionId) continue
+      if (!sessionId && sessionId !== NO_SESSION_PANEL_KEY) continue
       const panel = this.panels.get(sessionId)
       if (!panel) continue
       try {
@@ -561,6 +599,76 @@ export class ChatWebViewManager {
             this.webviewAwayTimestamps.set(sessionId, Date.now())
           }
         }
+      })
+    } catch (error: any) {
+      showErrorNotification(error, '打开聊天失败')
+    }
+  }
+
+  /**
+   * 打开一个**没有会话**的 chat 面板（空状态页）。
+   *
+   * 用户点 activity bar 图标时，如果当前 workspace 一个 Broca 会话都没有，仍然要给
+   * 他一个真实的 chat 页面（顶栏导航栏 + 正文中部的「创建会话」入口），而不是右下角
+   * 一条通知 —— 所以这里复刻 `openChat()` 的面板创建流程，只是**不做任何会话相关的事**：
+   *   - 不去 `getSession('')` 探测会话（空 id 只会 404）；
+   *   - 不建立 socket（webview 只在 `init-data.sessionId` 非空时才 `autoConnectAndSubscribe`，
+   *     `ready` 也只由 `realtime.connect()` 上发，所以空面板永远不会走到 `initializeSession`）；
+   *   - 不注册 `onDidChangeViewState`（没有会话就没有 runner 轮询，也没有「离开 1 分钟
+   *     回来刷新」的意义）；
+   *   - 不调 `markSessionOpened('')`（空 id 不是会话，不该写进 `globalState` 的「上次会话」，
+   *     否则下次点图标会拿着空 id 去落地）。
+   *
+   * 面板本身仍然登记进 `panels`（键为 `NO_SESSION_PANEL_KEY`），见该常量的注释。
+   */
+  async openEmptyChat(viewColumn?: vscode.ViewColumn): Promise<void> {
+    try {
+      const existingPanel = this.panels.get(NO_SESSION_PANEL_KEY)
+      if (existingPanel) {
+        try {
+          existingPanel.reveal()
+          this.lastOpenedSessionId = NO_SESSION_PANEL_KEY
+          return
+        } catch {
+          // 面板已销毁但 handler 没跑：摘掉后重建
+          this.panels.delete(NO_SESSION_PANEL_KEY)
+        }
+      }
+
+      const targetColumn = viewColumn ?? vscode.ViewColumn.One
+      const panel = vscode.window.createWebviewPanel('broca.chat', 'Broca', targetColumn, {
+        enableScripts: true,
+        retainContextWhenHidden: true,
+        localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, 'dist', 'webview')],
+      })
+
+      // `sessionId` 传空串：webview 据此不连 socket，直接渲染空状态正文。
+      panel.webview.html = this.getWebviewContent(panel.webview, NO_SESSION_PANEL_KEY)
+
+      this.panels.set(NO_SESSION_PANEL_KEY, panel)
+      this.lastOpenedSessionId = NO_SESSION_PANEL_KEY
+
+      panel.onDidDispose(() => {
+        // 与 `openChat()` 同构：crew 面板还开着就只摘掉 chat 的 handler，否则整体清理。
+        if (!this.crewPanels.has(NO_SESSION_PANEL_KEY)) {
+          this.disposeSession(NO_SESSION_PANEL_KEY)
+        } else {
+          const socketClient = this.socketClients.get(NO_SESSION_PANEL_KEY)
+          if (socketClient) {
+            socketClient.off('onConnect', 'chat')
+            socketClient.off('onDisconnect', 'chat')
+            socketClient.off('onMessage', 'chat')
+            socketClient.off('onError', 'chat')
+          }
+        }
+        this.sessionExecutionIds.delete(NO_SESSION_PANEL_KEY)
+        this.panels.delete(NO_SESSION_PANEL_KEY)
+        this.webviewAwayTimestamps.delete(NO_SESSION_PANEL_KEY)
+      })
+
+      const router = this.createPanelRouter(panel, this.chatPanelOverrides(NO_SESSION_PANEL_KEY, panel))
+      panel.webview.onDidReceiveMessage(async (message: unknown) => {
+        await router.handleMessage(message, { sessionId: NO_SESSION_PANEL_KEY })
       })
     } catch (error: any) {
       showErrorNotification(error, '打开聊天失败')
@@ -1308,6 +1416,16 @@ export class ChatWebViewManager {
     panel: vscode.WebviewPanel,
     payload?: { draft?: unknown; displayMode?: unknown },
   ) {
+    // 空状态面板（`openEmptyChat()`）没有会话：只是重建同一个空页面。
+    // 没有草稿 / 显示模式要带走（本来就是空页面），也不能去 `getSession('')` 探测会话。
+    if (sessionId === NO_SESSION_PANEL_KEY) {
+      const emptyColumn = panel.viewColumn ?? vscode.ViewColumn.One
+      panel.dispose()
+      await this.openEmptyChat(emptyColumn)
+      this.panels.get(NO_SESSION_PANEL_KEY)?.reveal()
+      return
+    }
+
     console.log('[ChatWebView] Refreshing chat session:', sessionId)
     // 草稿必须在 dispose 之前接住：新面板靠它把输入框还原（用户点 🔄 不该丢没发出去的话）。
     const draft = typeof payload?.draft === 'string' ? payload.draft : ''

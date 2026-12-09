@@ -2,8 +2,8 @@
  * 扩展激活入口（`activation.ts`）。
  *
  * 产品行为：activity bar 图标不再是「会话管理」——点图标直接进 chat 页面，落点规则是
- * 「本 workspace 上次打开的会话 → 当前 workspace 第一个 → 提示创建」。记录与列表都按
- * workspace 收敛（`globalState` 整机共享，单键/全库兜底会把用户带到别的项目的会话）。
+ * 「本 workspace 上次打开的会话 → 当前 workspace 第一个 → 空状态聊天页（页内创建入口）」。
+ * 记录与列表都按 workspace 收敛（`globalState` 整机共享，单键/全库兜底会把用户带到别的项目的会话）。
  * `ChatWebViewManager` / `AuthManager` / `ApiClient` 打桩；`launcherView` 用真实实现，
  * 这样才能覆盖「点图标 → 打开 chat + 收起侧边栏」这条链路。
  */
@@ -13,6 +13,7 @@ import { LAST_SESSION_KEY, lastSessionKey } from './sessionLanding'
 
 const chatManager = {
   openChat: vi.fn(async () => {}),
+  openEmptyChat: vi.fn(async () => {}),
   openConfigPage: vi.fn(),
   openCreateSessionDialog: vi.fn(),
   openCrewPanel: vi.fn(),
@@ -271,8 +272,9 @@ describe('extension activation', () => {
       expect(context.globalState.update).toHaveBeenCalledWith(lastSessionKey('/ws'), undefined)
     })
 
-    it('offers to create a session when the current workspace has none', async () => {
-      // 回归：以前这里会跨 workspace 兜底到「列表第一个」，于是点图标打开了别的项目的会话
+    it('opens the empty-state chat page when the current workspace has none', async () => {
+      // 回归：以前这里会跨 workspace 兜底到「列表第一个」，于是点图标打开了别的项目的会话；
+      // 后来改成弹右下角通知 —— 用户要的是「点图标就进 chat 页面」，所以现在是空状态聊天页。
       apiClient.getSessions.mockResolvedValue({
         sessions: [
           { session_id: 'far-1', workspace: '/elsewhere', created_at: '' },
@@ -281,12 +283,17 @@ describe('extension activation', () => {
       })
       await activateExtension(true, {})
 
-      host.__state.infoAnswer = '创建会话'
       host.window.__showTreeView()
 
-      await vi.waitFor(() => expect(chatManager.openCreateSessionDialog).toHaveBeenCalled())
-      expect(callsNamed('showInformationMessage').at(-1)?.[1]).toBe('当前工作区（ws）还没有会话，创建一个开始吧')
+      await vi.waitFor(() => expect(chatManager.openEmptyChat).toHaveBeenCalledTimes(1))
+      // 不再有右下角通知，也不再有「创建会话」toast 按钮
+      expect(callsNamed('showInformationMessage')).toHaveLength(0)
       expect(chatManager.openChat).not.toHaveBeenCalled()
+      expect(chatManager.openCreateSessionDialog).not.toHaveBeenCalled()
+      // 打开了页面也算「有动作」→ 收起侧边栏，避免留一个空视图
+      await vi.waitFor(() =>
+        expect(callsNamed('executeCommand').some(([, id]) => id === 'workbench.action.closeSidebar')).toBe(true),
+      )
     })
 
     it('falls back to the newest session when no folder is open', async () => {
@@ -302,31 +309,35 @@ describe('extension activation', () => {
       expect(apiClient.getSessions).toHaveBeenCalledWith({ limit: 100, workspace: undefined })
     })
 
-    it('offers to create a session when there is none', async () => {
+    it('opens the empty-state chat page when there is none at all', async () => {
       withNoWorkspaceFolder()
       apiClient.getSessions.mockResolvedValue({ sessions: [] })
       await activateExtension(true, {})
 
-      host.__state.infoAnswer = '创建会话'
       host.window.__showTreeView()
 
-      await vi.waitFor(() => expect(chatManager.openCreateSessionDialog).toHaveBeenCalled())
-      expect(callsNamed('showInformationMessage').at(-1)?.[1]).toBe('还没有任何会话，创建一个开始吧')
-      // 打开了创建弹窗也算「有动作」→ 收起侧边栏，避免留一个空视图
+      await vi.waitFor(() => expect(chatManager.openEmptyChat).toHaveBeenCalledTimes(1))
+      expect(callsNamed('showInformationMessage')).toHaveLength(0)
+      expect(chatManager.openChat).not.toHaveBeenCalled()
+      // 空窗口没有 workspace 范围：列表请求仍不带 workspace 过滤
+      expect(apiClient.getSessions).toHaveBeenCalledWith({ limit: 100, workspace: undefined })
+      // 打开了页面也算「有动作」→ 收起侧边栏，避免留一个空视图
       await vi.waitFor(() =>
         expect(callsNamed('executeCommand').some(([, id]) => id === 'workbench.action.closeSidebar')).toBe(true),
       )
     })
 
-    it('does nothing when the user dismisses the create prompt', async () => {
+    it('never opens the standalone create panel from the empty-state page', async () => {
+      // 创建入口现在只在页面内（webview 的「创建会话」按钮 → 抽屉 + 创建弹窗），
+      // 宿主侧的空落点分支不该再自己弹创建面板。
       apiClient.getSessions.mockResolvedValue({ sessions: [] })
       await activateExtension(true, {})
 
-      host.__state.infoAnswer = undefined
       host.window.__showTreeView()
-      await vi.waitFor(() => expect(apiClient.getSessions).toHaveBeenCalled())
+      await vi.waitFor(() => expect(chatManager.openEmptyChat).toHaveBeenCalled())
+
       expect(chatManager.openCreateSessionDialog).not.toHaveBeenCalled()
-      expect(callsNamed('executeCommand').some(([, id]) => id === 'workbench.action.closeSidebar')).toBe(false)
+      expect(callsNamed('showInformationMessage')).toHaveLength(0)
     })
 
     it('reveals an already open chat panel instead of opening another one', async () => {

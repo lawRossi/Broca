@@ -9,7 +9,6 @@ import {
   ORCHESTRATION_CATEGORY,
   decideSessionLanding,
   isSameOrInsideWorkspace,
-  normalizeFsPath,
   pickFirstSessionId,
   pickWorkspaceSessionId,
 } from './sessionLanding'
@@ -214,7 +213,7 @@ async function openLandingChat(): Promise<boolean> {
     lastSessionValid,
     workspaceSessionId: pickWorkspaceSessionId(sessions, workspacePath),
     firstSessionId: pickFirstSessionId(sessions),
-    // 打开了文件夹就只在它内部落点：当前工作区没有会话时提示创建，而不是跨 workspace 兜底。
+    // 打开了文件夹就只在它内部落点：当前工作区没有会话时打开空状态页，而不是跨 workspace 兜底。
     scopeToWorkspace: Boolean(workspacePath),
   })
 
@@ -223,14 +222,10 @@ async function openLandingChat(): Promise<boolean> {
     return true
   }
 
-  // 没有可落点的会话 → 提示创建；打开创建弹窗时也收起侧边栏（否则会留一个空视图）。
-  // 「本工作区没有会话」与「一个会话都没有」分开说，用户才知道为什么没进会话。
-  const message = workspacePath
-    ? `当前工作区（${workspaceLabel(workspacePath)}）还没有会话，创建一个开始吧`
-    : '还没有任何会话，创建一个开始吧'
-  const action = await vscode.window.showInformationMessage(message, '创建会话')
-  if (action !== '创建会话') return false
-  openCreateSessionDialog()
+  // 没有可落点的会话 → 照常打开一个「空状态聊天页」：顶栏导航栏在，正文中部提示创建。
+  // 不再弹右下角通知 —— 用户要的是「点图标就进 chat 页面」，而不是一条 toast。
+  // workspace 名字由 webview 自己从 `workspacePath` 取末段，宿主这里不必再算。
+  await chatWebViewManager.openEmptyChat()
   return true
 }
 
@@ -241,14 +236,6 @@ async function openLandingChat(): Promise<boolean> {
 function currentWorkspacePath(): string | undefined {
   const folder = vscode.workspace.workspaceFolders?.[0]?.uri?.fsPath?.trim()
   return folder || undefined
-}
-
-/** 提示语里给人看的 workspace 名字：优先用 VS Code 给的文件夹名，回退到路径末段。 */
-function workspaceLabel(workspacePath: string): string {
-  const name = vscode.workspace.workspaceFolders?.[0]?.name?.trim()
-  if (name) return name
-  const segments = normalizeFsPath(workspacePath).split('/').filter(Boolean)
-  return segments[segments.length - 1] || workspacePath
 }
 
 /** 打开创建会话弹窗；创建成功后（普通会话）直接进它的 chat 页面。 */

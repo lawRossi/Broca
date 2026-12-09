@@ -41,21 +41,45 @@ describe('planSessionSwitch', () => {
   })
 
   it('载荷为空 / 空白 → noop 且不记录空 id', () => {
-    for (const payload of [undefined, null, {}, { sessionId: '' }, { sessionId: '   ' }]) {
+    for (const payload of [undefined, null, {}, { sessionId: '   ' }]) {
       expect(planSessionSwitch('s1', payload)).toEqual({ type: 'noop', sessionId: '' })
     }
+  })
+
+  it('删掉当前工作区最后一个会话（载荷为真·空串）→ 换成空状态面板', () => {
+    // webview 上行 `''` = 「本面板不再承载任何会话」。`''` 就是 `NO_SESSION_PANEL_KEY`，
+    // 所以这是「换到一个正式归属」而不是「没有意图」。回归：以前这里 noop，删空最后一个
+    // 会话后面板一直停在已删会话上（输入框/侧栏还在，🔄 还会去 openChat 已删 id）。
+    expect(planSessionSwitch('s1', { sessionId: '' })).toEqual({ type: 'swap', from: 's1', to: '' })
+  })
+
+  it('本来就是空状态面板 / 面板归属未知 → 空串也是 noop（不白建一个空面板）', () => {
+    expect(planSessionSwitch('', { sessionId: '' })).toEqual({ type: 'noop', sessionId: '' })
+    expect(planSessionSwitch(undefined, { sessionId: '' })).toEqual({ type: 'noop', sessionId: '' })
   })
 
   it('数字 id 也接受（协议里 id 可能是 number）', () => {
     expect(planSessionSwitch('s1', { sessionId: 42 })).toEqual({ type: 'swap', from: 's1', to: '42' })
   })
 
-  it('面板归属未知（current 缺失）→ 只更新记录，不换面板', () => {
+  it('面板归属未知（current 为 undefined）→ 只更新记录，不换面板', () => {
     expect(planSessionSwitch(undefined, { sessionId: 's-next' })).toEqual({
       type: 'noop',
       sessionId: 's-next',
     })
-    expect(planSessionSwitch('', { sessionId: 's-next' })).toEqual({ type: 'noop', sessionId: 's-next' })
+  })
+
+  it('面板没有会话（current 为空串 = 空状态面板）→ 仍然是换面板', () => {
+    // 空状态面板（`openEmptyChat()` 用 `''` 键挂在 `panels` 上）选中/创建会话时，
+    // 必须走「同列新开目标会话面板 → 关掉空面板」，否则最后一个 tab 会永远停在空状态。
+    expect(planSessionSwitch('', { sessionId: 'a' })).toEqual({ type: 'swap', from: '', to: 'a' })
+    expect(planSessionSwitch('', { sessionId: ' a ' })).toEqual({ type: 'swap', from: '', to: 'a' })
+  })
+
+  it('空状态面板但载荷为空 → 仍 noop（不记录空 id）', () => {
+    for (const payload of [undefined, null, {}, { sessionId: '' }, { sessionId: '   ' }]) {
+      expect(planSessionSwitch('', payload)).toEqual({ type: 'noop', sessionId: '' })
+    }
   })
 })
 

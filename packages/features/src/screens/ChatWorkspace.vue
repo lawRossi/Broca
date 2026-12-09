@@ -61,6 +61,13 @@ const props = withDefaults(
      * 1px 分隔线，没有卡片外边距。Web 端保持默认的卡片式留白布局。
      */
     flush?: boolean
+    /**
+     * 空状态页（VS Code 空会话面板用）：保留顶栏导航（☰ / 设置 / 简洁·明细 / 刷新），
+     * 隐藏左右侧栏与输入框，正文交给 `no-session` 槽（居中提示 + 创建入口）。
+     * 宿主不传这个槽时退回默认正文，避免白屏。
+     * Web 不传该 prop（默认 `false`）→ 渲染结果与改动前完全一致。
+     */
+    noSession?: boolean
   }>(),
   {
     turns: () => [],
@@ -90,6 +97,7 @@ const props = withDefaults(
     showLeftSidebar: true,
     showRightSidebar: true,
     flush: false,
+    noSession: false,
   },
 )
 
@@ -148,7 +156,11 @@ const agentNames = computed<Record<string, string>>(() =>
 <template>
   <div
     class="broca-chat-workspace"
-    :class="{ 'broca-chat-workspace--mobile': mobile, 'broca-chat-workspace--flush': flush }"
+    :class="{
+      'broca-chat-workspace--mobile': mobile,
+      'broca-chat-workspace--flush': flush,
+      'broca-chat-workspace--no-session': noSession,
+    }"
     data-testid="chat-workspace"
   >
     <!-- Loading overlay (matches pre-refactor LoadingOverlay) -->
@@ -234,6 +246,7 @@ const agentNames = computed<Record<string, string>>(() =>
 
     <div class="broca-chat-workspace__body">
       <aside
+        v-if="!noSession"
         class="broca-chat-workspace__side broca-chat-workspace__side--left"
         :class="{
           'is-overlay': mobile && showLeftSidebar,
@@ -246,119 +259,125 @@ const agentNames = computed<Record<string, string>>(() =>
       </aside>
 
       <main class="broca-chat-workspace__main">
-        <MessageList
-          :messages="messages"
-          :turns="turns"
-          :display-mode="displayMode"
-          :has-more="hasMore"
-          :loading-more="loadingMore"
-          :show-redo="showRedo"
-          :auto-scroll="autoScroll"
-          :connected="connected"
-          :connecting="connecting"
-          :session-id="sessionId"
-          :agent-names="agentNames"
-          :current-agent-id="currentAgentId"
-          :runner-alive="runnerAlive"
-          :is-orchestration="isOrchestration"
-          :show-actions="false"
-          :actions="[]"
-          actions-visibility="hover"
-          actions-mode="inline"
-          @action="(message, action) => emit('action', message, action)"
-          @undo="(message, level) => emit('undo', message, level)"
-          @undo-turn="(turn) => emit('undoTurn', turn)"
-          @open-diff="(id, path) => emit('openDiff', id, path)"
-          @preview-file="(file) => emit('previewFile', file)"
-          @load-more="emit('loadMore')"
-          @redo="emit('redo')"
-        >
-          <template v-if="$slots['message-actions']" #message-actions="scope"
-            ><slot name="message-actions" v-bind="scope"
-          /></template>
-          <template v-if="$slots['turn-footer']" #turn-footer="scope"
-            ><slot name="turn-footer" v-bind="scope"
-          /></template>
-          <template v-if="$slots['diff-viewer']" #diff-viewer="scope"
-            ><slot name="diff-viewer" v-bind="scope"
-          /></template>
+        <!-- 空状态页：正文完全交给宿主提供的 `no-session` 槽。
+             宿主没传槽时退回默认正文（MessageList + ChatInput），避免白屏。 -->
+        <slot v-if="noSession && $slots['no-session']" name="no-session" />
+        <template v-else>
+          <MessageList
+            :messages="messages"
+            :turns="turns"
+            :display-mode="displayMode"
+            :has-more="hasMore"
+            :loading-more="loadingMore"
+            :show-redo="showRedo"
+            :auto-scroll="autoScroll"
+            :connected="connected"
+            :connecting="connecting"
+            :session-id="sessionId"
+            :agent-names="agentNames"
+            :current-agent-id="currentAgentId"
+            :runner-alive="runnerAlive"
+            :is-orchestration="isOrchestration"
+            :show-actions="false"
+            :actions="[]"
+            actions-visibility="hover"
+            actions-mode="inline"
+            @action="(message, action) => emit('action', message, action)"
+            @undo="(message, level) => emit('undo', message, level)"
+            @undo-turn="(turn) => emit('undoTurn', turn)"
+            @open-diff="(id, path) => emit('openDiff', id, path)"
+            @preview-file="(file) => emit('previewFile', file)"
+            @load-more="emit('loadMore')"
+            @redo="emit('redo')"
+          >
+            <template v-if="$slots['message-actions']" #message-actions="scope"
+              ><slot name="message-actions" v-bind="scope"
+            /></template>
+            <template v-if="$slots['turn-footer']" #turn-footer="scope"
+              ><slot name="turn-footer" v-bind="scope"
+            /></template>
+            <template v-if="$slots['diff-viewer']" #diff-viewer="scope"
+              ><slot name="diff-viewer" v-bind="scope"
+            /></template>
 
-          <!-- Shared rich tool renderings (parity with pre-refactor ChatMessageItem). -->
-          <template #tool-ask_user="scope">
-            <div class="broca-tool-ask">
-              <div v-if="askPayload(scope).question" class="broca-tool-ask__question">
-                {{ askPayload(scope).question }}
+            <!-- Shared rich tool renderings (parity with pre-refactor ChatMessageItem). -->
+            <template #tool-ask_user="scope">
+              <div class="broca-tool-ask">
+                <div v-if="askPayload(scope).question" class="broca-tool-ask__question">
+                  {{ askPayload(scope).question }}
+                </div>
+                <ul v-if="askPayload(scope).options.length" class="broca-tool-ask__options">
+                  <li v-for="(opt, i) in askPayload(scope).options" :key="i" class="broca-tool-ask__option">
+                    <span class="broca-tool-ask__bullet">•</span>
+                    <span class="broca-tool-ask__name">{{ opt.name }}</span>
+                    <span v-if="opt.description" class="broca-tool-ask__desc">- {{ opt.description }}</span>
+                  </li>
+                </ul>
+                <div v-if="askPayload(scope).answer" class="broca-tool-ask__answer" data-testid="ask-user-answer">
+                  <span class="broca-tool-ask__answer-label">用户回答：</span>
+                  <pre class="broca-tool-ask__answer-text">{{ askPayload(scope).answer }}</pre>
+                </div>
               </div>
-              <ul v-if="askPayload(scope).options.length" class="broca-tool-ask__options">
-                <li v-for="(opt, i) in askPayload(scope).options" :key="i" class="broca-tool-ask__option">
-                  <span class="broca-tool-ask__bullet">•</span>
-                  <span class="broca-tool-ask__name">{{ opt.name }}</span>
-                  <span v-if="opt.description" class="broca-tool-ask__desc">- {{ opt.description }}</span>
-                </li>
-              </ul>
-              <div v-if="askPayload(scope).answer" class="broca-tool-ask__answer" data-testid="ask-user-answer">
-                <span class="broca-tool-ask__answer-label">用户回答：</span>
-                <pre class="broca-tool-ask__answer-text">{{ askPayload(scope).answer }}</pre>
+            </template>
+            <template #tool-todo_management="scope">
+              <div v-if="todosOf(scope).length" class="broca-tool-todo">
+                <div v-for="(todo, i) in todosOf(scope)" :key="i" class="broca-tool-todo__item">
+                  <span class="broca-tool-todo__icon" aria-hidden="true">
+                    <template v-if="todo.status === 'completed'">✅</template>
+                    <template v-else-if="todo.status === 'in_progress'">⏳</template>
+                    <template v-else>⬜️</template>
+                  </span>
+                  <span class="broca-tool-todo__name">{{ todo.name }}</span>
+                </div>
               </div>
-            </div>
-          </template>
-          <template #tool-todo_management="scope">
-            <div v-if="todosOf(scope).length" class="broca-tool-todo">
-              <div v-for="(todo, i) in todosOf(scope)" :key="i" class="broca-tool-todo__item">
-                <span class="broca-tool-todo__icon" aria-hidden="true">
-                  <template v-if="todo.status === 'completed'">✅</template>
-                  <template v-else-if="todo.status === 'in_progress'">⏳</template>
-                  <template v-else>⬜️</template>
-                </span>
-                <span class="broca-tool-todo__name">{{ todo.name }}</span>
+            </template>
+            <template #tool-edit_file="scope">
+              <div v-if="scope.diff" class="broca-tool-diff">
+                <div
+                  v-for="(line, i) in scope.diff.lines"
+                  :key="`${i}-${line.content}`"
+                  class="broca-tool-diff__line"
+                  :class="`broca-tool-diff__line--${line.type}`"
+                >
+                  {{ line.content }}
+                </div>
               </div>
-            </div>
-          </template>
-          <template #tool-edit_file="scope">
-            <div v-if="scope.diff" class="broca-tool-diff">
-              <div
-                v-for="(line, i) in scope.diff.lines"
-                :key="`${i}-${line.content}`"
-                class="broca-tool-diff__line"
-                :class="`broca-tool-diff__line--${line.type}`"
-              >
-                {{ line.content }}
-              </div>
-            </div>
-          </template>
-          <template #tool-write_file="scope">
-            <pre v-if="writeBody(scope)" class="broca-tool-write" data-testid="write-file-content">{{
-              writeBody(scope)
-            }}</pre>
-          </template>
+            </template>
+            <template #tool-write_file="scope">
+              <pre v-if="writeBody(scope)" class="broca-tool-write" data-testid="write-file-content">{{
+                writeBody(scope)
+              }}</pre>
+            </template>
 
-          <!-- Host overrides for any other `tool-<name>` slots. -->
-          <template v-for="(_, slotName) in $slots" #[slotName]="scope">
-            <slot
-              v-if="slotName.startsWith('tool-') && !BUILTIN_TOOL_SLOTS.has(slotName)"
-              :name="slotName"
-              v-bind="scope"
-            />
-          </template>
-        </MessageList>
+            <!-- Host overrides for any other `tool-<name>` slots. -->
+            <template v-for="(_, slotName) in $slots" #[slotName]="scope">
+              <slot
+                v-if="slotName.startsWith('tool-') && !BUILTIN_TOOL_SLOTS.has(slotName)"
+                :name="slotName"
+                v-bind="scope"
+              />
+            </template>
+          </MessageList>
 
-        <ChatInput
-          :model-value="input"
-          :busy="busy"
-          :attachment-adapter="attachmentAdapter"
-          :sources="completionSources"
-          :draft-storage="draftStorage"
-          :draft-key="draftKey"
-          :runner-alive="runnerAlive"
-          :target-agent="targetAgent"
-          @update:model-value="emit('update:input', $event)"
-          @send="emit('send', $event)"
-          @sendWithFiles="emit('sendWithFiles', $event)"
-          @stop="emit('stop')"
-        />
+          <ChatInput
+            :model-value="input"
+            :busy="busy"
+            :attachment-adapter="attachmentAdapter"
+            :sources="completionSources"
+            :draft-storage="draftStorage"
+            :draft-key="draftKey"
+            :runner-alive="runnerAlive"
+            :target-agent="targetAgent"
+            @update:model-value="emit('update:input', $event)"
+            @send="emit('send', $event)"
+            @sendWithFiles="emit('sendWithFiles', $event)"
+            @stop="emit('stop')"
+          />
+        </template>
       </main>
 
       <aside
+        v-if="!noSession"
         class="broca-chat-workspace__side broca-chat-workspace__side--right"
         :class="{
           'is-overlay': mobile && showRightSidebar,
@@ -520,6 +539,11 @@ const agentNames = computed<Record<string, string>>(() =>
 }
 .broca-chat-workspace--mobile .broca-chat-workspace__body {
   grid-template-columns: 1fr;
+}
+/* 空状态页（`noSession`）：左右侧栏不渲染，三列网格必须退化成单列，
+ * 否则正文会被挤在 17rem 的第一列里，「居中提示」的视觉不成立。 */
+.broca-chat-workspace--no-session .broca-chat-workspace__body {
+  grid-template-columns: minmax(0, 1fr);
 }
 .broca-chat-workspace--mobile .broca-chat-workspace__side {
   overflow-y: visible;

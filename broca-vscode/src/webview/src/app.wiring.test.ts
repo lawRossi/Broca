@@ -42,7 +42,11 @@ describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
   const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
 
   it('binds every prop/handler from useChatShell instead of hard-coding them', () => {
-    expect(app).toMatch(/<ChatWorkspace v-if="chatMounted" v-bind="shell\.props" v-on="shell\.handlers">/)
+    // 顺序断言（对格式化免疫）：`:no-session` 必须排在 `v-bind="shell.props"` 之后，
+    // 否则会被 `shell.props` 的同名键静默覆盖（语义见下面的「空状态页」用例组）。
+    expect(flat(app)).toMatch(
+      /<ChatWorkspace v-if="chatMounted" v-bind="shell\.props" v-on="shell\.handlers" :no-session="noSession"\s*>/,
+    )
     // 外壳里不应再出现手写的 props/handlers（两侧会各自漂移）。
     expect(app).not.toMatch(/@send-with-files=/)
     expect(app).not.toMatch(/:asr="asrAdapter"/)
@@ -90,6 +94,58 @@ describe('VS Code App.vue 通过共享绑定层接线聊天屏', () => {
   })
 })
 
+describe('空状态面板（无会话也能开 chat 页）的 webview 接线', () => {
+  const app = read('src/webview/src/App.vue')
+  const chatWorkspace = readRepo('packages/features/src/screens/ChatWorkspace.vue')
+
+  it('passes :no-session after v-bind="shell.props" (otherwise it would be overwritten)', () => {
+    const src = flat(app)
+    const bindAt = src.indexOf('v-bind="shell.props"')
+    const noSessionAt = src.indexOf(':no-session="noSession"')
+    expect(bindAt).toBeGreaterThan(-1)
+    expect(noSessionAt).toBeGreaterThan(bindAt)
+    // 判定只看 `init-data` 来的 `activeSessionId`：空串 = 这个面板还没有会话。
+    expect(src).toContain('const noSession = computed(() => !activeSessionId.value)')
+  })
+
+  it('renders the centred prompt + create CTA only when noSession is true', () => {
+    const src = flat(app)
+    expect(src).toContain('<template v-if="noSession" #no-session>')
+    expect(src).toContain('data-testid="no-session-prompt"')
+    expect(src).toContain('data-testid="no-session-create"')
+    expect(src).toContain('@click="openCreateFromEmptyState"')
+    // 文案：有项目时点名项目，否则说「还没有任何会话」。
+    expect(src).toContain('当前工作区（${workspaceName.value}）还没有会话')
+  })
+
+  it('create CTA reuses the drawer auto-create path instead of a new creation flow', () => {
+    const src = flat(app)
+    const start = src.indexOf('function openCreateFromEmptyState(): void {')
+    expect(start).toBeGreaterThan(-1)
+    // 只检查这个函数体（到下一个 `}` 为止），避免命中别处的同名片段。
+    const body = src.slice(start, src.indexOf('}', start))
+    expect(body).toContain('drawerAutoCreate.value = true')
+    expect(body).toContain("goToShellScreen(navigation, 'sessionDrawer'")
+    // 复用既有的「提交 → selectSession → sessionChanged → 宿主换面板」链路。
+    expect(src).toContain(':auto-create="drawerAutoCreate"')
+  })
+
+  it('keeps the empty-state hint inside the page (no bottom-right toast)', () => {
+    // G1：右下角通知已由宿主的 `openEmptyChat()` 取代，webview 侧不得再弹提示。
+    expect(app).not.toContain('showInformationMessage')
+  })
+
+  it('shared ChatWorkspace actually owns the noSession prop + no-session slot', () => {
+    // 跨包契约：宿主传的 `:no-session` 与 `#no-session` 槽必须被共享屏真实消费，
+    // 否则两端各自「以为」接好了（webview project 无 Vue 插件，只能做源码级断言；
+    // 组件行为断言在 features project 的 `screens.test.ts`）。
+    const src = flat(chatWorkspace)
+    expect(src).toContain('noSession?: boolean')
+    expect(src).toContain("'broca-chat-workspace--no-session': noSession")
+    expect(src).toContain('<slot v-if="noSession && $slots[\'no-session\']" name="no-session" />')
+  })
+})
+
 describe('删除当前会话后两端共用同一份落点流程', () => {
   const app = read('src/webview/src/App.vue')
   const webChat = readRepo('broca-web/frontend/src/views/Chat.vue')
@@ -111,10 +167,23 @@ describe('删除当前会话后两端共用同一份落点流程', () => {
     expect(flat(shared)).toContain('await options.onNoLanding({ sessionsLoaded })')
   })
 
-  it('VS Code 删空会话时抽屉弹创建框，重置筛选时关掉「只看当前项目」', () => {
-    expect(flat(app)).toContain(':auto-create="drawerAutoCreate"')
-    expect(flat(app)).toContain('if (sessionsLoaded) drawerAutoCreate.value = true')
-    expect(flat(app)).toContain('sessions.setFilterByWorkspace(false)')
+  it('VS Code 删掉当前工作区最后一个会话 → 落点收窄到工作区并换成空状态面板', () => {
+    const src = flat(app)
+    // 落点只在当前工作区：保留「只看当前项目」筛选（没打开文件夹才回退全库）。
+    // 以前关掉它会挑到别的项目的会话，删空本工作区后看起来像「面板自己换了个陌生会话」。
+    expect(src).toContain('sessions.setFilterByWorkspace(Boolean(defaultWorkspace))')
+    expect(src).not.toContain('sessions.setFilterByWorkspace(false)')
+
+    // 没有落点 → 上行空会话 id，由宿主换成真正的空状态面板（同列 openEmptyChat + 关旧面板）。
+    const start = src.indexOf('onNoLanding: async ({ sessionsLoaded }) => {')
+    expect(start).toBeGreaterThan(-1)
+    const body = src.slice(start, src.indexOf('},', src.indexOf("call('sessionChanged'", start)))
+    expect(body).toContain("getMessenger().call('sessionChanged', { sessionId: '' })")
+    // 拉列表失败（空快照）时不许断言「当前工作区没有会话」。
+    expect(body).toContain('if (!sessionsLoaded) return')
+
+    // 面板会被替换掉，不再「删空即弹创建框」：创建入口交给空状态页上的 CTA。
+    expect(src).not.toContain('if (sessionsLoaded) drawerAutoCreate.value = true')
   })
 })
 

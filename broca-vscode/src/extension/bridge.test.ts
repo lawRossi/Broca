@@ -416,7 +416,7 @@ test('只有 protocol envelope 会被宿主处理；legacy 形状被拒', async 
   assert.ok('ok' in posted[0] && posted[0].ok === true)
 })
 
-test('R1.2: 4 个 onDidReceiveMessage 入口都先过 router.handleMessage', () => {
+test('R1.2: 5 个 onDidReceiveMessage 入口都先过 router.handleMessage', () => {
   // vitest rewrites import.meta.url to http://, so resolve from the project
   // cwd installed by scripts/frontend/vitest-setup.mjs (never a real home/port).
   const sourcePath = [
@@ -426,13 +426,15 @@ test('R1.2: 4 个 onDidReceiveMessage 入口都先过 router.handleMessage', () 
   assert.ok(sourcePath, 'chatWebView.ts must be found from the configured project root')
   const source = readFileSync(sourcePath, 'utf8')
   const entries = source.match(/onDidReceiveMessage\(/g) ?? []
-  assert.equal(entries.length, 4, 'chatWebView must keep exactly 4 message entries')
+  assert.equal(entries.length, 5, 'chatWebView must keep exactly 5 message entries')
   // Each entry awaits its own router (`router`, `configRouter`, `crewRouter`,
-  // `createSessionRouter`); comments mentioning the call are not matched.
+  // `createSessionRouter`, 以及空状态面板的 `router`); comments mentioning the call are not matched.
+  // 第 5 个入口是 `openEmptyChat()` 的空状态面板（Task 1.1）：它同样必须走
+  // `createPanelRouter()` 产出的 router，否则空页面的 draft/refresh 上行会被静默丢弃。
   const routed = source.match(/await [A-Za-z]+\.handleMessage\(/g) ?? []
-  assert.equal(routed.length, 4, 'every onDidReceiveMessage entry must call router.handleMessage()')
+  assert.equal(routed.length, 5, 'every onDidReceiveMessage entry must call router.handleMessage()')
   const routers = source.match(/this\.createPanelRouter\(/g) ?? []
-  assert.equal(routers.length, 4, 'every entry builds its router from createPanelRouter()')
+  assert.equal(routers.length, 5, 'every entry builds its router from createPanelRouter()')
   assert.ok(
     source.includes('createHostMessageRouter('),
     'chatWebView must consume ChannelBridge through createHostMessageRouter',
