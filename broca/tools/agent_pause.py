@@ -37,8 +37,7 @@ class AgentPause(Tool):
     @property
     def description(self) -> str:
         return (
-            "进入暂停并阻塞等待：用户消息 / agent 消息 / 后台命令结束"
-            "都会唤醒；超时自动恢复。"
+            "需要等待后台进程或者委派的任务结果时使用这个工具替代轮询或sleep，用户消息/agent消息/后台任务结束都会自动唤醒；超时自动恢复。"
         )
 
     @property
@@ -56,7 +55,7 @@ class AgentPause(Tool):
                 "timeout": {
                     "type": "number",
                     "description": (
-                        "期望的暂停时长（秒，可为小数）。"
+                        "期望的暂停时长（秒）。"
                     ),
                 },
             },
