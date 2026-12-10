@@ -86,10 +86,27 @@ describe('web 首屏体积', () => {
       expect(entrySource, `${entry} 必须同步绑定 vue`).toContain('bindSharedGlobals({ vue })')
     }
 
-    for (const adapter of [
+    // 只有**真的参与运行时加载**的适配器才需要动态抓取三个 barrel。
+    //
+    // 为什么不能一律要求：动态 import 的唯一消费者是「运行时注入的扩展 bundle」，
+    // loader 在注入前 await 它。没有 loader 的宿主写这三个 import，只会产出三个
+    // **永不 fetch 的 chunk** —— VS Code webview 正是这种情况（`extensions/` 下只有
+    // `globals.ts`，没有 `loader.ts`，内置扩展全部静态装配）。
+    //
+    // 判据用「文件里有没有 `completeSharedRuntime` 的**函数声明**」，而不是写死文件名、
+    // 也不是裸的字符串包含 —— 后者会被注释骗过去（VS Code 那份的清理说明里就提到了这个
+    // 名字）。这样将来给 webview 补上 runtime loader 时，这条断言会**自动**对它生效，
+    // 不需要有人记得回来改测试。
+    const DECLARES_RUNTIME_LOADER = /export\s+(?:async\s+)?function\s+completeSharedRuntime\b/
+    const RUNTIME_ADAPTERS = [
       `${WEB_SRC}/extensions/globals.ts`,
       'broca-vscode/src/webview/src/extensions/globals.ts',
-    ]) {
+    ]
+    const withLoader = RUNTIME_ADAPTERS.filter((adapter) => DECLARES_RUNTIME_LOADER.test(source(adapter)))
+    // 反空转：Web 侧必须有 loader，否则下面整段断言会一条都不跑（假绿）。
+    expect(withLoader.length, 'Web 适配器必须保留 runtime loader，否则本条守卫空转').toBeGreaterThan(0)
+
+    for (const adapter of withLoader) {
       const adapterSource = source(adapter)
       for (const barrel of ['@broca/ui', '@broca/features', '@broca/protocol']) {
         // 动态 import：`import('…')` 才是可分块的，静态 import 会回到首屏。

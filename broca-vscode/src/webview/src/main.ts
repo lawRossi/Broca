@@ -1,7 +1,12 @@
 import * as vue from 'vue'
 // Named imports only — `import * as ui` / `features` / `protocol` would keep every barrel
-// export alive (they end up on `window.__brocaExtensionGlobals`). The full namespaces are
-// attached lazily by `completeSharedRuntime()` once a runtime-loaded bundle needs them.
+// export alive (they end up on `window.__brocaExtensionGlobals`).
+//
+// 与 Web 入口的差别：webview **没有** runtime loader（`extensions/` 下只有 `globals.ts`，
+// 内置扩展全部静态装配），所以这里不存在「稍后由 `completeSharedRuntime()` 惰性挂上完整
+// 命名空间」这回事 —— 那三个 barrel 在本宿主永远不会被动态抓取。若将来补上 loader，
+// 记得同步接回 `@broca/features` 的 `completeSharedGlobals`（语义在那边，不要复制），
+// `scripts/frontend/__tests__/bundle-budget.test.mjs` 会自动开始要求这三个动态 import。
 import { ComponentRegistry, registerTheme, unregisterTheme } from '@broca/ui'
 import { createBrocaPlugin, createExtensionHost, resolveBootEnablement } from '@broca/features'
 import type { ExtensionHost } from '@broca/features'
