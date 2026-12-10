@@ -117,24 +117,15 @@ importers:
       concurrently:
         specifier: ^9.2.1
         version: 9.2.5
-      diff:
-        specifier: ^9.0.0
-        version: 9.0.0
       eslint:
         specifier: ^9.39.5
         version: 9.39.5(jiti@1.21.7)
       eslint-config-prettier:
         specifier: ^10.1.8
         version: 10.1.8(eslint@9.39.5(jiti@1.21.7))
-      eslint-plugin-prettier:
-        specifier: ^5.5.6
-        version: 5.5.7(eslint-config-prettier@10.1.8(eslint@9.39.5(jiti@1.21.7)))(eslint@9.39.5(jiti@1.21.7))(prettier@3.10.1)
       eslint-plugin-vue:
         specifier: ^10.9.2
         version: 10.12.1(@typescript-eslint/parser@8.74.0(eslint@9.39.5(jiti@1.21.7))(typescript@5.9.3))(eslint@9.39.5(jiti@1.21.7))(vue-eslint-parser@10.4.2(eslint@9.39.5(jiti@1.21.7)))
-      marked:
-        specifier: ^17.0.6
-        version: 17.0.6
       pinia:
         specifier: ^3.0.4
         version: 3.0.4(typescript@5.9.3)(vue@3.5.46(typescript@5.9.3))
