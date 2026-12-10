@@ -51,7 +51,7 @@ export interface CreatedSession {
  * 另开字段意味着这四条全要分叉，而空串是可安全占用的键：`openChat('')` 永远不会被调用
  * （`getSession('')` 只会 404），所以 `''` 只可能表示「这个话题上还没有会话」。
  */
-export const NO_SESSION_PANEL_KEY = ''
+const NO_SESSION_PANEL_KEY = ''
 
 /** `POST /api/files/upload` 的响应（后端本地落盘通道，无云存储时使用）。 */
 interface ApiUploadedFile {

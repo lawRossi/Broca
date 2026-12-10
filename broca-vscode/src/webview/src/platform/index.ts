@@ -19,8 +19,6 @@ import '../shell/documentShell.css'
 import 'katex/dist/katex.min.css'
 import '../shell/math.css'
 import { providePlatform, type PlatformContext } from '@broca/protocol'
-import { createBrocaPlugin } from '@broca/features'
-import type { NavigationPort } from '@broca/features'
 import { createApiClient } from './apiClient'
 import { createWebviewCapabilities } from './capabilities'
 import { createRealtime } from './realtime'
@@ -29,7 +27,6 @@ import { createStorage } from './storage'
 import { createFeedback } from './feedback'
 import { createHttpPort } from './http'
 import { getMessenger } from './messenger'
-import { createWebviewNavigation, type WebviewScreen } from './navigation'
 
 export function createWebviewPlatform(): PlatformContext {
   const messenger = getMessenger()
@@ -57,20 +54,8 @@ export function createWebviewApp(rootComponent: Component): { app: App; platform
   return { app, platform }
 }
 
-/** Compatibility helper used by tooling/tests that only need a mounted entry. */
-export function bootstrap(
-  rootComponent: Component,
-  selector = '#app',
-  screen: WebviewScreen = 'chat',
-  navigation?: NavigationPort,
-): App {
-  const { app, platform } = createWebviewApp(rootComponent)
-  app.use(
-    createBrocaPlugin({
-      platform,
-      navigation: navigation ?? createWebviewNavigation(screen),
-    }),
-  )
-  app.mount(selector)
-  return app
-}
+// 死代码清理（本次）：这里曾有一个 `bootstrap()` 兼容 helper（内部自己装
+// `createBrocaPlugin` 再 `mount`）。四个入口（`main.ts` / `config.main.ts` /
+// `create.main.ts` / `crew.main.ts`）全部直接用 `createWebviewApp()` + 各自的
+// `createBrocaPlugin()`，没有任何调用方 —— 而且它装的 plugin 缺少 `extensions` /
+// `mediaBaseUrl`，真被用起来反而会绕过 boot gate。已删除。

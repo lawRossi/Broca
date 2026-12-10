@@ -115,6 +115,3 @@ export function getMessenger(): Messenger {
   if (!instance) instance = createMessenger()
   return instance
 }
-export function resetMessengerForTests(): void {
-  instance = undefined
-}

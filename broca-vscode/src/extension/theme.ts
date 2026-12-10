@@ -11,10 +11,10 @@
  */
 
 /** First-frame theme attribute name shared with the webview ThemeProvider (3.6). */
-export const BROCA_THEME_ATTRIBUTE = 'data-broca-theme'
+const BROCA_THEME_ATTRIBUTE = 'data-broca-theme'
 
 /** Theme used when the user has no explicit override (VS Code follows the IDE). */
-export const DEFAULT_FIRST_FRAME_THEME = 'vscode-follow'
+const DEFAULT_FIRST_FRAME_THEME = 'vscode-follow'
 
 /** Build the first-frame `[data-broca-theme]` attribute (no inline script / eval). */
 export function firstFrameThemeAttribute(theme: string | null | undefined): string {

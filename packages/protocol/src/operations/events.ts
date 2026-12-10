@@ -1,9 +1,13 @@
 // Task 1.2c — socket events + webview channels.
 // Source of truth:
-//   broca-vscode/src/extension/types.ts (ExtensionToWebView / WebViewToExtension unions)
+//   broca-vscode/src/extension/types.ts (ExtensionToWebView union — downlink only)
 //   broca-vscode/src/extension/chatWebView.ts (11 untyped literals + dispatch)
 //   broca-web/frontend/src/api/brocaSocket.ts (socket events and dispatch)
 // Canonical payload types come from ../types (Task 1.2a); no framework imports, no explicit any.
+//
+// 上行（webview→extension）的 channel 契约**只**由本文件的 `webViewToExtensionChannels`
+// 维护：`broca-vscode/src/extension/types.ts` 里那份零引用的 `WebViewToExtension` 镜像联合
+// 已在死代码清理中删除（它没人 import，只会与这张表漂移）。
 
 import type {
   Agent,
@@ -383,7 +387,7 @@ function uplink<TPayload>(name: string, semantics?: string, source?: string): Ev
   return defineEvent<TPayload>(name, 'webview→extension', { channel: name }, semantics, source)
 }
 
-/** The 57 names in ExtensionToWebView (broca-vscode/src/extension/types.ts). */
+/** The 57 names mirrored by ExtensionToWebView (broca-vscode/src/extension/types.ts). */
 export const extensionToWebViewChannels = {
   connected: downlink<ConnectionStatus>('connected'),
   message: downlink<Message>('message'),
@@ -447,7 +451,7 @@ export const extensionToWebViewChannels = {
   ),
 } satisfies Readonly<Record<string, EventDefinition<unknown>>>
 
-/** The 61 names in WebViewToExtension (broca-vscode/src/extension/types.ts) + `httpRequest`. */
+/** The 61 uplink names + `httpRequest`. Source of truth — the vscode-side mirror union was deleted as dead code. */
 export const webViewToExtensionChannels = {
   ready: uplink<NoPayload>('ready'),
   getConfig: uplink<NoPayload>('getConfig'),

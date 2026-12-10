@@ -10,16 +10,15 @@
  * All semantics live in `@broca/features`'s `extensions/globals.ts`; this file only
  * binds them to `window`. Do not re-implement anything here — a second copy is exactly
  * how the two hosts drifted apart before.
+ *
+ * 死代码清理（本次）：本文件曾导出 `ensureSharedGlobals` / `hasSharedGlobals` /
+ * `completeSharedRuntime` / `sharedRuntimeIsComplete` 四个函数，全部零引用 —— 它们服务的是
+ * 「运行时加载扩展 bundle」这条路径，而 webview 侧**没有**这个 loader（见下方说明）。
+ * 连带删掉了 `completeSharedRuntime()` 里的三个动态 `import('@broca/ui' / '@broca/features'
+ * / '@broca/protocol')`：它们永远不会执行，却会让打包产出三个永不 fetch 的 chunk。
+ * 等真的加了 runtime loader，再从 `@broca/features` 重新接线（语义都在那边，不要复制）。
  */
-import {
-  bindSharedGlobals as bindToTarget,
-  completeSharedGlobals as completeOnTarget,
-  ensureSharedGlobals as ensureOnTarget,
-  hasCompleteSharedGlobals,
-  hasSharedGlobals as hasOnTarget,
-  type ExtensionRuntimeGlobals,
-  type SharedRuntime,
-} from '@broca/features'
+import { bindSharedGlobals as bindToTarget, type SharedRuntime } from '@broca/features'
 
 declare global {
   interface Window {
@@ -30,45 +29,4 @@ declare global {
 /** Publish the shared runtime; the first binding wins (idempotent). */
 export function bindSharedGlobals(globals: SharedRuntime): SharedRuntime {
   return bindToTarget(window, globals)
-}
-
-/** Current shared runtime; throws `host runtime globals missing` when unbound. */
-export function ensureSharedGlobals(): SharedRuntime {
-  return ensureOnTarget(window)
-}
-
-/** True when the shared runtime is already published. */
-export function hasSharedGlobals(): boolean {
-  return hasOnTarget(window)
-}
-
-/** The module namespaces, as a runtime-loaded extension bundle consumes them. */
-type RuntimeModules = Pick<ExtensionRuntimeGlobals, 'ui' | 'features' | 'protocol'>
-
-/**
- * Attach `@broca/ui` / `@broca/features` / `@broca/protocol` to the shared runtime.
- *
- * Lazy for the same reason as the Web host (`broca-web/frontend/src/extensions/globals.ts`):
- * the three barrels are only needed by a runtime-loaded bundle. The webview has no such
- * loader yet, so on VS Code this resolves only if/when one is added — until then it costs
- * chunks that are never fetched.
- *
- * Not memoised: `import()` is deduped by the module registry and `completeSharedGlobals`
- * never overwrites, so concurrent calls are safe and a failure stays retryable.
- */
-export async function completeSharedRuntime(): Promise<SharedRuntime> {
-  const globals = ensureSharedGlobals()
-  if (hasCompleteSharedGlobals(globals)) return globals
-  const [ui, features, protocol] = await Promise.all([
-    import('@broca/ui'),
-    import('@broca/features'),
-    import('@broca/protocol'),
-  ])
-  return completeOnTarget(window, { ui, features, protocol } satisfies RuntimeModules)
-}
-
-/** True once `ui` / `features` / `protocol` are attached (i.e. a bundle may load). */
-export function sharedRuntimeIsComplete(): boolean {
-  const globals = window.__brocaExtensionGlobals
-  return Boolean(globals && hasCompleteSharedGlobals(globals))
 }

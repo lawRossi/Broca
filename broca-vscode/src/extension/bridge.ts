@@ -110,7 +110,7 @@ export const incomingChannelNames: readonly string[] = [...INCOMING_NAMES]
 const CHANNEL_BOUND_OPS: ReadonlySet<string> = new Set(REST_CHANNEL_OPS.keys())
 
 /** All names the host may push to the webview. */
-export const outgoingChannelNames: readonly string[] = Object.keys(extensionToWebViewChannels)
+const outgoingChannelNames: readonly string[] = Object.keys(extensionToWebViewChannels)
 
 /**
  * Resolve a name to its channel definition. Throws a structured `UNKNOWN_OP`
