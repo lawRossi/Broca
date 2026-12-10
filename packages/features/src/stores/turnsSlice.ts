@@ -204,6 +204,8 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
   const seenUserIds = new Map<string, Set<string>>()
   /** `${message_id}:${index}` of streamed chunks already folded into the summary. */
   const seenChunkKeys = new Map<string, Set<string>>()
+  /** `step_id` already counted into `totalSteps` — 计数器对重复投递必须幂等。 */
+  const seenStepIds = new Map<string, Set<string>>()
   let timer: ReturnType<typeof setInterval> | null = null
   /** Session whose paging cursor (`turnHistorySkip`) currently applies. */
   let loadedSessionId: string | null = null
@@ -222,6 +224,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     seenToolIds.clear()
     seenUserIds.clear()
     seenChunkKeys.clear()
+    seenStepIds.clear()
   }
 
   /**
@@ -233,7 +236,7 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
    */
   function pruneTurnTrackers(): void {
     const alive = new Set(turnSummaries.value.map((t) => t.turnId))
-    for (const map of [lastResponseIds, contentIds, seenToolIds, seenUserIds, seenChunkKeys]) {
+    for (const map of [lastResponseIds, contentIds, seenToolIds, seenUserIds, seenChunkKeys, seenStepIds]) {
       for (const turnId of [...map.keys()]) {
         if (!alive.has(turnId)) map.delete(turnId)
       }
@@ -271,8 +274,20 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
   function updateTurnSummaryOnStepEvent(message: Message): void {
     const turn = turnSummaries.value.find((t) => t.turnId === message.turn_id)
     if (!turn) return
-    if (message.message_type === 'step_start') turn.totalSteps += 1
-    else {
+    if (message.message_type === 'step_start') {
+      // 计数器对重复投递幂等（与 chunk / tool_call 的去重同一套纪律）：`totalSteps`
+      // 是派生状态，任何一条 `step_start` 被处理两遍都会让「步骤」直接翻倍，而
+      // 消息列表按 id 去重、看不出这类问题。`step_id` 缺失时退化为「照单全收」，
+      // 宁可多算一步也不要永远停在 0。
+      const stepId = message.data?.step_id
+      if (typeof stepId === 'string' && stepId) {
+        const seen = seenStepIds.get(turn.turnId) ?? new Set<string>()
+        if (seen.has(stepId)) return
+        seen.add(stepId)
+        seenStepIds.set(turn.turnId, seen)
+      }
+      turn.totalSteps += 1
+    } else {
       // 「当前调用」属于上一个 step：工具名、代表调用 id 与路径必须一起清掉，
       // 否则下一步的预览消息（不带 arguments）会挂上上一步残留的路径。
       turn.currentTool = null

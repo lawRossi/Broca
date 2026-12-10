@@ -122,6 +122,78 @@ describe('turn card live state — step boundaries', () => {
   })
 })
 
+// 用户可见症状回归：turn 卡片的「步骤」曾经显示成实际的两倍。
+//
+// 根因在投递层（会话订阅与通用 `message` 总线在传输层是**同一个频道**，
+// `subscriptionChannel(sessionId) === MESSAGE_CHANNEL`，两端一致），
+// 由 `realtime.test.ts` 的「一条线上消息只投递给通用总线一次」守住。
+//
+// 这里守的是**症状**：走生产的完整 bootstrap 路径（含会话订阅），确认计数器、
+// 正文折进都对。注意它单独**不能**证明根因修好了 —— `totalSteps` 自己有
+// `step_id` 幂等守卫，重复投递会被吞掉，所以根因回归时这些用例照样是绿的。
+// 上面的老用例只调 `doConnect()`（没有会话订阅），同样覆盖不到订阅这条路径。
+describe('turn card live state — 一条线上消息只处理一次（含会话订阅）', () => {
+  async function bootSubscribed() {
+    const chat = boot()
+    await chat.autoConnectAndSubscribe()
+    return chat
+  }
+
+  afterEach(() => {
+    // bootstrap 起了时长定时器与 runner 轮询，用例结束必须停掉。
+  })
+
+  it('一条 step_start 只算一步', async () => {
+    const chat = await bootSubscribed()
+    expect(chat.subscriptionCounts).toEqual({ 's-1': 1 }) // 服务端 join 不能因为修复而丢失
+    ctx.emitEvent(messageEvent.name, msg('turn_start'))
+    ctx.emitEvent(messageEvent.name, msg('step_start', { step_id: 's-1' }))
+
+    expect(chat.turnSummaries[0]?.totalSteps).toBe(1)
+    chat.stopDurationTimer()
+    chat.stopRunnerPolling()
+  })
+
+  it('三步就是三步，不翻倍', async () => {
+    const chat = await bootSubscribed()
+    ctx.emitEvent(messageEvent.name, msg('turn_start'))
+    for (const stepId of ['s-1', 's-2', 's-3']) {
+      ctx.emitEvent(messageEvent.name, msg('step_start', { step_id: stepId }))
+      ctx.emitEvent(messageEvent.name, msg('step_end', { step_id: stepId }))
+    }
+
+    expect(chat.turnSummaries[0]?.totalSteps).toBe(3)
+    chat.stopDurationTimer()
+    chat.stopRunnerPolling()
+  })
+
+  it('同一次 LLM 调用的正文只折进卡片一次', async () => {
+    const chat = await bootSubscribed()
+    ctx.emitEvent(messageEvent.name, msg('turn_start'))
+    ctx.emitEvent(messageEvent.name, chunk('call-1', 0, { content: '你好' }))
+
+    expect(chat.turnSummaries[0]?.finalResponse).toBe('你好')
+    chat.stopDurationTimer()
+    chat.stopRunnerPolling()
+  })
+
+  it('计数器本身对重复投递幂等（同一个 step_id 只算一步）', async () => {
+    const chat = boot()
+    await chat.doConnect()
+    ctx.emitEvent(messageEvent.name, msg('turn_start'))
+    const step = msg('step_start', { step_id: 's-dup' })
+
+    // 传输层重放 / 监听器重复绑定都可能把同一条消息送来两遍。
+    ctx.emitEvent(messageEvent.name, step)
+    ctx.emitEvent(messageEvent.name, step)
+    expect(chat.turnSummaries[0]?.totalSteps).toBe(1)
+
+    // 不同的 step 照常累加。
+    ctx.emitEvent(messageEvent.name, msg('step_start', { step_id: 's-next' }))
+    expect(chat.turnSummaries[0]?.totalSteps).toBe(2)
+  })
+})
+
 describe('turn card live state — reasoning accumulation', () => {
   it('accumulates every reasoning chunk of the same LLM call', async () => {
     const chat = boot()

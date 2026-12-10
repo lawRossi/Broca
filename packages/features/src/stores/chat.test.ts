@@ -502,15 +502,15 @@ describe('chat store — session bootstrap', () => {
     routeSessionId.value = 's-1'
     await chat.autoConnectAndSubscribe()
     expect(chat.subscriptionCounts).toEqual({ 's-1': 1 })
-    expect(ctx.handlers('subscription:s-1').size).toBe(1)
+    expect(ctx.joins.get('s-1')).toBe(1)
 
     routeSessionId.value = 's-2'
     await chat.autoConnectAndSubscribe()
 
     expect(chat.sessionId).toBe('s-2')
     expect(chat.subscriptionCounts).toEqual({ 's-2': 1 })
-    expect(ctx.handlers('subscription:s-1').size).toBe(0)
-    expect(ctx.handlers('subscription:s-2').size).toBe(1)
+    expect(ctx.joins.has('s-1')).toBe(false)
+    expect(ctx.joins.get('s-2')).toBe(1)
 
     // 切回旧会话时只能有一条订阅，不能因为历史残留重复计数。
     routeSessionId.value = 's-1'
@@ -544,7 +544,7 @@ describe('chat store — session bootstrap', () => {
     await first
 
     expect(chat.subscriptionCounts).toEqual({ 's-2': 1 })
-    expect(ctx.handlers('subscription:s-1').size).toBe(0)
+    expect(ctx.joins.has('s-1')).toBe(false)
     chat.stopDurationTimer()
     chat.stopRunnerPolling()
   })
@@ -577,7 +577,7 @@ describe('chat store — session bootstrap', () => {
     expect(chat.sessionId).toBe('')
     expect(chat.connectingSession).toBe(false)
     expect(chat.subscriptionCounts).toEqual({})
-    expect(ctx.handlers('subscription:s-1').size).toBe(0)
+    expect(ctx.joins.has('s-1')).toBe(false)
     // Every handler this store registered is released: a remount must not stack
     // listeners (stacked `message` handlers duplicated streamed response text).
     expect(ctx.handlers(messageEvent.name).size).toBe(0)
@@ -617,7 +617,7 @@ describe('chat store — session bootstrap', () => {
     // 全局事件监听器仍可复用（切换后要继续接收消息），但按 session 的频道
     // 订阅必须释放，否则旧 session 会一直留在 realtime 的引用计数表里。
     expect(chat.subscriptionCounts).toEqual({})
-    expect(ctx.handlers('subscription:s-1').size).toBe(0)
+    expect(ctx.joins.has('s-1')).toBe(false)
     expect(ctx.handlers(messageEvent.name).size).toBeGreaterThan(0)
     chat.stopDurationTimer()
     chat.stopRunnerPolling()
@@ -708,7 +708,7 @@ describe('chat store — session bootstrap', () => {
     const { chat } = boot()
     const off = await chat.subscribeCrew('s-1')
     ctx.emitEvent(crewEvent.name, { crew_event: 'execution_updated', payload: {} })
-    expect(ctx.handlers('subscription:crew:s-1').size).toBe(1)
+    expect(ctx.joins.get('crew:s-1')).toBe(1)
     await off.unsubscribe()
   })
 })

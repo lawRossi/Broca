@@ -158,6 +158,29 @@ export function generateRealtimeContractCases(
     off()
   })
 
+  // 会话频道的订阅串经 `subscriptionChannel()` 映射后**就是**通用 `message` 频道，
+  // 所以共享 store 对会话频道**只 join、不传 handler**（投递归通用总线独占；
+  // 多挂一条回调会让每条消息处理两遍，turn 卡片的步骤计数器直接翻倍）。
+  //
+  // 这条用例守的是「省略 handler」在两端都是合法路径：不抛错、不影响通用投递、
+  // 释放后频道状态干净。至于「有没有多投递一次」，端口外部观察不到，
+  // 由 `@broca/features` 的 store 级回归用例兜底。
+  add('a handler-less session subscription is a valid join-only path on both ends', async () => {
+    const harness = await createHarness()
+    const seen: Message[] = []
+    harness.realtime.on(MESSAGE_CHANNEL, (payload) => seen.push(payload as Message))
+
+    const off = harness.realtime.subscribe('s-1')
+    const msg = sampleMessage('agent_response', { content: 'x' })
+    harness.deliver(msg)
+    assert(seen.length === 1, `join-only subscription disturbed delivery: message channel fired ${seen.length} times`)
+    assert(seen[0] === msg, 'join-only subscription must not alter the delivered Message')
+
+    off()
+    harness.deliver(sampleMessage('agent_response', { content: 'y' }))
+    assert(seen.length === 2, 'releasing a join-only subscription must not break later delivery')
+  })
+
   add('stops dispatching after a subscription is released', async () => {
     const harness = await createHarness()
     let fired = 0

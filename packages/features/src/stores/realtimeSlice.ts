@@ -28,7 +28,8 @@ function makeSubscription(release: () => Promise<void>): Subscription {
 
 interface RefCounted {
   count: number
-  handler: EventHandler
+  /** `undefined` = 只 join、不投递（会话频道）；重连恢复时必须原样传回去。 */
+  handler?: EventHandler
   unsubscribe?: Unsubscribe
 }
 
@@ -180,7 +181,7 @@ export function createRealtimeSlice(): RealtimeSlice {
     connecting.value = false
   }
 
-  async function subscribeChannel(channel: string, handler: EventHandler): Promise<void> {
+  async function subscribeChannel(channel: string, handler?: EventHandler): Promise<void> {
     const existing = subscriptions.get(channel)
     if (existing) {
       existing.count += 1
@@ -221,10 +222,15 @@ export function createRealtimeSlice(): RealtimeSlice {
     const channels = [id]
     if (includeCrew) channels.push(crewSubscription(id))
     for (const channel of channels) {
+      // 会话频道**只 join，不传 handler**：投递归通用 `message` 总线独占
+      // （`chat.bindTransport()` 只绑定一次）。传输层把 `subscribe(sessionId)` 映射到的
+      // 正是那个同名频道（`subscriptionChannel()` → `MESSAGE_CHANNEL`，两端一致），
+      // 再挂一个 `dispatch(messageEvent.name, …)` 会让每条入站 Message 被处理两遍：
+      //   - 消息列表按 message_id / chunk index 去重，看不出来；
+      //   - turn 卡片的 `totalSteps += 1` 没有去重 ⇒ 步骤数直接翻倍。
+      // 编排频道（`crew:<sid>` → `crewEvent`）与通用总线不同名，仍由这里投递。
       const handler =
-        channel === id
-          ? (payload: unknown) => dispatch(messageEvent.name, payload)
-          : (payload: unknown) => dispatch(crewEvent.name, payload)
+        channel === id ? undefined : (payload: unknown) => dispatch(crewEvent.name, payload)
       await subscribeChannel(channel, handler)
     }
     let released = false

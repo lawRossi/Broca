@@ -10,6 +10,7 @@
 import { restOperations, restUplinkName } from '../operations/rest.ts'
 import type { RestDescriptor, RestOpName, RestParams } from '../operations/rest.ts'
 import { allChannelDefinitions, webViewToExtensionChannels } from '../operations/events.ts'
+import { subscriptionChannel } from '../operations/dispatch.ts'
 import {
   ERROR_CODES,
   EnvelopeDispatcher,
@@ -117,7 +118,12 @@ export function createMockPlatform(options: MockOptions = {}): MockPlatformConte
       return successEnvelope(nextRequestId(), null)
     },
     subscribe(name, handler) {
-      return realtime.on(`subscription:${name}`, handler)
+      // 与两端适配器一致：订阅串先经 `subscriptionChannel()` 映射成频道名
+      // （`crew:<sid>` → `crewEvent`，其余 → 通用 `message`）。照抄这一步，
+      // mock 才看得见「会话订阅频道与通用总线同名」这个事实。
+      // 省略 handler = 只 join，不注册投递回调（见端口文档）。
+      if (!handler) return () => undefined
+      return realtime.on(subscriptionChannel(name), handler)
     },
     disconnect() {
       handlers.clear()

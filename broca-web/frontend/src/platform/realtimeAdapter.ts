@@ -106,9 +106,11 @@ export function createWebRealtime(): Realtime {
       const socket = ensureClient()
       void socket.subscribe(subscription).catch(() => undefined)
       // 订阅串 → 频道映射与 VS Code 适配器共用 `subscriptionChannel`（Web 对齐基准）。
-      const off = realtime.on(subscriptionChannel(subscription), handler)
+      // 省略 handler = 只 join：普通会话映射到的就是通用 `message` 频道，
+      // 那里已有常驻投递路径，再挂一个会让每条消息处理两遍（见端口文档）。
+      const off = handler ? realtime.on(subscriptionChannel(subscription), handler) : undefined
       return () => {
-        off()
+        off?.()
         void socket.unsubscribe(subscription).catch(() => undefined)
       }
     },

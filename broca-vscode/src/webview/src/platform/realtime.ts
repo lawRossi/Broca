@@ -118,13 +118,16 @@ export function createRealtime(messenger: Messenger = getMessenger()): Realtime 
     subscribe(subscription, handler) {
       const key = subscriptionChannel(subscription)
       const entry = channel(key)
-      entry.handlers.add(handler)
+      // 省略 handler = 只 join（不注册投递回调）：普通会话映射到的就是通用 `message`
+      // 频道，那里已有常驻投递路径，再挂一个会让每条消息处理两遍（见端口文档）。
+      // 频道条目仍要建/销并计数 —— 宿主 downlink 常开，这里只管频道表的存活与释放。
+      if (handler) entry.handlers.add(handler)
       entry.count += 1
       let released = false
       return () => {
         if (released) return
         released = true
-        entry.handlers.delete(handler)
+        if (handler) entry.handlers.delete(handler)
         entry.count -= 1
         if (entry.count === 0) channels.delete(key)
       }

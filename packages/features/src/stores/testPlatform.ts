@@ -1,7 +1,7 @@
 // Minimal in-memory PlatformContext for colocated store tests. No network, no
 // DOM, no ports; avoids pulling the @broca/protocol/testing subpath into
 // @broca/features (the arch guard allows only the package root there).
-import { messageEvent, successEnvelope } from '@broca/protocol'
+import { messageEvent, subscriptionChannel, successEnvelope } from '@broca/protocol'
 import type { Message, PlatformContext, ResponseEnvelope, Unsubscribe } from '@broca/protocol'
 
 export type TestHandler = (payload: unknown) => void
@@ -17,12 +17,20 @@ export interface TestPlatform extends PlatformContext {
   /** Emit a transport event to every handler registered for `name`. */
   emitEvent(name: string, payload: unknown): void
   handlers(name: string): Set<TestHandler>
+  /**
+   * 当前存活的订阅串 → 引用计数（传输层 join 的可观测面）。
+   *
+   * 会话订阅现在通常**不带** handler（只 join），所以「订阅有没有真的退订」
+   * 不能再靠 `handlers(channel).size` 观察，得看这里。
+   */
+  readonly joins: Map<string, number>
   /** Calls made through the in-memory `platform.http` port. */
   readonly httpCalls: readonly TestHttpCall[]
 }
 
 export function createTestPlatform(): TestPlatform {
   const events = new Map<string, Set<TestHandler>>()
+  const joins = new Map<string, number>()
   const memory = new Map<string, unknown>()
   const httpCalls: TestHttpCall[] = []
   const recordHttpCall = (method: string, path: string, body: unknown): never => {
@@ -57,8 +65,21 @@ export function createTestPlatform(): TestPlatform {
     async emit(): Promise<ResponseEnvelope> {
       return successEnvelope('test-emit', null)
     },
-    subscribe(name: string, handler: TestHandler): Unsubscribe {
-      return realtime.on(`subscription:${name}`, handler)
+    subscribe(name: string, handler?: TestHandler): Unsubscribe {
+      // 与两端适配器（Web `realtimeAdapter.ts` / VS Code webview `realtime.ts`）一致：
+      // 订阅串先经 `subscriptionChannel()` 映射成频道名 —— `crew:<sid>` → `crewEvent`，
+      // 其余 → 通用 `message`。必须照抄这一步，否则 store 测试永远看不到
+      // 「会话订阅频道与通用总线同名」这一事实，重复投递类 bug 只能在浏览器里发现。
+      //
+      // 省略 handler = 只 join，不注册投递回调（会话频道的正确用法）。
+      joins.set(name, (joins.get(name) ?? 0) + 1)
+      const off = handler ? realtime.on(subscriptionChannel(name), handler) : undefined
+      return () => {
+        off?.()
+        const count = joins.get(name) ?? 0
+        if (count <= 1) joins.delete(name)
+        else joins.set(name, count - 1)
+      }
     },
     disconnect() {},
   }
@@ -94,6 +115,7 @@ export function createTestPlatform(): TestPlatform {
       },
     },
     httpCalls,
+    joins,
     hostBridge: {
       async openFile() {},
       async viewDiff() {},
