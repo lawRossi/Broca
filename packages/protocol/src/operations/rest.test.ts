@@ -101,14 +101,16 @@ describe('REST operation registry', () => {
     })
     expect(modes.filter((mode) => mode === 'channel')).toHaveLength(39)
     // Phase 4 / Task 4.1：29 → 22 = 删掉 7 条全是 passthrough 的零消费者 op。
-    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(22)
+    // 死代码清理：22 → 20 = 再删 `updateAgentStatus` / `getAgentConfigs`（后端与扩展均无
+    // 对应路由，`getAgentConfigs` 的调用方 `fetchAgentConfigs` 亦无生产调用方）。
+    expect(modes.filter((mode) => mode === 'passthrough')).toHaveLength(20)
     expect(modes.filter((mode) => mode === 'httpOnly')).toHaveLength(4)
     for (const name of ['login', 'getUserInfo', 'addUserInfo', 'localLogin'] as RestOpName[]) {
       expect(restUplinkName(name), `${name} is web-only`).toBeUndefined()
     }
     const uplinkOps = (Object.keys(restOperations) as RestOpName[]).filter((op) => restUplinkName(op) !== undefined)
-    // 61 = 39 channel 绑定 + 22 passthrough（Phase 4 / Task 4.1 前是 68）。
-    expect(uplinkOps).toHaveLength(61)
+    // 59 = 39 channel 绑定 + 20 passthrough（Phase 4 / Task 4.1 前是 68）。
+    expect(uplinkOps).toHaveLength(59)
     expect([...restUplinkNames].sort()).toEqual(uplinkOps.map((op) => restUplinkName(op) as string).sort())
     // 扩展配置编辑器：VS Code webview 只有 op 名这条通道（宿主用 buildRestRequest
     // 从协议表转 HTTP）。漏登记 = 运行时 UNKNOWN_OP，而 Web 端一切正常 —— 所以单独钉死。

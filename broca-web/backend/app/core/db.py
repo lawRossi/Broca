@@ -1,4 +1,3 @@
-from sqlalchemy import Engine, create_engine
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import NullPool
@@ -39,22 +38,6 @@ def create_async_db_engine() -> AsyncEngine:
 
     # 在应用启动时调用此初始化
     return engine
-
-
-def create_sync_db_engine() -> Engine:
-    if settings.database_type == "sqlite":
-        # SQLite同步引擎配置
-        return create_engine(
-            settings.sync_database_url,
-            echo=False,
-            poolclass=NullPool,
-            connect_args={
-                "check_same_thread": False,  # SQLite多线程支持
-            },
-        )
-    else:
-        # PostgreSQL同步引擎配置
-        return create_engine(settings.sync_database_url, echo=False)
 
 
 # 创建引擎实例

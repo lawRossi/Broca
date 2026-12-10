@@ -405,7 +405,8 @@ describe('webview call → real host handler → structured response', () => {
     const coverage = hostHandlerCoverage({ api: stack.api, overrides })
     assert.deepEqual(coverage.unwired, [], 'every declared incoming name needs a route')
     // Phase 4 / Task 4.1：68 → 61（7 条零消费者 passthrough op 已从协议表删除）。
-    assert.equal(coverage.rest.length, 61, '61 REST uplink names (39 channel bound + 22 op names)')
+    // 死代码清理：61 → 59（`updateAgentStatus` / `getAgentConfigs` 无后端路由，已删）。
+    assert.equal(coverage.rest.length, 59, '59 REST uplink names (39 channel bound + 20 op names)')
     assert.equal(coverage.panel.length, PANEL_CHANNELS.length + SETTINGS_PANEL_CHANNELS.length)
   })
 

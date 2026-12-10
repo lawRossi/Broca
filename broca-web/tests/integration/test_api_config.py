@@ -651,7 +651,14 @@ class TestGeneralConfigAPI:
     async def test_put_general_config_with_execution(
         self, async_client: AsyncClient, auth_headers: dict, tmp_path, monkeypatch
     ):
-        """PUT general config with execution group: preserved in KNOWN order, .bak backup created."""
+        """PUT general config with execution group: preserved in KNOWN order, .bak backup created.
+
+        payload 里**不放** `assign_task_timeout` / `communicate_timeout`：这两个键已废弃，
+        会在入口被 `strip_deprecated_execution_keys` 剥离（不写回文件），混在这里只会让
+        「按 KNOWN 顺序写回」这条断言变成废弃键的重复覆盖。剥离行为本身由
+        `broca-web/backend/tests/test_config_agent_pause_fields.py::
+        test_put_drops_deprecated_execution_keys_instead_of_400` 专门守卫。
+        """
         config_file = tmp_path / "configs.json"
         original = {"database_dir": "/old"}
         config_file.write_text(json.dumps(original), encoding="utf-8")
@@ -663,7 +670,6 @@ class TestGeneralConfigAPI:
                 "step_max_errors": 5,
                 "llm_retry_delay": 7,
                 "tool_call_timeout": 60,
-                "assign_task_timeout": 900,
                 "llm_timeout": 120,
                 "llm_first_chunk_timeout": 15,
                 "dead_loop_window": 4,
@@ -684,7 +690,6 @@ class TestGeneralConfigAPI:
             "step_max_errors",
             "llm_retry_delay",
             "tool_call_timeout",
-            "assign_task_timeout",
             "llm_timeout",
             "llm_first_chunk_timeout",
             "dead_loop_window",

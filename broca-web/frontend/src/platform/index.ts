@@ -182,9 +182,4 @@ function createFallbackNavigation(): NavigationPort {
   }
 }
 
-/** Test-only: allow a fresh context in the next `ensureWebPlatform()` call. */
-export function resetWebPlatformForTests(): void {
-  installed = false
-}
-
 export { apiClient, webFeedback, webHostBridge, webStorage, webHttpPort, createWebRealtime }

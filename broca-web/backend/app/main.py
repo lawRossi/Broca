@@ -1,4 +1,3 @@
-import os
 from datetime import datetime
 from ipaddress import IPv6Address, ip_address
 from typing import Any

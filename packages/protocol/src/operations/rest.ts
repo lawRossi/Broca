@@ -262,23 +262,11 @@ export const restOperations = {
     silent: false,
     bindings: { http: true, channel: webViewChannel('fetchAgentConfig') },
   },
-  updateAgentStatus: {
-    method: 'PUT',
-    path: '/session/${sessionId}/agents/${agentId}/status',
-    silent: false,
-    bindings: { http: true, passthrough: true },
-  },
   updateAgentConfig: {
     method: 'PUT',
     path: '/session/${sessionId}/agents/${agentId}/config',
     silent: false,
     bindings: { http: true, channel: webViewChannel('updateAgentConfig') },
-  },
-  getAgentConfigs: {
-    method: 'GET',
-    path: '/agent/configs',
-    silent: false,
-    bindings: { http: true, passthrough: true },
   },
   getCommands: {
     method: 'GET',
@@ -476,9 +464,7 @@ export interface RestParamsMap {
   getMcpConfig: undefined
   saveMcpConfig: { config: McpConfig }
   getAgentConfig: { session_id: string; agent_id: string }
-  updateAgentStatus: { session_id: string; agent_id: string; status: string }
   updateAgentConfig: { session_id: string; agent_id: string; config_content: Record<string, unknown> }
-  getAgentConfigs: undefined
   getCommands: undefined
   /** multipart 上传：api 侧传 FormData（协议 types/ 无 DOM 类型，故以自由记录表达） */
   uploadFile: Record<string, unknown>
@@ -644,9 +630,7 @@ export interface RestResponseMap {
   getMcpConfig: McpConfig
   saveMcpConfig: void
   getAgentConfig: AgentConfigResponse
-  updateAgentStatus: void
   updateAgentConfig: AgentConfigResponse
-  getAgentConfigs: AgentConfigResponse[]
   getCommands: CommandsResponse
   uploadFile: UploadResponse
   listFiles: FileListResponse

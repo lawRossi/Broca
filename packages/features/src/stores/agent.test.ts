@@ -234,26 +234,34 @@ describe('agent slice', () => {
     })
   })
 
-  it('fetchAgentConfig returns null when the host has no config; fetchAgentConfigs fills the cache', async () => {
-    vi.spyOn(ctx.apiClient, 'call').mockRejectedValueOnce(new Error('absent') as never)
+  it('fetchAgentConfig returns null when the host has no config, and fills the config cache', async () => {
     const agents = createAgentSlice()
-    await expect(agents.fetchAgentConfig('s-1', 'a-x')).resolves.toBeNull()
-
-    api(ctx, {
-      getAgentConfigs: () => [
-        { session_id: 's-1', agent_id: 'a-1', config_content: {} },
-        { session_id: 's-2', agent_id: 'a-2', config_content: {} },
-      ],
+    const call = api(ctx, {
+      getAgentConfig: (payload) => {
+        const { session_id, agent_id } = (payload ?? {}) as { session_id: string; agent_id: string }
+        if (agent_id === 'a-x') throw new Error('absent')
+        return { session_id, agent_id, config_content: { name: 'Bob' } }
+      },
     })
-    await agents.fetchAgentConfigs()
-    expect(agents.agentConfigs.value.size).toBe(2)
-    expect(agents.loading.value).toBe(false)
 
-    vi.spyOn(ctx.apiClient, 'call').mockRejectedValueOnce(new Error('db down') as never)
-    const error = vi.spyOn(ctx.feedback, 'error')
-    await agents.fetchAgentConfigs()
-    expect(agents.error.value).toBe('db down')
-    expect(error).toHaveBeenCalledWith('db down')
+    // 后端没有该配置：返回 null，且不得污染缓存
+    await expect(agents.fetchAgentConfig('s-1', 'a-x')).resolves.toBeNull()
+    expect(agents.agentConfigs.value.size).toBe(0)
+
+    // 命中后端后写入缓存
+    const first = await agents.fetchAgentConfig('s-1', 'a-1')
+    expect(first?.config_content).toEqual({ name: 'Bob' })
+    expect(agents.agentConfigs.value.get('s-1_a-1')).toEqual({
+      session_id: 's-1',
+      agent_id: 'a-1',
+      config_content: { name: 'Bob' },
+    })
+
+    // 第二次必须走缓存：总调用数仍是 2（a-x miss + a-1 miss），没有第三次
+    const second = await agents.fetchAgentConfig('s-1', 'a-1')
+    expect(second).toEqual(first)
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(agents.loading.value).toBe(false)
   })
 
   it('selectAgent resolves the config only when a session id is supplied', async () => {

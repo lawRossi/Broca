@@ -627,9 +627,3 @@ def get_extension_host() -> ExtensionHost:
     if _host is None:
         _host = ExtensionHost()
     return _host
-
-
-def reset_extension_host() -> None:
-    """丢弃单例（测试用；下一次 ``get_extension_host()`` 会重新扫描）。"""
-    global _host
-    _host = None

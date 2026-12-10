@@ -38,18 +38,6 @@ async def list_runners() -> ApiResponse:
         raise HTTPException(500, f"Internal server error: {e!s}") from e
 
 
-@router.get("/runners/stats", response_model=ApiResponse)
-async def get_runner_stats() -> ApiResponse:
-    """获取 Runner 资源统计信息"""
-    try:
-        runner_manager = RunnerManager()
-        stats = runner_manager.get_stats()
-        return ApiResponse.success(stats, msg="Runner stats retrieved successfully")
-    except Exception as e:
-        logger.exception("Error getting runner stats")
-        raise HTTPException(500, f"Internal server error: {e!s}") from e
-
-
 @router.get("/{session_id}/runner/status", response_model=ApiResponse)
 async def get_runner_status(session_id: str) -> ApiResponse:
     """获取指定 Session 的 Runner 进程状态"""

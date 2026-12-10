@@ -348,7 +348,8 @@ test('R1.2: overrides 优先于 REST 路由，且覆盖全部 declared panel cha
   assert.deepEqual(coverage.panel, CHAT_PANEL_CHANNELS)
   assert.deepEqual(coverage.unwired, SETTINGS_PANEL_CHANNELS)
   // Phase 4 / Task 4.1：68 → 61（再删 7 条零消费者 passthrough op 的上行名额）。
-  assert.equal(coverage.rest.length, 61)
+  // 死代码清理：61 → 59（`updateAgentStatus` / `getAgentConfigs` 无后端路由，已删）。
+  assert.equal(coverage.rest.length, 59)
 
   const allOverrides: HostOverrides = { ...overrides }
   const full = createHostCallHandler({ api, overrides: allOverrides })
@@ -478,7 +479,8 @@ test('R2.4: httpRequest 已声明且可解析，由宿主的 http 桶回答（�
   assert.deepEqual(coverage.http, [HTTP_REQUEST_CHANNEL])
   assert.equal(coverage.unwired.includes(HTTP_REQUEST_CHANNEL), false, 'httpRequest must not be unwired')
   // Phase 4 / Task 4.1：68 → 61（再删 7 条零消费者 passthrough op 的上行名额）。
-  assert.equal(coverage.rest.length, 61, 'httpRequest must not inflate the REST uplink denominator')
+  // 死代码清理：61 → 59（`updateAgentStatus` / `getAgentConfigs` 无后端路由，已删）。
+  assert.equal(coverage.rest.length, 59, 'httpRequest must not inflate the REST uplink denominator')
 })
 
 test('R2.4: http_request_rejects_absolute_url — 非法 path 在发请求前被拒（0 次 api.client.request）', async () => {

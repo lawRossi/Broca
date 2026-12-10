@@ -433,6 +433,7 @@ dev.db
 *.db
 *.sqlite
 *.sqlite3
+nohup.out
 .local-data/
 .test-configs.json
 configs/llm_config.json

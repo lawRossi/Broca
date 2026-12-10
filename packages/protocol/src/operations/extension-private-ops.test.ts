@@ -65,13 +65,16 @@ const FORBIDDEN_PATH_PATTERNS: ReadonlyArray<{ label: string; pattern: RegExp }>
 ]
 
 /**
- * `/session/` 第二段是**固定单词**（不是会话 id）的核心路由，它们不是被删掉的扩展端点：
- * `/session/sessions`（会话列表）与 `/session/runners/stats`（runner 统计，核心在用）。
+ * `/session/` 第二段是**固定单词**（不是会话 id）的核心路由，它不是被删掉的扩展端点：
+ * `/session/sessions`（会话列表）。
  *
  * 豁免写成显式清单，而不是「动态段必须长得像 `${…}`」—— 后者会让「写死一个真实 id」的回归
  * 从黑名单里漏过去，正是这条守卫要防的改名逃逸的另一种形式。
+ *
+ * 注：`runners` 曾在此列（为 `/session/runners/stats` 豁免）。该后端端点与对应协议 op
+ * `getRunnerStats` 均已删除（零消费者），豁免随之失效，故一并移除以免守卫变松。
  */
-const STATIC_SESSION_SEGMENTS = new Set(['sessions', 'runners'])
+const STATIC_SESSION_SEGMENTS = new Set(['sessions'])
 
 /**
  * **共享面 allowlist**（比黑名单更重要的一条）：这两条后端都在用，但不是「扩展私有」。
@@ -120,7 +123,7 @@ describe('Phase 3 / Task 3.6 extension-private ops guard', () => {
     for (const [op, descriptor] of Object.entries(restOperations)) {
       const normalized = normalizePath(descriptor.path)
       const secondSegment = /^\/session\/([^/]+)/.exec(normalized)?.[1]
-      // `/session/runners/…` 之类的核心静态路由不是「会话 id」段，豁免（清单见上）
+      // `/session/sessions` 之类的核心静态路由不是「会话 id」段，豁免（清单见上）
       if (secondSegment !== undefined && STATIC_SESSION_SEGMENTS.has(secondSegment)) continue
       for (const { label, pattern } of FORBIDDEN_PATH_PATTERNS) {
         if (pattern.test(normalized)) offenders.push(`${op} → ${descriptor.path}（命中黑名单 ${label}）`)

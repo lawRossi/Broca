@@ -46,7 +46,6 @@ export interface AgentSlice {
   setSessionId(id: string): void
   fetchAgents(sessionId?: string, options?: FetchAgentsOptions): Promise<void>
   fetchAgentConfig(sessionId: string, agentId: string): Promise<AgentConfig | null>
-  fetchAgentConfigs(): Promise<void>
   selectAgent(agentId: string, sessionId?: string): Promise<void>
   saveAgentConfig(sessionId: string, agentId: string, configContent: Record<string, unknown>): Promise<boolean>
   fetchLLMProviders(): Promise<void>
@@ -148,25 +147,6 @@ export function createAgentSlice(): AgentSlice {
       return typed
     } catch {
       return null
-    }
-  }
-
-  async function fetchAgentConfigs(): Promise<void> {
-    loading.value = true
-    error.value = ''
-    try {
-      const configs = await ctx.apiClient.call('getAgentConfigs', undefined)
-      agentConfigs.value.clear()
-      for (const config of configs) {
-        const record = config as unknown as Record<string, unknown>
-        const key = `${String(record.session_id ?? '')}_${String(record.agent_id ?? '')}`
-        agentConfigs.value.set(key, config as unknown as AgentConfig)
-      }
-    } catch (err) {
-      error.value = errorText(err, '获取Agent配置失败')
-      ctx.feedback.error(error.value)
-    } finally {
-      loading.value = false
     }
   }
 
@@ -275,7 +255,6 @@ export function createAgentSlice(): AgentSlice {
     setSessionId,
     fetchAgents,
     fetchAgentConfig,
-    fetchAgentConfigs,
     selectAgent,
     saveAgentConfig,
     fetchLLMProviders,

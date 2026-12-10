@@ -17,12 +17,6 @@ class LoginRequest(BaseModel):
     password: str
 
 
-class LoginResponse(BaseModel):
-    token: str
-    user_id: str
-    username: str
-
-
 @router.post("/login", response_model=ApiResponse)
 async def login(data: LoginRequest, db: AsyncSession = Depends(get_db)) -> ApiResponse:
     """用户登录"""
