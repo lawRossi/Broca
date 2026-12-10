@@ -218,6 +218,21 @@ describe('presentation helpers', () => {
         options,
       ),
     ).toBe('Agent')
+    // 系统组件（后台命令通知 / cron 提醒）走同一通道，但作者不是 Agent。
+    expect(
+      senderLabel(
+        {
+          ...message(
+            'user_message',
+            'user',
+            '[Notify from process_manager]: [Background job finished] job_id: j-1',
+            { from_agent: true },
+          ),
+        },
+        'user',
+        options,
+      ),
+    ).toBe('process_manager')
     expect(senderLabel({ ...message('user_message', 'user', 'hi'), receiver_id: 'a1' }, 'user', options)).toBe('You')
     expect(senderLabel({ ...message('user_message', 'user', 'hi'), receiver_id: 'a2' }, 'user', options)).toBe(
       'You → @a2',

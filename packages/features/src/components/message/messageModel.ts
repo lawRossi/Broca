@@ -70,8 +70,10 @@ export function senderLabel(message: Message, kind: MessageKind, options: Sender
   if (kind === 'user') {
     // Agent-sourced turns (inter-agent request/delegate, orchestration, scheduler) are
     // persisted as user messages with `from_agent=true`; label the real author instead
-    // of claiming the human typed it.
+    // of claiming the human typed it. System components (process_manager / scheduler)
+    // are not agents — label them by name, not as "Agent".
     if (isAgentUserMessage(message)) {
+      if (source && isSystemSource(source)) return source
       return `Agent${source ? ` · ${source}` : ''}`
     }
     const target = message.receiver_id || message.agent_id
@@ -316,9 +318,14 @@ export interface ToolDiff {
  * agent knows who asked. Extract the source agent name for display (main has no such
  * separation, so this is a shared-only affordance).
  *
- * Formats: `[Request from @alice]: …` / `[Delegate task t-1 from bob]: …`
+ * Formats: `[Request from @alice]: …` / `[Delegate task t-1 from bob]: …` /
+ * `[Notify from process_manager]: …`
  */
-const AGENT_MESSAGE_PATTERNS = [/^\[Request from ([^\]]+)\]/, /^\[Delegate task [^\]]*?from ([^\]]+)\]/]
+const AGENT_MESSAGE_PATTERNS = [
+  /^\[Request from ([^\]]+)\]/,
+  /^\[Delegate task [^\]]*?from ([^\]]+)\]/,
+  /^\[Notify from ([^\]]+)\]/,
+]
 
 export function agentMessageSource(text: string): string | null {
   for (const pattern of AGENT_MESSAGE_PATTERNS) {
@@ -326,6 +333,19 @@ export function agentMessageSource(text: string): string | null {
     if (match?.[1]) return match[1].trim()
   }
   return null
+}
+
+/**
+ * 系统组件（非 Agent）来源。这些消息也走 AGENT_NOTIFY 通道、落库时同样带
+ * `from_agent=true`（区别于真人输入），但作者不是任何 Agent——例如后台命令
+ * 完成通知（process_manager）与 cron 提醒（scheduler）。UI 不应把它们标成
+ * 「来自 Agent」。
+ */
+const SYSTEM_MESSAGE_SOURCES = new Set(['process_manager', 'scheduler'])
+
+/** Whether a parsed source label refers to a system component rather than an agent. */
+export function isSystemSource(source: string | null | undefined): boolean {
+  return !!source && SYSTEM_MESSAGE_SOURCES.has(source)
 }
 
 /** Whether a `user_message` was authored by another agent instead of the human user. */

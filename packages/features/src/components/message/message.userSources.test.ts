@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import TurnCard from './TurnCard.vue'
 import type { TurnSummary } from '../../stores/turnsSlice.ts'
-import { agentMessageSource } from './messageModel.ts'
+import { agentMessageSource, isSystemSource } from './messageModel.ts'
 
 function turn(overrides: Partial<TurnSummary> = {}): TurnSummary {
   return {
@@ -67,6 +67,48 @@ describe('TurnCard user message attribution', () => {
     })
     expect(wrapper.find('.broca-turn-card__user-pane--agent').text()).toContain('来自 Agent · reviewer')
     expect(wrapper.findAll('.broca-turn-card__user-pane')).toHaveLength(1)
+  })
+
+  it('labels background-job notifications as process_manager, not "来自 Agent"', () => {
+    // 回归：后台命令完成通知由 process_manager 投递（sender 不是任何 Agent），
+    // 曾被误标成「来自 Agent」。
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessages: [
+            '[Notify from process_manager]: [Background job finished] job_id: job-1\nexit_code: 0',
+          ],
+          userMessageFromAgent: [true],
+        }),
+      },
+    })
+    const label = wrapper.find('.broca-turn-card__agent-label')
+    expect(label.text()).toBe('来自 process_manager')
+    expect(label.text()).not.toContain('来自 Agent')
+  })
+
+  it('labels scheduler reminders as scheduler, not "来自 Agent"', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessages: ['[Notify from scheduler]: Reminder: check CI'],
+          userMessageFromAgent: [true],
+        }),
+      },
+    })
+    expect(wrapper.find('.broca-turn-card__agent-label').text()).toBe('来自 scheduler')
+  })
+
+  it('keeps "来自 Agent" for agent notifications from real agents', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessages: ['[Notify from scout]: results are ready'],
+          userMessageFromAgent: [true],
+        }),
+      },
+    })
+    expect(wrapper.find('.broca-turn-card__agent-label').text()).toBe('来自 Agent · scout')
   })
 
   it('keeps agent-only turns free of the human pane', () => {
@@ -138,8 +180,29 @@ describe('agentMessageSource', () => {
     expect(agentMessageSource('  [Request from @alice]: hi')).toBe('@alice')
   })
 
+  it('extracts the source from notify prefixes (system + agent notifications)', () => {
+    expect(
+      agentMessageSource('[Notify from process_manager]: [Background job finished] job_id: j-1'),
+    ).toBe('process_manager')
+    expect(agentMessageSource('[Notify from scout]: done')).toBe('scout')
+  })
+
   it('returns null when there is no routing prefix', () => {
     expect(agentMessageSource('plain human text')).toBeNull()
     expect(agentMessageSource('[Untagged] text')).toBeNull()
+  })
+})
+
+describe('isSystemSource', () => {
+  it('recognizes system components that ride the AGENT_NOTIFY channel', () => {
+    expect(isSystemSource('process_manager')).toBe(true)
+    expect(isSystemSource('scheduler')).toBe(true)
+  })
+
+  it('treats agent names and missing sources as non-system', () => {
+    expect(isSystemSource('scout')).toBe(false)
+    expect(isSystemSource(null)).toBe(false)
+    expect(isSystemSource(undefined)).toBe(false)
+    expect(isSystemSource('')).toBe(false)
   })
 })

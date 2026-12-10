@@ -8,6 +8,7 @@ import {
   LONG_USER_CHARS,
   agentMessageSource,
   countLines,
+  isSystemSource,
   renderSafeMarkdown,
 } from './messageModel.ts'
 import { vMath } from './mathHydration.ts'
@@ -76,6 +77,19 @@ const userEntries = computed<UserMessageEntryView[]>(() =>
 )
 const humanMessages = computed(() => userEntries.value.filter((entry) => !entry.fromAgent))
 const agentMessages = computed(() => userEntries.value.filter((entry) => entry.fromAgent))
+
+/**
+ * Agent-pane 标签：真实作者是 Agent 时显示「来自 Agent · 名字」；作者若是
+ * 系统组件（process_manager / scheduler，如后台命令完成通知），显示组件名而
+ * 不是「来自 Agent」——它们不是任何 Agent 发的。
+ */
+function entrySourceLabel(entry: UserMessageEntryView): string {
+  if (!entry.fromAgent) return ''
+  if (entry.source) {
+    return isSystemSource(entry.source) ? `来自 ${entry.source}` : `来自 Agent · ${entry.source}`
+  }
+  return '来自 Agent'
+}
 // One pane per author kind; agent panes are visually separated from human input.
 const userPanes = computed(() =>
   [
@@ -280,7 +294,7 @@ function openDiff(filePath: string): void {
           <div class="broca-turn-card__user-content">
             <div v-for="entry in pane.entries" :key="entry.key" class="broca-turn-card__user-item">
               <div v-if="entry.fromAgent" class="broca-turn-card__agent-label">
-                {{ entry.source ? `来自 Agent · ${entry.source}` : '来自 Agent' }}
+                {{ entrySourceLabel(entry) }}
               </div>
               <div
                 class="broca-turn-card__user-text"
