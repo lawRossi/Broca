@@ -37,6 +37,30 @@ export function createMessenger(timeoutMs = 15000): Messenger {
   const pushHandlers = new Set<PushHandler>()
   const downlinkHandlers = new Map<string, Set<DownlinkHandler>>()
 
+  /**
+   * 发送一条 envelope，payload 不可结构化克隆时自动降级重发一次。
+   *
+   * 为什么需要：`acquireVsCodeApi().postMessage` 用 **structured clone** 序列化，
+   * 而 Vue 的 `reactive` 对象是 Proxy —— Proxy 不在可克隆类型里，`postMessage` 会抛
+   * `DataCloneError: #<Object> could not be cloned.`，请求根本没发出去。设置页的
+   * LLM 面板就这么挂过：同样的 payload 在 Web 端走 axios（`JSON.stringify` 对 Proxy
+   * 透明）能存，在 VS Code 端同步抛错，用户看到「保存配置失败」。
+   *
+   * 代价模型：正常路径零开销、**不预拷贝**（base64 上传类 payload 不会被复制两遍）；
+   * 只有首次 post 抛错时才 `JSON.parse(JSON.stringify(params))` 归一化后重发。
+   * 重发沿用同一个 `envelope.id`，宿主侧的 correlation 不受影响。
+   */
+  function post(envelope: Envelope): void {
+    try {
+      api.postMessage(envelope)
+    } catch (error) {
+      const params = (envelope as { params?: unknown }).params
+      if (params === undefined) throw error
+      const normalized = JSON.parse(JSON.stringify(params))
+      api.postMessage({ ...envelope, params: normalized } as Envelope)
+    }
+  }
+
   onMessage((data: unknown) => {
     if (!data || typeof data !== 'object') return
     const envelope = data as Envelope
@@ -55,7 +79,7 @@ export function createMessenger(timeoutMs = 15000): Messenger {
       return await dispatcher.request(
         request,
         async (envelope) => {
-          api.postMessage(envelope)
+          post(envelope)
           return await new Promise<ResponseEnvelope>(() => {
             /* resolved by dispatcher.settle() when the host responds */
           })
@@ -64,7 +88,7 @@ export function createMessenger(timeoutMs = 15000): Messenger {
       )
     },
     notify(name, params) {
-      api.postMessage(requestEnvelope(nextRequestId(), name, params))
+      post(requestEnvelope(nextRequestId(), name, params))
     },
     onDownlink(name, handler) {
       let handlers = downlinkHandlers.get(name)

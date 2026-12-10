@@ -35,6 +35,8 @@ const props = withDefaults(
      * 这个可选 prop 时 Web / VS Code 两个宿主一行都不用改。
      */
     extensionConfig?: ExtensionConfigEditorState | null
+    /** 面板保存（返回 Promise，见 `useSettingsWorkspace`）；宿主由 `workspaceProps` 摊入。 */
+    requestSave?: (panel: SettingsPanel, value: unknown) => Promise<void>
     navigation?: NavigationPort | null
   }>(),
   {
@@ -45,13 +47,13 @@ const props = withDefaults(
     extensions: () => [],
     extensionsBusy: false,
     extensionConfig: null,
+    requestSave: async () => {},
     navigation: undefined,
   },
 )
 
 const emit = defineEmits<{
   navigate: [ref: { screen: string; params?: Record<string, string | number | boolean | undefined> }]
-  save: [panel: SettingsPanel, value: unknown]
   toggleExtension: [id: string, enabled: boolean]
   reloadExtensions: []
   /** Task 2.4 — 「配置」按钮 → 绑定层打开编辑器并拉取原文。 */
@@ -88,7 +90,7 @@ const nav = useScreenNavigation(emit, props.navigation)
         :saving="saving"
         :extensions="extensions"
         :extensions-busy="extensionsBusy"
-        @save="(panel, value) => emit('save', panel, value)"
+        :request-save="requestSave"
         @toggle-extension="(id, enabled) => emit('toggleExtension', id, enabled)"
         @reload-extensions="emit('reloadExtensions')"
         @open-extension-config="(id) => emit('openExtensionConfig', id)"

@@ -8,13 +8,28 @@
  * 与「添加工具」弹窗。
  */
 import { computed, ref, watch } from 'vue'
-import { PERMISSION_VALUES, usePlatform, type PermissionValue, type ToolPermissionConfig } from '@broca/protocol'
+import {
+  PERMISSION_VALUES,
+  toWirePayload,
+  usePlatform,
+  type PermissionValue,
+  type ToolPermissionConfig,
+} from '@broca/protocol'
 import { UiButton, UiDialog, UiIcon, UiInput, UiSelect, UiTag } from '@broca/ui'
+import { useAutoSave } from './useAutoSave.ts'
+import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
 
-const props = withDefaults(defineProps<{ modelValue: ToolPermissionConfig; saving?: boolean }>(), { saving: false })
+const props = withDefaults(
+  defineProps<{
+    modelValue: ToolPermissionConfig
+    saving?: boolean
+    /** 落盘（返回 Promise：reject = 失败）。 */
+    requestSave?: (value: ToolPermissionConfig) => Promise<void>
+  }>(),
+  { saving: false, requestSave: async () => {} },
+)
 const emit = defineEmits<{
   'update:modelValue': [value: ToolPermissionConfig]
-  save: [value: ToolPermissionConfig]
 }>()
 
 const ctx = usePlatform()
@@ -71,7 +86,7 @@ function removeTool(name: string): void {
   const tools = { ...(form.value.tools ?? {}) }
   delete tools[name]
   form.value = { ...form.value, tools }
-  ctx.feedback.info(`已删除工具 "${name}"（保存后生效）`)
+  ctx.feedback.info(`已删除工具 "${name}"（自动保存）`)
 }
 
 const addDialog = ref(false)
@@ -98,7 +113,7 @@ function confirmAddTool(): void {
   }
   setPermission(name, newToolPermission.value)
   addDialog.value = false
-  ctx.feedback.info(`已添加工具 "${name}"（保存后生效）`)
+  ctx.feedback.info(`已添加工具 "${name}"（自动保存）`)
 }
 
 function validate(): string | null {
@@ -113,21 +128,49 @@ function validate(): string | null {
   return null
 }
 
-function save(): void {
+const notifier = createSaveNotifier('工具权限已保存（新 Session 生效）')
+
+/** 落盘；基线在成功之后才推进（失败 → 保持 dirty，下一次编辑自动重试）。 */
+async function persist(announce: 'always' | 'throttled'): Promise<void> {
+  const next = toWirePayload(form.value) as ToolPermissionConfig
+  try {
+    await props.requestSave(next)
+  } catch (error) {
+    notifier.notifyError(errorText(error))
+    throw error
+  }
+  baseline.value = JSON.stringify(next)
+  emit('update:modelValue', next)
+  if (announce === 'always') notifier.announce()
+  else notifier.announceThrottled()
+}
+
+const {
+  lastSavedAt,
+  error: saveError,
+  blocked: saveBlocked,
+  status: saveStatus,
+  saving: autosaving,
+  cancel: cancelAutoSave,
+} = useAutoSave({
+  dirty: () => dirty.value,
+  snapshot: () => JSON.stringify(form.value),
+  validate,
+  persist: () => persist('throttled'),
+})
+
+async function save(): Promise<void> {
   const error = validate()
   if (error) {
     ctx.feedback.warn(error)
     return
   }
-  const next = JSON.parse(JSON.stringify(form.value)) as ToolPermissionConfig
-  baseline.value = JSON.stringify(next)
-  emit('save', next)
-  emit('update:modelValue', next)
-  ctx.feedback.info('工具权限已保存（新 Session 生效）')
+  await persist('always').catch(() => undefined)
 }
 
 async function resetForm(): Promise<void> {
   if (dirty.value && !(await ctx.feedback.confirm('放弃当前未保存的修改并重新加载配置？'))) return
+  cancelAutoSave()
   reset(props.modelValue)
 }
 </script>
@@ -135,11 +178,21 @@ async function resetForm(): Promise<void> {
 <template>
   <section class="broca-tools" data-testid="tool-permission-panel">
     <div class="broca-tools__toolbar">
-      <span v-if="saving" class="broca-tools__status broca-tools__status--busy">
+      <span v-if="autosaving || (saving && dirty)" class="broca-tools__status broca-tools__status--busy">
         <UiIcon name="Loading" :size="12" spin /> 保存中...
       </span>
-      <span v-else-if="dirty" class="broca-tools__status" data-testid="tool-permission-dirty">有未保存的修改</span>
-      <span v-else class="broca-tools__status">已保存</span>
+      <span
+        v-else-if="saveStatus === 'error'"
+        class="broca-tools__status broca-tools__status--error"
+        data-testid="tool-permission-save-error"
+        >保存失败：{{ saveError }}</span
+      >
+      <span v-else-if="dirty" class="broca-tools__status" data-testid="tool-permission-dirty">
+        有未保存的修改<template v-if="saveBlocked">（{{ saveBlocked }}）</template>
+      </span>
+      <span v-else class="broca-tools__status" data-testid="tool-permission-saved">
+        已保存<template v-if="formatSavedAt(lastSavedAt)"> {{ formatSavedAt(lastSavedAt) }}</template>
+      </span>
       <div class="broca-tools__toolbar-actions">
         <UiButton size="small" type="primary" plain data-testid="tool-permission-add" @click="openAddDialog">
           <UiIcon name="Plus" :size="14" /> 添加工具
@@ -261,6 +314,9 @@ async function resetForm(): Promise<void> {
 }
 .broca-tools__status--busy {
   color: var(--broca-color-primary);
+}
+.broca-tools__status--error {
+  color: var(--broca-color-danger);
 }
 .broca-tools__toolbar-actions {
   display: flex;

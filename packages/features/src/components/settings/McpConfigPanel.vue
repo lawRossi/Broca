@@ -9,13 +9,29 @@
  * 空状态与「添加 MCP 服务器」弹窗。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { MCP_TRANSPORTS, usePlatform, type McpConfig, type McpServerConfig, type McpTransport } from '@broca/protocol'
+import {
+  MCP_TRANSPORTS,
+  toWirePayload,
+  usePlatform,
+  type McpConfig,
+  type McpServerConfig,
+  type McpTransport,
+} from '@broca/protocol'
 import { UiButton, UiDialog, UiIcon, UiInput, UiInputNumber, UiRadio, UiRadioGroup, UiTag } from '@broca/ui'
+import { useAutoSave } from './useAutoSave.ts'
+import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
 
-const props = withDefaults(defineProps<{ modelValue: McpConfig; saving?: boolean }>(), { saving: false })
+const props = withDefaults(
+  defineProps<{
+    modelValue: McpConfig
+    saving?: boolean
+    /** 落盘（返回 Promise：reject = 失败）。 */
+    requestSave?: (value: McpConfig) => Promise<void>
+  }>(),
+  { saving: false, requestSave: async () => {} },
+)
 const emit = defineEmits<{
   'update:modelValue': [value: McpConfig]
-  save: [value: McpConfig]
 }>()
 
 const ctx = usePlatform()
@@ -27,18 +43,40 @@ const expanded = ref<string[]>([])
 const drafts = reactive<Record<string, string>>({})
 const jsonErrors = ref<Record<string, boolean>>({})
 
-function reset(value: McpConfig): void {
+/** 数据同步：只动「配置内容」与脏基线，不碰展开态 / 草稿这类视图状态。 */
+function syncData(value: McpConfig): void {
   form.value = JSON.parse(JSON.stringify(value ?? {})) as McpConfig
   baseline.value = JSON.stringify(form.value)
+}
+
+/** 视图态初始化：只在首次挂载与用户显式点「重置」时跑。 */
+function resetView(): void {
   expanded.value = Object.keys(form.value)
   for (const key of Object.keys(drafts)) delete drafts[key]
   jsonErrors.value = {}
 }
 
+function reset(value: McpConfig): void {
+  syncData(value)
+  resetView()
+}
+
 reset(props.modelValue)
+/**
+ * 自动保存后宿主会回灌同一份配置。旧写法在这里 `reset()`，会把用户展开的服务器
+ * 全部收起、正在输入的 args/env 草稿清空 —— 自动保存每 800ms 触发一次等于每
+ * 800ms 打断一次编辑。因此：内容与本地基线一致（= 自己的回声）时直接跳过。
+ */
 watch(
   () => props.modelValue,
-  (value) => reset(value),
+  (value) => {
+    const incoming = JSON.stringify(toWirePayload(value ?? {}))
+    if (incoming === baseline.value) return
+    // 首次拿到配置时要初始化视图态（默认全部展开），否则用户进设置页看到的全是收起的卡片。
+    const firstLoad = Object.keys(form.value).length === 0
+    syncData(value)
+    if (firstLoad) resetView()
+  },
 )
 
 const dirty = computed(() => JSON.stringify(form.value) !== baseline.value)
@@ -280,7 +318,7 @@ function confirmAddServer(): void {
   replaceConfig({ ...form.value, [name]: server })
   expanded.value = [...expanded.value, name]
   addDialog.value = false
-  ctx.feedback.info(`已添加 MCP 服务器 "${name}"（保存后生效）`)
+  ctx.feedback.info(`已添加 MCP 服务器 "${name}"（自动保存）`)
 }
 
 /* ---------------------------------------------------------------- validate */
@@ -328,21 +366,49 @@ function validate(): string | null {
   return null
 }
 
-function save(): void {
+const notifier = createSaveNotifier('MCP 配置已保存（新配置对新启动的服务生效）')
+
+/** 落盘；基线在成功之后才推进（失败 → 保持 dirty，下一次编辑自动重试）。 */
+async function persist(announce: 'always' | 'throttled'): Promise<void> {
+  const next = toWirePayload(form.value) as McpConfig
+  try {
+    await props.requestSave(next)
+  } catch (error) {
+    notifier.notifyError(errorText(error))
+    throw error
+  }
+  baseline.value = JSON.stringify(next)
+  emit('update:modelValue', next)
+  if (announce === 'always') notifier.announce()
+  else notifier.announceThrottled()
+}
+
+const {
+  status: saveStatus,
+  lastSavedAt,
+  error: saveError,
+  blocked: saveBlocked,
+  saving: autosaving,
+  cancel: cancelAutoSave,
+} = useAutoSave({
+  dirty: () => dirty.value,
+  snapshot: () => JSON.stringify(form.value),
+  validate,
+  persist: () => persist('throttled'),
+})
+
+async function save(): Promise<void> {
   const error = validate()
   if (error) {
     ctx.feedback.warn(error)
     return
   }
-  const next = JSON.parse(JSON.stringify(form.value)) as McpConfig
-  baseline.value = JSON.stringify(next)
-  emit('save', next)
-  emit('update:modelValue', next)
-  ctx.feedback.info('MCP 配置已保存（新配置对新启动的服务生效）')
+  await persist('always').catch(() => undefined)
 }
 
 async function resetForm(): Promise<void> {
   if (dirty.value && !(await ctx.feedback.confirm('放弃当前未保存的修改并重新加载配置？'))) return
+  cancelAutoSave()
   reset(props.modelValue)
 }
 </script>
@@ -350,11 +416,21 @@ async function resetForm(): Promise<void> {
 <template>
   <section class="broca-mcp" data-testid="mcp-panel">
     <div class="broca-mcp__toolbar">
-      <span v-if="saving" class="broca-mcp__status broca-mcp__status--busy">
+      <span v-if="autosaving || (saving && dirty)" class="broca-mcp__status broca-mcp__status--busy">
         <UiIcon name="Loading" :size="12" spin /> 保存中...
       </span>
-      <span v-else-if="dirty" class="broca-mcp__status" data-testid="mcp-dirty">有未保存的修改</span>
-      <span v-else class="broca-mcp__status">已保存</span>
+      <span
+        v-else-if="saveStatus === 'error'"
+        class="broca-mcp__status broca-mcp__status--error"
+        data-testid="mcp-save-error"
+        >保存失败：{{ saveError }}</span
+      >
+      <span v-else-if="dirty" class="broca-mcp__status" data-testid="mcp-dirty">
+        有未保存的修改<template v-if="saveBlocked">（{{ saveBlocked }}）</template>
+      </span>
+      <span v-else class="broca-mcp__status" data-testid="mcp-saved">
+        已保存<template v-if="formatSavedAt(lastSavedAt)"> {{ formatSavedAt(lastSavedAt) }}</template>
+      </span>
       <div class="broca-mcp__toolbar-actions">
         <span class="broca-mcp__path"
           >文件：<code>{{ CONFIG_PATH }}</code></span
@@ -658,6 +734,9 @@ async function resetForm(): Promise<void> {
 }
 .broca-mcp__status--busy {
   color: var(--broca-color-primary);
+}
+.broca-mcp__status--error {
+  color: var(--broca-color-danger);
 }
 .broca-mcp__toolbar-actions {
   display: flex;

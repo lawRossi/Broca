@@ -99,12 +99,32 @@ describe('settings slice', () => {
     expect(settings.saving.value).toBe(false)
   })
 
-  it('a failed save reports an error toast and resets the saving flag', async () => {
+  // 回归：保存失败必须**抛出**。旧实现吞掉异常只弹一句通用 toast，调用方（设置面板）
+  // 拿不到「没存成」这个事实，于是照样推进脏基线、显示「已保存」——关闭弹窗重开才发现丢了。
+  it('a failed save rejects (so panels can show the failure), reports lastError and resets saving', async () => {
     const error = vi.spyOn(ctx.feedback, 'error')
     vi.spyOn(ctx.apiClient, 'call').mockRejectedValueOnce(new Error('readonly') as never)
 
-    await settings.saveMcpConfig({ servers: [] } as never)
+    await expect(settings.saveMcpConfig({ servers: [] } as never)).rejects.toThrow('readonly')
     expect(error).toHaveBeenCalledWith('保存配置失败')
+    expect(settings.lastError.value).toBe('readonly')
     expect(settings.saving.value).toBe(false)
+  })
+
+  it('quiet saves never toast, but still surface lastError (面板自己弹提示)', async () => {
+    const info = vi.spyOn(ctx.feedback, 'info')
+    const error = vi.spyOn(ctx.feedback, 'error')
+    const call = vi.spyOn(ctx.apiClient, 'call').mockResolvedValue({} as never)
+
+    await settings.saveLLMConfig({ provider: 'openai' } as never, { quiet: true })
+    expect(info).not.toHaveBeenCalled()
+    expect(settings.lastError.value).toBeNull()
+
+    call.mockRejectedValueOnce(new Error('500 internal') as never)
+    await expect(settings.saveLLMConfig({ provider: 'openai' } as never, { quiet: true })).rejects.toThrow(
+      '500 internal',
+    )
+    expect(error).not.toHaveBeenCalled()
+    expect(settings.lastError.value).toBe('500 internal')
   })
 })

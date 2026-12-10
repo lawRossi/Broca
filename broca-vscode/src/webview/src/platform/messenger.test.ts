@@ -73,3 +73,59 @@ test('notify sends the same call envelope without waiting for a response', () =>
   expect(posted[0]).toMatchObject({ kind: 'call', name: 'ready', params: {} })
   expect(typeof (posted[0] as { id: string }).id).toBe('string')
 })
+
+/**
+ * 回归：payload 里混进 Vue reactive Proxy 时，`postMessage` 会抛 DataCloneError。
+ *
+ * 真实故障：设置页 LLM 面板把 `buildLLMWireConfig()` 的浅拷贝直接上送，下挂对象仍是
+ * Proxy。同样的 payload 在 Web 端走 axios（`JSON.stringify` 对 Proxy 透明）能存，
+ * 在 VS Code 端 structured clone 直接抛错 → 请求没发出去 → 「保存配置失败」。
+ * 修复在面板侧（`toWirePayload`），这里兜住**传输层**：即使将来又有谁泄漏 Proxy，
+ * 归一化后重发一次也不能把一个保存动作打死。
+ */
+test('retries-with-json-normalized-payload when structured clone rejects a Proxy', async () => {
+  const sent: unknown[] = []
+  resetVSCodeApiForTests()
+  vi.stubGlobal('acquireVsCodeApi', () => ({
+    postMessage: (message: unknown) => {
+      // 真算法：structured clone 会拒绝 Proxy 这类 exotic object。
+      structuredClone(message)
+      sent.push(message)
+    },
+    getState: () => null,
+    setState: () => {},
+  }))
+
+  const messenger = createMessenger()
+  const reactiveLike = new Proxy({ provider: 'openai', models: { fast: { model: 'gpt-4o-mini' } } }, {})
+
+  const pending = messenger.call('saveLLMConfig', { config: reactiveLike })
+  // 首帧 post 抛错 → 归一化重发（同一 id），宿主回包后即可 settle。
+  expect(sent).toHaveLength(1)
+  const { id, params } = sent[0] as { id: string; params: { config: unknown } }
+  expect(() => structuredClone(params)).not.toThrow()
+  expect(params.config).toEqual({ provider: 'openai', models: { fast: { model: 'gpt-4o-mini' } } })
+
+  window.dispatchEvent(new MessageEvent('message', { data: successEnvelope(id, null) }))
+  expect((await pending).ok).toBe(true)
+})
+
+test('does not double-post when the payload is already cloneable', async () => {
+  const sent: unknown[] = []
+  resetVSCodeApiForTests()
+  vi.stubGlobal('acquireVsCodeApi', () => ({
+    postMessage: (message: unknown) => {
+      structuredClone(message)
+      sent.push(message)
+    },
+    getState: () => null,
+    setState: () => {},
+  }))
+
+  const messenger = createMessenger()
+  const pending = messenger.call('fetchTasks', { skip: 0, limit: 10 })
+  expect(sent).toHaveLength(1)
+  window.dispatchEvent(new MessageEvent('message', { data: successEnvelope((sent[0] as { id: string }).id, {}) }))
+  await pending
+  expect(sent).toHaveLength(1)
+})

@@ -11,14 +11,23 @@
  */
 import { computed, ref, watch } from 'vue'
 import type { GeneralConfig } from '@broca/protocol'
-import { FETCH_PROVIDERS, LOG_LEVELS, SEARCH_PROVIDERS, usePlatform } from '@broca/protocol'
+import { FETCH_PROVIDERS, LOG_LEVELS, SEARCH_PROVIDERS, toWirePayload, usePlatform } from '@broca/protocol'
 import { UiButton, UiIcon, UiInput, UiInputNumber, UiSelect, UiSwitch } from '@broca/ui'
 import { readPath, writePath } from './extendedFields.ts'
+import { useAutoSave } from './useAutoSave.ts'
+import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
 
-const props = withDefaults(defineProps<{ modelValue: GeneralConfig; saving?: boolean }>(), { saving: false })
+const props = withDefaults(
+  defineProps<{
+    modelValue: GeneralConfig
+    saving?: boolean
+    /** 落盘（返回 Promise：reject = 失败，面板据此显示失败并保持 dirty）。 */
+    requestSave?: (value: GeneralConfig) => Promise<void>
+  }>(),
+  { saving: false, requestSave: async () => {} },
+)
 const emit = defineEmits<{
   'update:modelValue': [value: GeneralConfig]
-  save: [value: GeneralConfig]
 }>()
 
 const ctx = usePlatform()
@@ -350,21 +359,53 @@ function validate(): string | null {
   return null
 }
 
-function save(): void {
+const notifier = createSaveNotifier('基础配置已保存（新配置对新启动的服务生效）')
+
+/**
+ * 落盘。基线只在**成功之后**推进：失败时保持 dirty，下一次编辑会自动重试，
+ * 而「已保存」不会在失败后出现（旧实现先推基线再发请求，失败也显示已保存）。
+ */
+async function persist(announce: 'always' | 'throttled'): Promise<void> {
+  const next = toWirePayload(form.value) as GeneralConfig
+  try {
+    await props.requestSave(next)
+  } catch (error) {
+    notifier.notifyError(errorText(error))
+    throw error
+  }
+  baseline.value = JSON.stringify(next)
+  emit('update:modelValue', next)
+  if (announce === 'always') notifier.announce()
+  else notifier.announceThrottled()
+}
+
+const {
+  status: saveStatus,
+  lastSavedAt,
+  error: saveError,
+  blocked: saveBlocked,
+  saving: autosaving,
+  cancel: cancelAutoSave,
+} = useAutoSave({
+  dirty: () => dirty.value,
+  snapshot: () => JSON.stringify(form.value),
+  validate,
+  persist: () => persist('throttled'),
+})
+
+/** 「保存」按钮：跳过防抖立即落盘（校验失败仍走 toast）。 */
+async function save(): Promise<void> {
   const error = validate()
   if (error) {
     ctx.feedback.warn(error)
     return
   }
-  const next = JSON.parse(JSON.stringify(form.value)) as GeneralConfig
-  baseline.value = JSON.stringify(next)
-  emit('save', next)
-  emit('update:modelValue', next)
-  ctx.feedback.info('基础配置已保存（新配置对新启动的服务生效）')
+  await persist('always').catch(() => undefined)
 }
 
 async function resetForm(): Promise<void> {
   if (dirty.value && !(await ctx.feedback.confirm('放弃当前未保存的修改并重新加载配置？'))) return
+  cancelAutoSave()
   reset(props.modelValue)
 }
 
@@ -374,11 +415,22 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
 <template>
   <section class="broca-general" data-testid="general-panel">
     <div class="broca-general__toolbar">
-      <span v-if="saving" class="broca-general__status broca-general__status--busy">
+      <span v-if="autosaving || (saving && dirty)" class="broca-general__status broca-general__status--busy">
         <UiIcon name="Loading" :size="12" spin /> 保存中...
       </span>
-      <span v-else-if="dirty" class="broca-general__status" data-testid="general-dirty">有未保存的修改</span>
-      <span v-else class="broca-general__status">已保存</span>
+      <span
+        v-else-if="saveStatus === 'error'"
+        class="broca-general__status broca-general__status--error"
+        data-testid="general-save-error"
+      >
+        保存失败：{{ saveError }}
+      </span>
+      <span v-else-if="dirty" class="broca-general__status" data-testid="general-dirty">
+        有未保存的修改<template v-if="saveBlocked">（{{ saveBlocked }}）</template>
+      </span>
+      <span v-else class="broca-general__status" data-testid="general-saved">
+        已保存<template v-if="formatSavedAt(lastSavedAt)"> {{ formatSavedAt(lastSavedAt) }}</template>
+      </span>
       <div class="broca-general__toolbar-actions">
         <span class="broca-general__path"
           >文件：<code>{{ CONFIG_PATH }}</code></span
@@ -783,6 +835,9 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
 }
 .broca-general__status--busy {
   color: var(--broca-color-primary);
+}
+.broca-general__status--error {
+  color: var(--broca-color-danger);
 }
 .broca-general__toolbar-actions {
   display: flex;

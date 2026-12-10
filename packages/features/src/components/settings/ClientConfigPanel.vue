@@ -17,6 +17,8 @@ import { UiButton, UiInput, UiSelect } from '@broca/ui'
 import type { DisplayMode } from '../../stores/preferences.ts'
 import ThemeSelector from '../../themes/ThemeSelector.vue'
 import type { ClientPreferences } from './clientPreferences.ts'
+import { useAutoSave } from './useAutoSave.ts'
+import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -24,11 +26,11 @@ const props = withDefaults(
     serverUrl?: string
     wsUrl?: string
     saving?: boolean
+    /** 落盘（返回 Promise：reject = 失败，例如连接地址写入 IDE 配置失败）。 */
+    requestSave?: (prefs: ClientPreferences) => Promise<void>
   }>(),
-  { displayMode: 'detail', serverUrl: '', wsUrl: '', saving: false },
+  { displayMode: 'detail', serverUrl: '', wsUrl: '', saving: false, requestSave: async () => {} },
 )
-
-const emit = defineEmits<{ save: [prefs: ClientPreferences] }>()
 
 const ctx = usePlatform()
 const isVSCode = computed(() => ctx.platform === 'vscode')
@@ -37,47 +39,81 @@ const displayMode = ref<DisplayMode>(props.displayMode)
 const serverUrl = ref(props.serverUrl)
 const wsUrl = ref(props.wsUrl)
 
-watch(
-  () => props.displayMode,
-  (value) => {
-    displayMode.value = value
-  },
-)
-watch(
-  () => props.serverUrl,
-  (value) => {
-    serverUrl.value = value
-  },
-)
-watch(
-  () => props.wsUrl,
-  (value) => {
-    wsUrl.value = value
-  },
-)
+/**
+ * 已落盘快照。
+ *
+ * 不能只跟 props 比：VS Code 的连接地址保存后宿主**不会**回灌新值（`initial` 是面板
+ * 启动时的快照），只跟 props 比会让面板在保存成功后仍然显示「有未保存的修改」——
+ * 自动保存语义下这种「假脏」会一直挂着。所以保存成功后把当前值记成新基线。
+ */
+const committed = ref('')
+
+function prefsOf(mode: DisplayMode, server: string, ws: string): ClientPreferences {
+  return { displayMode: mode, ...(isVSCode.value ? { serverUrl: server, wsUrl: ws } : {}) }
+}
+
+function snapshot(): string {
+  return JSON.stringify(prefsOf(displayMode.value, serverUrl.value, wsUrl.value))
+}
+
+/** 宿主回灌的值是「新真值」：字段与基线一起对齐，才不会被误判成用户改动。 */
+function adoptProps(): void {
+  displayMode.value = props.displayMode
+  serverUrl.value = props.serverUrl
+  wsUrl.value = props.wsUrl
+  committed.value = snapshot()
+}
+
+adoptProps()
+watch(() => [props.displayMode, props.serverUrl, props.wsUrl], adoptProps)
 
 const displayModeOptions = [
   { label: '明细 (Detail)', value: 'detail', disabled: false },
   { label: '简洁 (Concise)', value: 'concise', disabled: false },
 ]
 
-const dirty = computed(
-  () =>
-    displayMode.value !== props.displayMode ||
-    (isVSCode.value && (serverUrl.value !== props.serverUrl || wsUrl.value !== props.wsUrl)),
-)
-
 function reset(): void {
-  displayMode.value = props.displayMode
-  serverUrl.value = props.serverUrl
-  wsUrl.value = props.wsUrl
+  adoptProps()
 }
 
-function save(): void {
-  emit('save', {
-    displayMode: displayMode.value,
-    ...(isVSCode.value ? { serverUrl: serverUrl.value, wsUrl: wsUrl.value } : {}),
-  })
+const dirty = computed(() => snapshot() !== committed.value)
+
+const notifier = createSaveNotifier('客户端设置已保存')
+
+async function persist(announce: 'always' | 'throttled'): Promise<void> {
+  const prefs = prefsOf(displayMode.value, serverUrl.value, wsUrl.value)
+  try {
+    await props.requestSave(prefs)
+  } catch (error) {
+    notifier.notifyError(errorText(error))
+    throw error
+  }
+  committed.value = snapshot()
+  if (announce === 'always') notifier.announce()
+  else notifier.announceThrottled()
+}
+
+const {
+  status: saveStatus,
+  lastSavedAt,
+  error: saveError,
+  saving: autosaving,
+  cancel: cancelAutoSave,
+} = useAutoSave({
+  dirty: () => dirty.value,
+  snapshot,
+  persist: () => persist('throttled'),
+})
+
+/** 「保存客户端设置」按钮：跳过防抖立即落盘。 */
+async function save(): Promise<void> {
+  await persist('always').catch(() => undefined)
+}
+
+/** 「重置」：取消待执行的自动保存 + 回到已落盘快照。 */
+function resetAdjusted(): void {
+  cancelAutoSave()
+  reset()
 }
 </script>
 
@@ -142,8 +178,20 @@ function save(): void {
     </div>
 
     <div class="broca-settings-panel__actions">
-      <span v-if="dirty" class="broca-settings-panel__dirty" data-testid="client-dirty">有未保存的修改</span>
-      <UiButton data-testid="client-reset" :disabled="!dirty || saving" @click="reset">重置</UiButton>
+      <span v-if="autosaving || (saving && dirty)" class="broca-settings-panel__dirty" data-testid="client-saving"
+        >保存中...</span
+      >
+      <span
+        v-else-if="saveStatus === 'error'"
+        class="broca-settings-panel__dirty broca-settings-panel__dirty--error"
+        data-testid="client-save-error"
+        >保存失败：{{ saveError }}</span
+      >
+      <span v-else-if="dirty" class="broca-settings-panel__dirty" data-testid="client-dirty">有未保存的修改</span>
+      <span v-else class="broca-settings-panel__dirty" data-testid="client-saved"
+        >已保存<template v-if="formatSavedAt(lastSavedAt)"> {{ formatSavedAt(lastSavedAt) }}</template></span
+      >
+      <UiButton data-testid="client-reset" :disabled="!dirty || saving" @click="resetAdjusted">重置</UiButton>
       <UiButton type="primary" data-testid="client-save" :loading="saving" :disabled="!dirty" @click="save"
         >保存客户端设置</UiButton
       >
@@ -209,6 +257,9 @@ function save(): void {
   margin-right: auto;
   font-size: var(--broca-text-xs);
   color: var(--broca-color-fg-muted);
+}
+.broca-settings-panel__dirty--error {
+  color: var(--broca-color-danger);
 }
 /* The row label already names the field; drop ThemeSelector's own label text. */
 .broca-form__control :deep(.broca-theme-selector > span) {

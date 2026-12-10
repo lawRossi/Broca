@@ -27,6 +27,7 @@ import { getCurrentInstance, onMounted, ref, watch } from 'vue'
 import type { GeneralConfig, LLMWireConfig, McpConfig, ToolPermissionConfig } from '@broca/protocol'
 import { usePlatform } from '@broca/protocol'
 import { useSettingsStore } from '../stores/settings.ts'
+import type { SaveOptions } from '../stores/settingsSlice.ts'
 import type { DisplayMode } from '../stores/preferences.ts'
 import type { ClientPreferences } from '../components/settings/clientPreferences.ts'
 import { formatConfigText, validateConfigText } from '../components/settings/extensionConfigText.ts'
@@ -54,6 +55,18 @@ export interface SettingsWorkspaceProps {
    * 状态由本 composable 持有：两个宿主只摊 props/handlers，弹窗与请求都不必各写一份。
    */
   extensionConfig: ExtensionConfigEditorState | null
+  /**
+   * 保存一个面板的配置，**返回 Promise**：resolve = 已落盘，reject = 失败。
+   *
+   * 为什么是 prop 而不是 emit：`emit` 天生 return void，面板拿不到「存成没存成」，
+   * 于是只能把基线提前推进 —— 保存失败时面板照样显示「已保存」（用户以为存住了，
+   * 实际没有）。面板改成自动保存后，状态行必须能区分「保存中 / 已保存 HH:mm:ss /
+   * 保存失败：原因」，所以结果是必须回传的。
+   *
+   * 保存路径固定走 `quiet`：成功/失败提示由面板自己弹（它知道是哪个 tab，且能按
+   * 面板做频率去重，避免自动保存每 800ms 弹一次 toast）。
+   */
+  requestSave: (panel: SettingsPanel, value: unknown) => Promise<void>
 }
 
 /** `SettingsWorkspace.vue` 的 emits 契约。 */
@@ -142,8 +155,12 @@ export interface SettingsWorkspaceBinding {
   readonly workspaceHandlers: SettingsWorkspaceHandlers
   /** 重新拉取 4 份服务端配置 + 重读显示模式（进屏 / 保存失败后重试）。 */
   refresh: () => Promise<void>
-  /** 统一的保存入口：`panel` 是联合类型，新增面板漏接分支会编译报错。 */
-  savePanel: (panel: SettingsPanel, value: unknown) => void
+  /**
+   * 统一的保存入口：`panel` 是联合类型，新增面板漏接分支会编译报错。
+   *
+   * 返回 Promise：reject = 没存成（面板据此显示失败并保持 dirty）。
+   */
+  savePanel: (panel: SettingsPanel, value: unknown, options?: SaveOptions) => Promise<void>
   /** 设定显示模式并落地（面板外也可能调用，如「跟随主题」联动）。 */
   setDisplayMode: (mode: DisplayMode) => Promise<void>
 }
@@ -202,18 +219,25 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     store.setDisplayMode(sessionId(), mode)
   }
 
-  async function saveClientPreferences(prefs: ClientPreferences): Promise<void> {
+  /**
+   * 客户端偏好落地：显示模式 + 平台侧偏好（VS Code 的连接地址写 IDE 配置）。
+   *
+   * `quiet`（面板自动保存用）时不弹 toast —— 面板自己弹；失败**必须抛出**，否则
+   * 面板会把「连接地址写失败」当成已保存。
+   */
+  async function saveClientPreferences(prefs: ClientPreferences, saveOptions: SaveOptions = {}): Promise<void> {
     await setDisplayMode(prefs.displayMode)
     if (options.onClientPreferences) {
       try {
         await options.onClientPreferences(prefs)
       } catch (error) {
         // 宿主给的文案优先（例如「连接地址保存失败：…」）：失败不能顺带报成功。
-        platform.feedback.error(error instanceof Error && error.message ? error.message : '客户端设置保存失败')
-        return
+        const message = error instanceof Error && error.message ? error.message : '客户端设置保存失败'
+        if (!saveOptions.quiet) platform.feedback.error(message)
+        throw error instanceof Error ? error : new Error(message)
       }
     }
-    platform.feedback.info('客户端设置已保存')
+    if (!saveOptions.quiet) platform.feedback.info('客户端设置已保存')
   }
 
   /**
@@ -223,22 +247,19 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
    * 这里必然缺键，`vue-tsc` 直接报错（旧的三份宿主 switch 都是 `panel: string`，
    * 少接一个分支零报错、零测试覆盖）。
    */
-  const savers: Record<ServerSettingsPanel, (value: unknown) => Promise<void>> = {
-    general: (value) => store.saveGeneralConfig(value as GeneralConfig),
-    llm: (value) => store.saveLLMConfig(value as LLMWireConfig),
-    toolPermission: (value) => store.saveToolPermission(value as ToolPermissionConfig),
-    mcp: (value) => store.saveMcpConfig(value as McpConfig),
+  const savers: Record<ServerSettingsPanel, (value: unknown, options?: SaveOptions) => Promise<void>> = {
+    general: (value, options) => store.saveGeneralConfig(value as GeneralConfig, options),
+    llm: (value, options) => store.saveLLMConfig(value as LLMWireConfig, options),
+    toolPermission: (value, options) => store.saveToolPermission(value as ToolPermissionConfig, options),
+    mcp: (value, options) => store.saveMcpConfig(value as McpConfig, options),
   }
 
-  function savePanel(panel: SettingsPanel, value: unknown): void {
-    if (panel === 'client') {
-      void saveClientPreferences(value as ClientPreferences)
-      return
-    }
+  function savePanel(panel: SettingsPanel, value: unknown, options?: SaveOptions): Promise<void> {
+    if (panel === 'client') return saveClientPreferences(value as ClientPreferences, options)
     // 「扩展」不保存配置：开关走宿主的 `toggleExtension`（写 `extensions.json`）。少了这
     // 一个分支，`savers[panel]` 会因联合类型未收窄而编译失败 —— 穷尽性检查在此生效。
-    if (panel === 'extensions') return
-    void savers[panel](value)
+    if (panel === 'extensions') return Promise.resolve()
+    return savers[panel](value, options)
   }
 
   /**
@@ -341,11 +362,15 @@ export function useSettingsWorkspace(options: UseSettingsWorkspaceOptions = {}):
     get extensionConfig() {
       return editor.value
     },
+    // 面板拿到的是「返回 Promise 的保存」：只有它能让面板区分存成没存成。
+    requestSave: (panel, value) => savePanel(panel, value, { quiet: true }),
   }
 
   const workspaceHandlers: SettingsWorkspaceHandlers = {
+    // 兼容入口（宿主 `v-on="workspaceHandlers"` 仍在）：面板已改用 `requestSave`
+    // prop，这里只对旧触发方保持「非 quiet + 自己吞掉异常」的老行为。
     save: (panel, value) => {
-      savePanel(panel, value)
+      void savePanel(panel, value).catch(() => undefined)
     },
     navigate: (ref) => {
       options.onNavigate?.(ref)

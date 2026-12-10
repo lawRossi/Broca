@@ -15,6 +15,7 @@ import {
   type ToolPermissionConfig,
 } from '@broca/protocol'
 import { createTestPlatform, type TestPlatform } from '../../stores/testPlatform.ts'
+import type { ClientPreferences } from './clientPreferences.ts'
 import ClientConfigPanel from './ClientConfigPanel.vue'
 import GeneralConfigPanel from './GeneralConfigPanel.vue'
 import LLMConfigPanel from './LLMConfigPanel.vue'
@@ -74,9 +75,15 @@ describe('shared settings panels (C10)', () => {
 
   it('offers 跟随 IDE / 浅色 / 深色 and the connection fields on VS Code', async () => {
     providePlatform({ ...platform, platform: 'vscode' })
+    const requestSave = vi.fn(async (_prefs: ClientPreferences) => {})
     const wrapper = mount(ClientConfigPanel, {
       // 用不可达的占位地址：verify-arch 禁止测试里出现真实后端端口。
-      props: { displayMode: 'detail', serverUrl: 'http://broca.test:8001', wsUrl: 'http://broca.test:8002' },
+      props: {
+        displayMode: 'detail',
+        serverUrl: 'http://broca.test:8001',
+        wsUrl: 'http://broca.test:8002',
+        requestSave,
+      },
     })
     const themeSelect = wrapper.findAllComponents({ name: 'UiSelect' })[0]!
     expect(themeSelect.props('options').map((option: { label: string }) => option.label)).toEqual([
@@ -91,21 +98,22 @@ describe('shared settings panels (C10)', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="client-dirty"]').exists()).toBe(true)
     await wrapper.find('[data-testid="client-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({
+    expect(requestSave.mock.calls[0]?.[0]).toEqual({
       displayMode: 'detail',
       serverUrl: 'http://broca.test:8003',
       wsUrl: 'http://broca.test:8002',
     })
   })
 
-  it('gates client save on changes and emits only the display mode on Web', async () => {
-    const wrapper = mount(ClientConfigPanel, { props: { displayMode: 'concise' } })
+  it('gates client save on changes and sends only the display mode on Web', async () => {
+    const requestSave = vi.fn(async (_prefs: ClientPreferences) => {})
+    const wrapper = mount(ClientConfigPanel, { props: { displayMode: 'concise', requestSave } })
     expect(wrapper.find('[data-testid="client-save"]').attributes('disabled')).toBeDefined()
     await wrapper.findAllComponents({ name: 'UiSelect' })[1]!.vm.$emit('update:modelValue', 'detail')
     await nextTick()
     expect(wrapper.find('[data-testid="client-dirty"]').exists()).toBe(true)
     await wrapper.find('[data-testid="client-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ displayMode: 'detail' })
+    expect(requestSave.mock.calls[0]?.[0]).toEqual({ displayMode: 'detail' })
 
     // 重置回到 props 基线，保存重新变灰
     await wrapper.find('[data-testid="client-reset"]').trigger('click')
@@ -114,27 +122,29 @@ describe('shared settings panels (C10)', () => {
   })
 
   it('saves general config after an edit and blocks an invalid log level', async () => {
-    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: general } })
+    const requestSave = vi.fn(async (_next: GeneralConfig) => {})
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: general, requestSave } })
     // 无改动时「保存」按钮禁用（与 main 一致），因此先修改日志文件路径。
     expect(wrapper.find('[data-testid="general-save"]').attributes('disabled')).toBeDefined()
     await wrapper.find('[data-testid="general-log-file"] input').setValue('/tmp/agent.log')
     await nextTick()
     expect(wrapper.find('[data-testid="general-dirty"]').exists()).toBe(true)
     await wrapper.find('[data-testid="general-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({
+    expect(requestSave.mock.calls[0]?.[0]).toMatchObject({
       log_level: 'INFO',
       log_file: '/tmp/agent.log',
     })
 
+    const invalidSave = vi.fn(async (_next: GeneralConfig) => {})
     const invalid = mount(GeneralConfigPanel, {
-      props: { modelValue: { ...general, log_level: 'VERBOSE' } },
+      props: { modelValue: { ...general, log_level: 'VERBOSE' }, requestSave: invalidSave },
     })
     await invalid.find('[data-testid="general-log-file"] input').setValue('/tmp/other.log')
     await invalid.find('[data-testid="general-save"]').trigger('click')
     expect(platform.feedback.warn).toHaveBeenCalledWith(
       'log_level 必须是 DEBUG / INFO / WARNING / ERROR / CRITICAL 之一',
     )
-    expect(invalid.emitted('save')).toBeUndefined()
+    expect(invalidSave).not.toHaveBeenCalled()
   })
 
   it('keeps the main-aligned base field order (数据库目录 → 日志文件 → 日志级别 → …)', () => {
@@ -171,7 +181,8 @@ describe('shared settings panels (C10)', () => {
     const baseline = llmBaselineJson({ openai: openaiProvider }, wire[LLM_DEFAULT_KEY] as never)
     expect(isLLMConfigDirty({ openai: openaiProvider }, wire[LLM_DEFAULT_KEY] as never, baseline)).toBe(false)
 
-    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm } })
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
     expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
     const apiKeyInput = wrapper.findAll('input[type="password"]')[0]
     if (!apiKeyInput) throw new Error('provider input not found')
@@ -179,7 +190,7 @@ describe('shared settings panels (C10)', () => {
     await nextTick()
     expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(true)
     await wrapper.find('[data-testid="llm-save"]').trigger('click')
-    const saved = wrapper.emitted('save')?.[0]?.[0] as LLMWireConfig
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
     expect(saved[LLM_DEFAULT_KEY]).toEqual({ provider: 'openai', model: 'fast' })
     expect((saved.openai as LLMProviderConfig).api_key).toBe('changed')
     await nextTick()
@@ -187,13 +198,14 @@ describe('shared settings panels (C10)', () => {
   })
 
   it('renames a model alias, toggles modality and rejects an invalid permission value', async () => {
-    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm } })
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
     // 模型别名输入框失焦提交 → key 迁移（保持模型本身不变）。
     const aliasInput = wrapper.find('[data-testid="llm-model-alias-fast"] input')
     await aliasInput.setValue('fast-2')
     await aliasInput.trigger('change')
     await wrapper.find('[data-testid="llm-save"]').trigger('click')
-    const saved = wrapper.emitted('save')?.[0]?.[0] as LLMWireConfig
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
     expect(Object.keys((saved.openai as LLMProviderConfig).models)).toEqual(['fast-2'])
   })
 
@@ -237,27 +249,30 @@ describe('shared settings panels (C10)', () => {
   })
 
   it('validates and saves tool permissions', async () => {
-    const wrapper = mount(ToolPermissionPanel, { props: { modelValue: tools } })
+    const requestSave = vi.fn(async (_next: ToolPermissionConfig) => {})
+    const wrapper = mount(ToolPermissionPanel, { props: { modelValue: tools, requestSave } })
     await wrapper.findAllComponents({ name: 'UiSelect' })[0]!.vm.$emit('update:modelValue', 'forbidden')
     await nextTick()
     await wrapper.find('[data-testid="tool-permission-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toMatchObject({ tools: { bash: 'forbidden', read_file: 'allow' } })
+    expect(requestSave.mock.calls[0]?.[0]).toMatchObject({ tools: { bash: 'forbidden', read_file: 'allow' } })
 
+    const invalidSave = vi.fn(async (_next: ToolPermissionConfig) => {})
     const invalid = mount(ToolPermissionPanel, {
-      props: { modelValue: { tools: { bash: 'invalid', read_file: 'allow' } } },
+      props: { modelValue: { tools: { bash: 'invalid', read_file: 'allow' } }, requestSave: invalidSave },
     })
     await invalid.findAllComponents({ name: 'UiSelect' })[1]!.vm.$emit('update:modelValue', 'ask')
     await invalid.find('[data-testid="tool-permission-save"]').trigger('click')
     expect(platform.feedback.warn).toHaveBeenCalledWith('工具 "bash" 的权限值必须是 allow / ask / forbidden 之一')
-    expect(invalid.emitted('save')).toBeUndefined()
+    expect(invalidSave).not.toHaveBeenCalled()
   })
 
   it('validates and saves MCP servers', async () => {
-    const wrapper = mount(McpConfigPanel, { props: { modelValue: mcp } })
+    const requestSave = vi.fn(async (_next: McpConfig) => {})
+    const wrapper = mount(McpConfigPanel, { props: { modelValue: mcp, requestSave } })
     await wrapper.find('input[placeholder="如 https://api.example.com/mcp"]').setValue('https://mcp2.example.com')
     await nextTick()
     await wrapper.find('[data-testid="mcp-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ demo: { url: 'https://mcp2.example.com' } })
+    expect(requestSave.mock.calls[0]?.[0]).toEqual({ demo: { url: 'https://mcp2.example.com' } })
 
     // 「添加服务器」改为弹窗：名称为空时在弹窗内提示，不再直接 toast。
     await wrapper.find('[data-testid="mcp-add"]').trigger('click')
@@ -266,7 +281,10 @@ describe('shared settings panels (C10)', () => {
   })
 
   it('keeps HTTP selected after switching a server to stdio and back', async () => {
-    const wrapper = mount(McpConfigPanel, { props: { modelValue: { demo: { url: 'https://mcp.example.com' } } } })
+    const requestSave = vi.fn(async (_next: McpConfig) => {})
+    const wrapper = mount(McpConfigPanel, {
+      props: { modelValue: { demo: { url: 'https://mcp.example.com' } }, requestSave },
+    })
     // 服务器卡内的传输方式单选组（DOM 里还有一个添加弹窗的单选组，索引 0 是服务器卡）
     const transport = () => wrapper.findAllComponents({ name: 'UiRadioGroup' })[0]!
     // 只取服务器卡内的输入框：添加弹窗里也有同名 placeholder（UiDialog 只是 v-show）。
@@ -291,7 +309,7 @@ describe('shared settings panels (C10)', () => {
     await nextTick()
     expect(transport().props('modelValue')).toBe('http')
     await wrapper.find('[data-testid="mcp-save"]').trigger('click')
-    expect(wrapper.emitted('save')?.[0]?.[0]).toEqual({ demo: { url: 'https://mcp3.example.com' } })
+    expect(requestSave.mock.calls[0]?.[0]).toEqual({ demo: { url: 'https://mcp3.example.com' } })
   })
 
   it('blocks saving a server whose HTTP url is empty', async () => {
@@ -388,7 +406,8 @@ describe('Agent 暂停 / 后台通知配置项（execution 分组）', () => {
   })
 
   it('saves the toggles as real booleans (never strings/numbers)', async () => {
-    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause } })
+    const requestSave = vi.fn(async (_next: GeneralConfig) => {})
+    const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause, requestSave } })
     const switches = wrapper.findAllComponents({ name: 'UiSwitch' })
     expect(switches).toHaveLength(2)
 
@@ -396,7 +415,7 @@ describe('Agent 暂停 / 后台通知配置项（execution 分组）', () => {
     await nextTick()
     await wrapper.find('[data-testid="general-save"]').trigger('click')
 
-    const payload = wrapper.emitted('save')?.[0]?.[0] as GeneralConfig
+    const payload = requestSave.mock.calls[0]?.[0] as GeneralConfig
     expect(payload.execution?.agent_pause_enabled).toBe(true)
     expect(payload.execution?.bash_background_auto_notify).toBe(false)
     expect(typeof payload.execution?.bash_background_auto_notify).toBe('boolean')

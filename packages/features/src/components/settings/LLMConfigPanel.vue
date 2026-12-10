@@ -12,14 +12,30 @@
  * 由宿主 `useSettingsStore()` 负责落盘，因此保存为显式点击（不自动保存）。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { LLM_DEFAULT_KEY, buildLLMWireConfig, isLLMConfigDirty, llmBaselineJson, usePlatform } from '@broca/protocol'
+import {
+  LLM_DEFAULT_KEY,
+  buildLLMWireConfig,
+  isLLMConfigDirty,
+  llmBaselineJson,
+  toWirePayload,
+  usePlatform,
+} from '@broca/protocol'
 import type { LLMConfig, LLMDefaultConfig, LLMModelConfig, LLMProviderConfig, LLMWireConfig } from '@broca/protocol'
 import { UiButton, UiCheckbox, UiDialog, UiIcon, UiInput, UiInputNumber, UiSelect, UiSwitch, UiTag } from '@broca/ui'
+import { useAutoSave } from './useAutoSave.ts'
+import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
 
-const props = withDefaults(defineProps<{ modelValue: LLMWireConfig; saving?: boolean }>(), { saving: false })
+const props = withDefaults(
+  defineProps<{
+    modelValue: LLMWireConfig
+    saving?: boolean
+    /** 落盘（返回 Promise：reject = 失败）。 */
+    requestSave?: (value: LLMWireConfig) => Promise<void>
+  }>(),
+  { saving: false, requestSave: async () => {} },
+)
 const emit = defineEmits<{
   'update:modelValue': [value: LLMWireConfig]
-  save: [value: LLMWireConfig]
 }>()
 
 const ctx = usePlatform()
@@ -39,15 +55,25 @@ function split(value: LLMWireConfig): { providers: LLMConfig; defaults: LLMDefau
   return { providers: nextProviders, defaults: nextDefaults }
 }
 
-function reset(value: LLMWireConfig): void {
+/** 数据同步：只动「配置内容」与脏基线，不碰展开态 / 草稿这类视图状态。 */
+function syncData(value: LLMWireConfig): void {
   const parts = split(value)
   providers.value = parts.providers
   defaults.value = { provider: parts.defaults.provider ?? '', model: parts.defaults.model ?? '' }
   baseline.value = llmBaselineJson(providers.value, defaults.value)
+}
+
+/** 视图态初始化：只在首次挂载与用户显式点「重置」时跑。 */
+function resetView(): void {
   openProviders.value = Object.keys(providers.value).slice(0, 1)
   for (const key of Object.keys(drafts)) delete drafts[key]
   expandedParams.value = {}
   jsonErrors.value = {}
+}
+
+function reset(value: LLMWireConfig): void {
+  syncData(value)
+  resetView()
 }
 
 const drafts = reactive<Record<string, string>>({})
@@ -68,9 +94,22 @@ const expandedParams = ref<Record<string, boolean>>({})
 const jsonErrors = ref<Record<string, boolean>>({})
 
 reset(props.modelValue)
+/**
+ * 自动保存后宿主会回灌同一份配置。旧写法在这里无条件 `reset()`，会把用户展开的
+ * 提供商卡片收起、正在输入的 extra_body 草稿清空 —— 自动保存 800ms 一次，等于
+ * 每 800ms 打断一次编辑。因此内容与本地基线一致（= 自己的回声）时直接跳过。
+ */
 watch(
   () => props.modelValue,
-  (value) => reset(value),
+  (value) => {
+    const parts = split(value)
+    if (llmBaselineJson(parts.providers, parts.defaults) === baseline.value) return
+    // 首次拿到配置（挂载时 store 还是空的）要初始化视图态：否则第一个提供商卡片
+    // 会一直是收起的，用户进设置页看到的是一片「+」。
+    const firstLoad = Object.keys(providers.value).length === 0
+    syncData(value)
+    if (firstLoad) resetView()
+  },
   { deep: false },
 )
 
@@ -122,7 +161,7 @@ function confirmAddProvider(): void {
   providers.value = { ...providers.value, [id]: { base_url: '', api_key: '', models: {} } }
   openProviders.value = [...openProviders.value, id]
   providerDialog.value = false
-  ctx.feedback.info(`已添加提供商 "${id}"，请完善配置后保存`)
+  ctx.feedback.info(`已添加提供商 "${id}"，完善后自动保存`)
 }
 
 async function removeProvider(id: string): Promise<void> {
@@ -136,7 +175,7 @@ async function removeProvider(id: string): Promise<void> {
   providers.value = next
   openProviders.value = openProviders.value.filter((item) => item !== id)
   if (defaults.value.provider === id) defaults.value = { provider: '', model: '' }
-  ctx.feedback.info(`已删除提供商 "${id}"（保存后生效）`)
+  ctx.feedback.info(`已删除提供商 "${id}"（自动保存）`)
 }
 
 function toggleProvider(id: string): void {
@@ -157,11 +196,11 @@ function toggleFilesApi(id: string): void {
   if (entry.files_api) {
     const { files_api: _removed, ...rest } = entry
     providers.value = { ...providers.value, [id]: rest as LLMProviderConfig }
-    ctx.feedback.info('已移除 Files API 配置（保存后生效）')
+    ctx.feedback.info('已移除 Files API 配置（自动保存）')
     return
   }
   providers.value = { ...providers.value, [id]: { ...entry, files_api: { type: 'deepseek' } } }
-  ctx.feedback.info('已添加 Files API 配置，请完善参数后保存')
+  ctx.feedback.info('已添加 Files API 配置，完善参数后自动保存')
 }
 
 function setFilesApiField(id: string, field: string, value: unknown): void {
@@ -589,21 +628,61 @@ function validate(): string | null {
   return null
 }
 
-function save(): void {
+const notifier = createSaveNotifier('LLM 配置已保存（新配置对新启动的 Session 生效）')
+
+/**
+ * 落盘。
+ *
+ * `toWirePayload` 是这条链路的关键：`buildLLMWireConfig` 只做浅拷贝，payload 的
+ * 下挂提供商/模型对象仍是 Vue reactive **Proxy**。Web 端 axios 的 `JSON.stringify`
+ * 对 Proxy 透明所以能存，VS Code 端 `postMessage` 走 structured clone，Proxy 不可
+ * 克隆 → `DataCloneError`，请求根本没发出去（「vscode 端保存失败」的真身）。
+ * 转成 plain 之后两端发出的字节完全一致。
+ *
+ * 基线在**成功之后**才推进：失败保持 dirty，下一次编辑自动重试，「已保存」不会在
+ * 失败后出现。
+ */
+async function persist(announce: 'always' | 'throttled'): Promise<void> {
+  const wire = toWirePayload(buildLLMWireConfig(providers.value, defaults.value))
+  try {
+    await props.requestSave(wire)
+  } catch (error) {
+    notifier.notifyError(errorText(error))
+    throw error
+  }
+  baseline.value = llmBaselineJson(providers.value, defaults.value)
+  emit('update:modelValue', wire)
+  if (announce === 'always') notifier.announce()
+  else notifier.announceThrottled()
+}
+
+const {
+  status: saveStatus,
+  lastSavedAt,
+  error: saveError,
+  blocked: saveBlocked,
+  saving: autosaving,
+  cancel: cancelAutoSave,
+} = useAutoSave({
+  dirty: () => dirty.value,
+  snapshot: () => llmBaselineJson(providers.value, defaults.value),
+  validate,
+  persist: () => persist('throttled'),
+})
+
+/** 「保存」按钮：跳过防抖立即落盘。 */
+async function save(): Promise<void> {
   const error = validate()
   if (error) {
     ctx.feedback.warn(error)
     return
   }
-  const wire = buildLLMWireConfig(providers.value, defaults.value)
-  baseline.value = llmBaselineJson(providers.value, defaults.value)
-  emit('save', wire)
-  emit('update:modelValue', wire)
-  ctx.feedback.info('配置已保存（新配置对新启动的 Session 生效）')
+  await persist('always').catch(() => undefined)
 }
 
 async function resetForm(): Promise<void> {
   if (dirty.value && !(await ctx.feedback.confirm('放弃当前未保存的修改并重新加载配置？'))) return
+  cancelAutoSave()
   reset(props.modelValue)
 }
 </script>
@@ -612,11 +691,21 @@ async function resetForm(): Promise<void> {
   <section class="broca-llm" data-testid="llm-panel">
     <div class="broca-llm__toolbar">
       <div class="broca-llm__status">
-        <span v-if="saving" class="broca-llm__status-item broca-llm__status-item--busy">
+        <span v-if="autosaving || (saving && dirty)" class="broca-llm__status-item broca-llm__status-item--busy">
           <UiIcon name="Loading" :size="12" spin /> 保存中...
         </span>
-        <span v-else-if="dirty" class="broca-llm__status-item" data-testid="llm-dirty">有未保存的修改</span>
-        <span v-else class="broca-llm__status-item">已保存</span>
+        <span
+          v-else-if="saveStatus === 'error'"
+          class="broca-llm__status-item broca-llm__status-item--error"
+          data-testid="llm-save-error"
+          >保存失败：{{ saveError }}</span
+        >
+        <span v-else-if="dirty" class="broca-llm__status-item" data-testid="llm-dirty">
+          有未保存的修改<template v-if="saveBlocked">（{{ saveBlocked }}）</template>
+        </span>
+        <span v-else class="broca-llm__status-item" data-testid="llm-saved">
+          已保存<template v-if="formatSavedAt(lastSavedAt)"> {{ formatSavedAt(lastSavedAt) }}</template>
+        </span>
       </div>
       <div class="broca-llm__toolbar-actions">
         <span class="broca-llm__count">{{ providerCount }} 个提供商 · {{ modelCount }} 个模型</span>
@@ -675,7 +764,12 @@ async function resetForm(): Promise<void> {
       </div>
 
       <div class="broca-llm__providers">
-        <article v-for="(provider, providerId) in providers" :key="providerId" class="broca-llm__provider">
+        <article
+          v-for="(provider, providerId) in providers"
+          :key="providerId"
+          class="broca-llm__provider"
+          :data-testid="`llm-provider-${providerId}`"
+        >
           <div class="broca-llm__provider-head">
             <button
               type="button"
@@ -704,7 +798,11 @@ async function resetForm(): Promise<void> {
             </span>
           </div>
 
-          <div v-if="openProviders.includes(String(providerId))" class="broca-llm__provider-body">
+          <div
+            v-if="openProviders.includes(String(providerId))"
+            class="broca-llm__provider-body"
+            :data-testid="`llm-provider-body-${providerId}`"
+          >
             <div class="broca-llm__grid2">
               <label class="broca-llm__field">
                 <span>Base URL</span>
@@ -720,6 +818,7 @@ async function resetForm(): Promise<void> {
                 <UiInput
                   size="small"
                   show-password
+                  :data-testid="`llm-api-key-${providerId}`"
                   :model-value="provider.api_key"
                   placeholder="sk-..."
                   @update:model-value="setProviderField(String(providerId), 'api_key', $event)"
@@ -856,6 +955,7 @@ async function resetForm(): Promise<void> {
                       :rows="2"
                       :autosize="{ minRows: 2, maxRows: 8 }"
                       class="broca-llm__json"
+                      :data-testid="`llm-extra-body-${alias}`"
                       :error="
                         jsonErrors[draftKey(String(providerId), String(alias), 'extra_body')] ? 'invalid' : undefined
                       "
@@ -1190,6 +1290,9 @@ async function resetForm(): Promise<void> {
 }
 .broca-llm__status-item--busy {
   color: var(--broca-color-primary);
+}
+.broca-llm__status-item--error {
+  color: var(--broca-color-danger);
 }
 .broca-llm__toolbar-actions {
   display: flex;
