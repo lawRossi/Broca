@@ -39,6 +39,18 @@ CI 和容器化部署的推荐做法：把配置**写成文件**（`.env` + `con
 | `DATABASE_TYPE` | `sqlite` | 数据库类型 (`sqlite` / `postgresql`) |
 | `HOST` | `0.0.0.0` | HTTP 绑定地址 |
 
+## 启动性能相关（由 litellm / 门禁脚本直读，不走 broca 配置体系）
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `LITELLM_LOCAL_MODEL_COST_MAP` | `True`（`broca/__init__.py` 里 `setdefault`） | litellm 在 import 时会同步 HTTP 拉取远程 model cost map（timeout=5s + 后台重试线程）。broca 默认改用 litellm 随包附带的本地价格表，避免每个进程启动多付 3~7s。需要最新价格表时显式设为 `False` |
+| `BROCA_STARTUP_BUDGET_SCALE` | `1.0` | `scripts/perf/startup_budget.py` 的预算放大倍数。慢机器 / CI 若出现「耗时超预算但结构断言通过」，把它调大（如 `2.0`）而不是放宽预算常量 |
+
+> 启动耗时门禁：`pnpm verify:startup`（= `poetry run python scripts/perf/startup_budget.py`）。
+> 它同时做**结构断言**（`import broca_tui.app` 后 `sys.modules` 里不允许出现
+> `litellm` / `openai` / `tokenizers` / `torch` / `boto3`）与**耗时预算**，
+> 前者与机器快慢无关，是真正的防回归护栏。
+
 ## Docker / Kubernetes 示例
 
 ```yaml

@@ -10,12 +10,10 @@ from __future__ import annotations
 import asyncio
 import json
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Protocol
 
 if TYPE_CHECKING:
     from broca.agent import Agent
-
-from litellm import Message as LLMMessage
 
 from broca.errors import SessionError
 from broca.components.session_manager import SessionManager as SessionManagerABC
@@ -37,6 +35,19 @@ from broca.session.service import (
 from broca.tools.tool import ToolResult
 
 logger = get_logger(__name__)
+
+
+class LLMResponseLike(Protocol):
+    """litellm ``Message`` 的最小结构（本模块只用到 ``.json()``）。
+
+    刻意不 `from litellm import Message`：litellm 是重依赖（import 约 1.7~8s），
+    而且它会在 import 时联网拉取 model cost map。若在本模块顶层导入，
+    任何 `from broca.session.models import Message` 都会被拖入整条 LLM 栈
+    （TUI/CLI 启动因此慢 5s+）。用 Protocol 描述结构后，注解不再依赖 litellm，
+    `typing.get_type_hints()` 也不会因为解析不到名字而报 NameError。
+    """
+
+    def json(self, **kwargs: Any) -> str: ...
 
 
 class SQLSessionManager(SessionManagerABC):
@@ -499,7 +510,7 @@ class SQLSessionManager(SessionManagerABC):
 
     async def save_agent_response(
         self,
-        response: LLMMessage,
+        response: LLMResponseLike,
         turn_id: str | None,
         agent_id: str | None,
         step_id: str | None,
