@@ -1,6 +1,6 @@
 /* ============================================================
    Broca TUI - Theme System + App Level Styles
-   (Merged: Textual 7.5.0 does not support @import or cross-file variables)
+   (Merged: Textual does not support @import or cross-file variables)
    ============================================================ */
 
 /* ===== Color System ===== */
@@ -604,6 +604,13 @@ Label {
     color: $gray-800;
     width: 1fr;
     text-align: right;
+}
+
+/* Tool Call Errors > 0 时红色加粗（对齐 Web）。
+   用 CSS 类而不是 styles.color="" 内联覆盖：Textual 8 起把 color 设为空串
+   会解析成白色，等于把默认色冲掉。 */
+.info-section .stat-value-error {
+    color: $error;
 }
 
 /* ============================================================

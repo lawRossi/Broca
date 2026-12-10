@@ -312,9 +312,11 @@ class InfoSidebar(Widget):
         self.query_one("#stat-agent", Label).update(str(agent_count))
         self.query_one("#stat-tool-calls", Label).update(str(tool_count))
         # Tool Call Errors — 大于 0 时红色加粗（对齐 Web）
+        # 用 CSS 类切换而不是内联 styles.color：Textual 8 里 styles.color = ""
+        # 会被解析成白色（白色覆盖掉 .stat-value 的默认色），视觉上等于回归。
         err_label = self.query_one("#stat-errors", Label)
         err_label.update(str(error_count))
-        err_label.styles.color = "$error" if error_count > 0 else ""
+        err_label.set_class(error_count > 0, "stat-value-error")
 
     def _start_polling(self):
         """Start periodic runner status polling (10s interval)."""

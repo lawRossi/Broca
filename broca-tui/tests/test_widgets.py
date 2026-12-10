@@ -214,11 +214,16 @@ class TestTurnCardUndo:
         card = TurnCard(turn)
         assert card._can_undo() is False
 
-    def test_cannot_undo_error(self):
-        """Error turn should not be undoable."""
+    def test_error_turn_with_last_message_is_undoable(self):
+        """Error turn with last_message_id should be undoable.
+
+        与 Web 端（packages/features/src/components/message/TurnCard.vue 的
+        canUndo）保持一致：status 为 completed **或** error 且存在
+        last_message_id 时可撤销——失败轮次同样需要能回退。
+        """
         turn = make_turn(status="error", last_message_id="msg-1")
         card = TurnCard(turn)
-        assert card._can_undo() is False
+        assert card._can_undo() is True
 
 
 # ============================================================================

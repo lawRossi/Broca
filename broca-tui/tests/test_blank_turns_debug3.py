@@ -1,14 +1,25 @@
+"""ChatScreen 增量更新回归：store 变化后 MessageList 立刻重渲染。
+
+历史问题：先绕过 store 直接往 MessageList 灌数据，随后 ``_on_chat_change``
+又被 store 的空数据覆盖 → 页面空白。本用例验证正确顺序：
+
+1. store 里已经有 turn（来自 FakeBackend 的 turns 接口）
+2. 再次通过 store 注入/清空 turn 数据并 ``_notify_change()``
+3. MessageList 必须跟着增删 TurnCard（不会出现"数据在 store、页面空"）
 """
-调试: turn 列表空白 — 模拟有数据时是否渲染
-"""
+
+from __future__ import annotations
+
 from pathlib import Path
 
 import pytest
 
 from textual.app import App
+
 from broca_tui.screens.chat import ChatScreen
-from broca_tui.widgets.message_list import MessageList
 from broca_tui.stores.chat_store import TurnSummary
+from broca_tui.widgets.message_list import MessageList
+from broca_tui.widgets.turn_card import TurnCard
 
 pytestmark = pytest.mark.asyncio
 CSS_PATH = str(Path(__file__).parent.parent / "broca_tui" / "theme" / "app.tcss")
@@ -16,86 +27,59 @@ CSS_PATH = str(Path(__file__).parent.parent / "broca_tui" / "theme" / "app.tcss"
 
 class TestApp(App):
     CSS_PATH = CSS_PATH
+
     def on_mount(self):
-        self.push_screen(ChatScreen(session_id="test-session"))
+        self.push_screen(ChatScreen(session_id="sess-alpha"))
 
 
-async def test_chat_screen_with_turn_data():
-    """模拟有 turn 数据时，检查是否渲染。"""
-    fake_turns = [
-        TurnSummary(
-            turn_id="t1", sequence_number=1, agent_id="a1", agent_name="Agent A",
-            user_message="Hello", status="completed", total_duration=1.0,
-            final_response="Response 1"
-        ),
-        TurnSummary(
-            turn_id="t2", sequence_number=2, agent_id="a1", agent_name="Agent A",
-            user_message="World", status="completed", total_duration=2.0,
-            final_response="Response 2"
-        ),
-    ]
+async def _wait_for(pilot, predicate, attempts: int = 40) -> bool:
+    for _ in range(attempts):
+        if predicate():
+            return True
+        await pilot.pause(0.05)
+    return predicate()
 
+
+def _make_turn(turn_id: str, seq: int) -> TurnSummary:
+    return TurnSummary(
+        turn_id=turn_id,
+        sequence_number=seq,
+        agent_id="agent-main",
+        agent_name="Broca",
+        user_message=f"question {seq}",
+        status="completed",
+        total_duration=1.0,
+        final_response=f"**answer** {seq}",
+        last_message_id=f"msg-{seq}",
+    )
+
+
+async def test_store_change_rerenders_turn_list(offline_backend):
+    """store → MessageList 单向数据流：增/删都会立即反映到 DOM。"""
     app = TestApp()
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
-
         screen = app.screen
         ml = screen.query_one("#message-list", MessageList)
-
-        # 通过 store 注入 turn 数据（不要绕过 store 直接操作 MessageList，
-        # 否则 _on_chat_change 的实时更新会用 store 的空数据覆盖）
-        screen._chat_store.turn_summaries = fake_turns
-        screen._chat_store.loading = False
-        screen._chat_store._notify_change()
-        await pilot.pause()
-        await pilot.pause()
-
-        scroll = ml.query_one("#turn-scroll")
         area = ml.query_one("#turn-area")
 
-        print("\n=== With turn data ===")
-        print(f"scroll size={scroll.size}, region={scroll.region}")
-        print(f"area size={area.size}, region={area.region}")
-        print(f"area children count={len(area.children)}")
-        for child in area.children:
-            print(f"  child: type={type(child).__name__}, size={child.size}, region={child.region}")
+        # 1) 初始：后端返回 2 个 turn
+        await _wait_for(pilot, lambda: len(area.children) == 2)
+        assert len(area.children) == 2
 
-        assert len(area.children) == 2, f"Expected 2 TurnCards, got {len(area.children)}"
-        assert area.size.height > 2, f"Turn area should have height, got {area.size.height}"
+        # 2) 追加一个 turn → 立即多一张卡片
+        screen._chat_store.turn_summaries = [
+            *screen._chat_store.turn_summaries,
+            _make_turn("turn-3", 3),
+        ]
+        screen._chat_store.loading = False
+        screen._chat_store._notify_change()
+        assert await _wait_for(pilot, lambda: len(area.children) == 3), (
+            f"Expected 3 TurnCards, got {len(area.children)}"
+        )
 
-
-async def test_chat_screen_lifecycle():
-    """检查 ChatScreen mount 后的完整生命周期。"""
-    app = TestApp()
-    async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        await pilot.pause()
-
-        screen = app.screen
-        print("\n=== ChatScreen lifecycle ===")
-        print(f"screen type={type(screen).__name__}")
-        print(f"screen size={screen.size}")
-
-        # Check all widgets exist
-        ml = screen.query_one("#message-list", MessageList)
-        print(f"message-list exists: True, size={ml.size}")
-
-        # Check if turn-scroll and turn-area exist
-        try:
-            scroll = screen.query_one("#turn-scroll")
-            print(f"turn-scroll exists: True, size={scroll.size}")
-        except Exception as e:
-            print(f"turn-scroll exists: False, error={e}")
-
-        try:
-            area = screen.query_one("#turn-area")
-            print(f"turn-area exists: True, size={area.size}, children={len(area.children)}")
-        except Exception as e:
-            print(f"turn-area exists: False, error={e}")
-
-        # Check chat_store state
-        store = screen._chat_store
-        print(f"chat_store.turn_summaries count={len(store.turn_summaries)}")
-        print(f"chat_store.loading={store.loading}")
-        print(f"chat_store.session_id={store.session_id}")
+        # 3) 清空 → 回到空态占位
+        screen._chat_store.turn_summaries = []
+        screen._chat_store._notify_change()
+        assert await _wait_for(
+            pilot, lambda: not any(isinstance(c, TurnCard) for c in area.children)
+        ), "clearing turns should remove all TurnCard widgets"

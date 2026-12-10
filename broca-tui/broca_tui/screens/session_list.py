@@ -23,6 +23,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Input, Label, Select, Static
 
 from broca_tui.api.session import SessionAPI
+from broca_tui.select_utils import select_value_or_none
 from broca_tui.stores.session_store import SessionStore
 
 # ============================================================================
@@ -109,7 +110,8 @@ class CreateSessionDialog(ModalScreen):
     async def on_select_changed(self, event: Select.Changed) -> None:
         """Handle Select changes — provider selection triggers model loading."""
         if event.select.id == "input-provider":
-            provider: str | None = event.value  # type: ignore[assignment]
+            # NoSelection 哨兵（Select.NULL）与空字符串（"默认"）都归一化为 None
+            provider: str | None = select_value_or_none(event.value)
             await self._on_provider_selected(provider)
 
     async def _on_provider_selected(self, provider: str | None) -> None:
@@ -168,18 +170,11 @@ class CreateSessionDialog(ModalScreen):
         provider_select = self.query_one("#input-provider", Select)
         model_select = self.query_one("#input-model", Select)
 
-        # provider/model: 必须显式判断 Select.BLANK，因为 bool(Select.BLANK) 是 True
-        # 空字符串 "" 表示 "使用默认"，Select.BLANK 表示用户未做选择 → 都视为 None
-        provider = (
-            None
-            if provider_select.value is Select.BLANK or not provider_select.value
-            else provider_select.value
-        )
-        model = (
-            None
-            if model_select.value is Select.BLANK or not model_select.value
-            else model_select.value
-        )
+        # provider/model: NoSelection 哨兵（Select.NULL）与空字符串（"默认"）都视为 None。
+        # 注意 bool(Select.NULL) 是 True，不能用真值判断；也不要再写 Select.BLANK
+        # （Textual 8.0 起它解析到 Widget.BLANK = False，判断会永远失效）。
+        provider = select_value_or_none(provider_select.value)
+        model = select_value_or_none(model_select.value)
 
         self.dismiss(
             {

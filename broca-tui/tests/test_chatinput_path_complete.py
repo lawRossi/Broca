@@ -180,7 +180,12 @@ async def test_select_dir_continues_drill(mock_complete_files):
 
 
 async def test_select_file_inserts_path_with_space(mock_complete_files):
-    """选中文件 → 插入 #完整相对路径 + 尾随空格，并关闭列表。"""
+    """选中文件 → 插入完整相对路径（不带 #）+ 尾随空格，并关闭列表。
+
+    注意：文件项插入时会去掉 ``#`` 前缀（commit 059b817
+    "fix: 修复#路径补全3s自动折叠 & 选中文件时去掉#前缀"），
+    目录项才保留 ``#path/`` 以继续钻取。
+    """
     app = ChatInputApp()
     async with app.run_test(size=(120, 40)) as pilot:
         ci = app.query_one("#test-chat-input", ChatInput)
@@ -199,7 +204,7 @@ async def test_select_file_inserts_path_with_space(mock_complete_files):
         await asyncio.sleep(0.2)
         await pilot.pause()
 
-        assert text_area.text == "#README.md "
+        assert text_area.text == "README.md "
         lv = ci.query_one("#autocomplete-list", ListView)
         assert lv.display is False
 

@@ -768,7 +768,8 @@ class CrewExecutionsScreen(Screen):
         """
         if event.select.id == "status-filter":
             value = event.value
-            # Guard against Select.BLANK (NoSelection sentinel)
+            # 未选择时 event.value 是 Select.NULL 哨兵（Textual 8.0 前叫 Select.BLANK），
+            # 它既不是 str 也是真值 → 用 isinstance(str) 挡住，只处理真实筛选值
             if isinstance(value, str):
                 status = value if value and value != "all" else None
                 self.run_worker(self._load_executions(status=status))

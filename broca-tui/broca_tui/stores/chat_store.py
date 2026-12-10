@@ -240,9 +240,14 @@ class ChatStore:
             return  # 已有待处理的更新
         import asyncio
 
-        self._change_timer = asyncio.get_event_loop().call_later(
-            0.15, self._flush_change
-        )
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # 没有运行中的事件循环（单元测试 / 非 UI 上下文）：
+            # 无法安排定时器，直接同步刷新，避免 "There is no current event loop"
+            self._flush_change()
+            return
+        self._change_timer = loop.call_later(0.15, self._flush_change)
 
     def _flush_change(self):
         """Flush throttled change notification."""

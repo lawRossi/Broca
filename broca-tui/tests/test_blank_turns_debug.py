@@ -97,11 +97,21 @@ async def test_turn_card_compose():
     )
     card = TurnCard(turn=t, agent_name_map={"a1": "Agent A"})
 
-    app = App(CSS_PATH=CSS_PATH)
+    # CSS_PATH 是 App 的 Classvar，只能在类定义里声明，
+    # 传给 App.__init__ 会抛 TypeError（Textual 各版本一致）。
+    class TurnCardHostApp(App):
+        CSS_PATH = CSS_PATH
+
+        def __init__(self):
+            super().__init__()
+            self.card = card
+
+        def compose(self) -> ComposeResult:
+            yield self.card
+
+    app = TurnCardHostApp()
     async with app.run_test(size=(120, 40)) as pilot:
         await pilot.pause()
-        # 直接 mount
-        await app.mount(card)
         await pilot.pause()
 
         print(f"\nTurnCard size={card.size}, region={card.region}")

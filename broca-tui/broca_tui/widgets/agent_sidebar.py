@@ -21,6 +21,7 @@ from textual.screen import ModalScreen
 from textual.widget import Widget
 from textual.widgets import Button, Label, Select, Static, TextArea
 
+from broca_tui.select_utils import select_value_or_none
 from broca_tui.stores.agent_store import AgentStore
 
 # ============================================================================
@@ -390,7 +391,8 @@ class AgentConfigDialog(ModalScreen):
     async def on_select_changed(self, event: Select.Changed) -> None:
         """Handle Select changes — provider selection triggers model loading."""
         if event.select.id == "provider-select":
-            provider: str | None = event.value  # type: ignore[assignment]
+            # NoSelection 哨兵（Select.NULL）与空字符串都视为"未选择"
+            provider: str | None = select_value_or_none(event.value)
             if provider:
                 await self._load_models(provider)
             else:
@@ -422,8 +424,9 @@ class AgentConfigDialog(ModalScreen):
         保存失败（JSON 格式错误或 API 报错）时保持弹窗打开并提示错误，
         避免用户已编辑的内容丢失。
         """
-        provider = self.query_one("#provider-select", Select).value
-        model = self.query_one("#model-select", Select).value
+        # Select.NULL（未选择哨兵）归一化为 None，避免把哨兵对象写进配置
+        provider = select_value_or_none(self.query_one("#provider-select", Select).value)
+        model = select_value_or_none(self.query_one("#model-select", Select).value)
         config_text = self.query_one("#config-editor", TextArea).text
 
         # Parse and validate the config JSON

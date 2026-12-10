@@ -38,8 +38,8 @@ class BrocaTUIApp(App):
     # CSS_PATH must be set as a CLASS variable.
     # Setting it in __init__ has no effect because Textual reads it
     # during super().__init__() which runs before instance attribute assignment.
-    # Also, Textual 7.5.0 does not support cross-file CSS variables,
-    # so theme variables are merged directly into app.tcss.
+    # Textual（含 8.x）不支持 @import / 跨文件 CSS 变量，
+    # 所以主题变量直接合并在 app.tcss 里。
     CSS_PATH = str(Path(__file__).parent / "theme" / "app.tcss")
 
     # Global key bindings
