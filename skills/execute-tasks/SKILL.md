@@ -96,14 +96,14 @@ Weigh each ready task's workload against the delegation overhead:
 
 When several tasks are ready at once:
 
-- Distribute work so each agent gets a **roughly equal share** — avoid piling all heavy tasks on one agent while others idle.
+- Distribute work so each agent(including yourself) gets a **roughly equal share** — avoid piling all heavy tasks on one agent while others idle.
 - Prefer one substantial task (or a balanced bundle) per agent over dumping many small tasks on a single agent.
 - Pair a large task with a smaller one for the same agent only when it improves overall balance.
 - Cap concurrent delegatees at what is genuinely useful; more agents is not automatically faster.
 
 ### 4. Assign to the right agent, in delegate mode
 
-- Pick the agent by task nature: `assistant` for implementation/general work, `explorer` for search- or investigation-heavy tasks.
+- Pick the agent by task nature: `explorer` is for search or investigation-heavy tasks.
 - **Always use `communicate` with `mode: "delegate"`** — it is non-blocking, so you can hand off several tasks and continue. Never use `mode: "request"` to assign (it blocks until a reply).
 
 ```json
@@ -115,7 +115,7 @@ When several tasks are ready at once:
 }
 ```
 
-The tasks should be self contained and your message should be concise.
+The tasks should be self-contained and your message must be verfy concise.
 
 > ⚠️ **Testing is centralized**: only the orchestrator runs the phase-end targeted regression (L2/L3), and only once per scope. Delegatees must not run suites — otherwise a "parallel" phase secretly runs the same full suite N times.
 
