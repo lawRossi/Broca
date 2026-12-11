@@ -34,14 +34,14 @@ onMounted(async () => {
 <template>
   <div class="broca-auth" data-testid="auth-view">
     <div class="broca-auth__card">
-      <h2>Broca</h2>
-      <p>使用 broca create-user 命令创建账户</p>
+      <h2 class="broca-auth__title">Broca</h2>
+      <p class="broca-auth__hint">使用 broca create-user 命令创建账户</p>
       <p v-if="error" role="alert" class="broca-auth__error">{{ error }}</p>
-      <label
+      <label class="broca-auth__field"
         >用户名
         <UiInput v-model="loginForm.username" data-testid="auth-username" @keyup.enter="handleLogin" />
       </label>
-      <label
+      <label class="broca-auth__field"
         >密码
         <UiInput v-model="loginForm.password" type="password" data-testid="auth-password" @keyup.enter="handleLogin" />
       </label>
@@ -69,11 +69,16 @@ onMounted(async () => {
   padding: var(--broca-space-4);
   border: 1px solid var(--broca-color-border);
 }
-.broca-auth__card label {
+/* 只有标题和提示居中，表单保持原来的左对齐观感 */
+.broca-auth__title,
+.broca-auth__hint {
+  text-align: center;
+}
+.broca-auth__field {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-1);
-  font-size: 16px;
+  font-size: var(--broca-text-base);
 }
 .broca-auth__error {
   color: var(--broca-color-danger);
