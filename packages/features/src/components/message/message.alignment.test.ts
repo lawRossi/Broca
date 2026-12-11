@@ -222,12 +222,9 @@ describe('presentation helpers', () => {
     expect(
       senderLabel(
         {
-          ...message(
-            'user_message',
-            'user',
-            '[Notify from process_manager]: [Background job finished] job_id: j-1',
-            { from_agent: true },
-          ),
+          ...message('user_message', 'user', '[Notify from process_manager]: [Background job finished] job_id: j-1', {
+            from_agent: true,
+          }),
         },
         'user',
         options,

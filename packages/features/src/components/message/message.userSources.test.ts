@@ -75,9 +75,7 @@ describe('TurnCard user message attribution', () => {
     const wrapper = mount(TurnCard, {
       props: {
         turn: turn({
-          userMessages: [
-            '[Notify from process_manager]: [Background job finished] job_id: job-1\nexit_code: 0',
-          ],
+          userMessages: ['[Notify from process_manager]: [Background job finished] job_id: job-1\nexit_code: 0'],
           userMessageFromAgent: [true],
         }),
       },
@@ -181,9 +179,9 @@ describe('agentMessageSource', () => {
   })
 
   it('extracts the source from notify prefixes (system + agent notifications)', () => {
-    expect(
-      agentMessageSource('[Notify from process_manager]: [Background job finished] job_id: j-1'),
-    ).toBe('process_manager')
+    expect(agentMessageSource('[Notify from process_manager]: [Background job finished] job_id: j-1')).toBe(
+      'process_manager',
+    )
     expect(agentMessageSource('[Notify from scout]: done')).toBe('scout')
   })
 

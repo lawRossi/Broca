@@ -229,8 +229,7 @@ export function createRealtimeSlice(): RealtimeSlice {
       //   - 消息列表按 message_id / chunk index 去重，看不出来；
       //   - turn 卡片的 `totalSteps += 1` 没有去重 ⇒ 步骤数直接翻倍。
       // 编排频道（`crew:<sid>` → `crewEvent`）与通用总线不同名，仍由这里投递。
-      const handler =
-        channel === id ? undefined : (payload: unknown) => dispatch(crewEvent.name, payload)
+      const handler = channel === id ? undefined : (payload: unknown) => dispatch(crewEvent.name, payload)
       await subscribeChannel(channel, handler)
     }
     let released = false
