@@ -308,12 +308,23 @@ describe('turns slice — paging past turns of an unchecked agent', () => {
     return { ctx, turns }
   }
 
-  /** 后端一页：`rows` 是占配额的 turn，`total` / `nextSkip` 与真实 service 同口径。 */
+  /**
+   * 后端一页：`rows` 是占配额的 turn，`total` / `nextSkip` 与真实 service 同口径。
+   *
+   * `started_at` 由 `seq` 推导，**不**沿用 `backendTurn` 默认的「此刻」：这些夹具
+   * `status` 都是 `active`（进行中），`compareTurnOrder` 对进行中的卡片按 `startedAt`
+   * 升序排。用「此刻」时，两个 `page()` 只要跨过毫秒边界（全量跑、机器忙时必然发生），
+   * 期望顺序就会 flip —— 本用例要钉的是「一次点击跨多少页」，不该被时钟抖动左右。
+   * 推导出来的值也符合语义：序号越大 = 创建越晚。
+   */
   function page(rows: Array<[id: string, agent: string, seq: number]>, total: number, nextSkip: number) {
+    const startedAt = (seq: number): string => new Date(Date.UTC(2026, 0, 1) + seq * 1000).toISOString()
     return {
       total,
       next_skip: nextSkip,
-      turns: rows.map(([id, agent, seq]) => backendTurn({ turn_id: id, agent_id: agent, sequence_number: seq })),
+      turns: rows.map(([id, agent, seq]) =>
+        backendTurn({ turn_id: id, agent_id: agent, sequence_number: seq, started_at: startedAt(seq) }),
+      ),
     }
   }
 

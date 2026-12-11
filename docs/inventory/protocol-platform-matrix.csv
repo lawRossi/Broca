@@ -32,9 +32,7 @@ saveToolPermissionConfig,yes,yes,channel,saveToolPermissionConfig
 getMcpConfig,yes,yes,channel,getMcpConfig
 saveMcpConfig,yes,yes,channel,saveMcpConfig
 getAgentConfig,yes,yes,channel,fetchAgentConfig
-updateAgentStatus,yes,yes,passthrough,updateAgentStatus
 updateAgentConfig,yes,yes,channel,updateAgentConfig
-getAgentConfigs,yes,yes,passthrough,getAgentConfigs
 getCommands,yes,yes,channel,fetchCommands
 uploadFile,yes,yes,channel,uploadFile
 listFiles,yes,yes,channel,listFiles

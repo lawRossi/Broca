@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { withRepoStateLock } from './guards-repo-lock.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const ARCH_SCRIPT = join(ROOT, 'scripts/frontend/verify-arch.mjs')
@@ -127,7 +128,14 @@ describe('strict guard and unified test topology', () => {
     // Phase 4：后端扩展的路由与测试住在 `extensions/<id>/backend/`，`broca-web/backend`
     // 的 pytest 收不到它们 —— `verify:test` 必须显式把扩展那部分也跑一遍。
     expect(pkg.scripts['test:backend']).toBe('node scripts/backend/run-pytest.mjs')
-    expect(pkg.scripts['verify:test']).toBe('pnpm test:all && pnpm test:backend')
+    // 按链式顺序断言而不是整串字面量：`verify:test` 会被追加前置闸门（例如
+    // `8cd56ff perf(startup)` 加了 `pnpm verify:startup`），整串比较就会变成
+    // 「加一环改一次测试」，改的还只是字面量、守卫力没有增加。
+    const verifyTest = pkg.scripts['verify:test'].split('&&').map((step) => step.trim())
+    expect(verifyTest).toContain('pnpm test:all')
+    expect(verifyTest).toContain('pnpm test:backend')
+    // 启动预算是前置闸门：它必须排在最前，否则启动回归要等 vitest + pytest 全跑完才暴露。
+    expect(verifyTest[0]).toBe('pnpm verify:startup')
   })
 
   it('no test source uses a real home directory or a real backend port', () => {
@@ -190,29 +198,34 @@ describe('Task 3.1 — 扩展 project 按目录生成（不写 id 字面量）',
 
   it('新建一个含 extension.json 的目录无需改配置即被收集（真跑一次 vitest list）', () => {
     const dir = join(ROOT, 'extensions', PROBE_ID)
-    try {
-      mkdirSync(join(dir, 'src/frontend'), { recursive: true })
-      writeFileSync(
-        join(dir, 'extension.json'),
-        `${JSON.stringify({ id: PROBE_ID, name: 'probe', version: '1.0.0', apiVersion: 1, loading: 'builtin' })}\n`,
-      )
-      writeFileSync(
-        join(dir, 'src/frontend/probe.test.ts'),
-        "import { describe, expect, it } from 'vitest'\n\ndescribe('probe', () => {\n  it('collected_without_config_change', () => {\n    expect(1).toBe(1)\n  })\n})\n",
-      )
-      // 起一个子进程而不是在当前 vitest 里动态注册：要证明的是「CI 那份根配置会收集它」。
-      const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')))
-      const result = spawnSync(
-        process.execPath,
-        [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--config', 'vitest.config.ts', '--project', `ext-${PROBE_ID}`],
-        { cwd: ROOT, encoding: 'utf8', env, timeout: 120_000 },
-      )
-      expect(result.status, result.stdout + result.stderr).toBe(0)
-      expect(result.stdout).toContain(`[ext-${PROBE_ID}]`)
-      expect(result.stdout).toContain('collected_without_config_change')
-    } finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
+    // 这个用例会在真实仓库的 `extensions/` 下留一个临时目录（最长 ~1s，跑 vitest list）。
+    // 另一个 guards 用例 `build-web-extensions.test.mjs` 也要扫真实 `extensions/`，
+    // 撞上就会看到缺 package.json 的探针而报错 —— 用仓库状态锁把两者串起来。
+    withRepoStateLock(() => {
+      try {
+        mkdirSync(join(dir, 'src/frontend'), { recursive: true })
+        writeFileSync(
+          join(dir, 'extension.json'),
+          `${JSON.stringify({ id: PROBE_ID, name: 'probe', version: '1.0.0', apiVersion: 1, loading: 'builtin' })}\n`,
+        )
+        writeFileSync(
+          join(dir, 'src/frontend/probe.test.ts'),
+          "import { describe, expect, it } from 'vitest'\n\ndescribe('probe', () => {\n  it('collected_without_config_change', () => {\n    expect(1).toBe(1)\n  })\n})\n",
+        )
+        // 起一个子进程而不是在当前 vitest 里动态注册：要证明的是「CI 那份根配置会收集它」。
+        const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('VITEST')))
+        const result = spawnSync(
+          process.execPath,
+          [join(ROOT, 'node_modules/vitest/vitest.mjs'), 'list', '--config', 'vitest.config.ts', '--project', `ext-${PROBE_ID}`],
+          { cwd: ROOT, encoding: 'utf8', env, timeout: 120_000 },
+        )
+        expect(result.status, result.stdout + result.stderr).toBe(0)
+        expect(result.stdout).toContain(`[ext-${PROBE_ID}]`)
+        expect(result.stdout).toContain('collected_without_config_change')
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
   })
 })
 

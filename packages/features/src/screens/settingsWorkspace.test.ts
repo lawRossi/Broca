@@ -277,8 +277,12 @@ describe('useSettingsWorkspace', () => {
 
     mountBinding({ onClientPreferences })
     await flushPromises()
-    current().savePanel('client', { displayMode: 'concise', serverUrl: 'http://x', wsUrl: 'ws://x' })
-    await flushPromises()
+    // 失败必须 reject（面板的自动保存靠这个判定，见 `saveClientPreferences` 的注释）。
+    // 用 `rejects` 断言而不是「调用完就不管」：后者会让测试自己制造一个
+    // unhandled rejection，vitest 会把它报成整轮红灯。
+    await expect(
+      current().savePanel('client', { displayMode: 'concise', serverUrl: 'http://x', wsUrl: 'ws://x' }),
+    ).rejects.toThrow('连接地址保存失败：EACCES')
 
     expect(onClientPreferences).toHaveBeenCalledWith({
       displayMode: 'concise',
@@ -297,8 +301,8 @@ describe('useSettingsWorkspace', () => {
       },
     })
     await flushPromises()
-    current().savePanel('client', { displayMode: 'concise' })
-    await flushPromises()
+    // 非 Error 抛出会被包成通用文案的 Error 再向上抛（面板据此展示失败状态）。
+    await expect(current().savePanel('client', { displayMode: 'concise' })).rejects.toThrow('客户端设置保存失败')
 
     expect(error).toHaveBeenCalledWith('客户端设置保存失败')
     expect(info).not.toHaveBeenCalled()

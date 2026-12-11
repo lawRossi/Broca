@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { withRepoStateLock } from './guards-repo-lock.mjs'
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url))
 const SCRIPT = join(ROOT, 'scripts/frontend/build-web-extensions.mjs')
@@ -125,20 +126,24 @@ describe('build-web-extensions: index.json 与产物', () => {
 
   it('当前仓库没有 external 扩展 → index.json 正好是 {"extensions":[]}', () => {
     // 真跑一次仓库本身（--skip-build：只复制+断言，不需要 pnpm workspace 编译）。
-    const result = spawnSync(process.execPath, [SCRIPT, '--skip-build'], { cwd: ROOT, encoding: 'utf8' })
-    expect(result.status, result.stdout + result.stderr).toBe(0)
-    const index = JSON.parse(
-      readFileSync(join(ROOT, 'broca-web/frontend/public/extensions/index.json'), 'utf8'),
-    )
-    expect(index).toEqual({ extensions: [] })
-    // 每个带 `extension.json` 的目录都被枚举到（extensions 目录一新增就自动进入构建门禁）。
-    // 期望值从磁盘推导，**不写死数量**：写死会让「新增一个扩展」变成一条与业务无关的红灯
-    // （纯后端扩展 feishu-bridge 落地时就撞过一次）。
-    const manifestCount = readdirSync(join(ROOT, 'extensions'), { withFileTypes: true }).filter(
-      (entry) => entry.isDirectory() && existsSync(join(ROOT, 'extensions', entry.name, 'extension.json')),
-    ).length
-    expect(manifestCount).toBeGreaterThanOrEqual(3)
-    expect(result.stdout).toContain(`${manifestCount} extension(s) scanned`)
+    // 与 `verify-arch.test.mjs` 的「临时探针扩展」用例共享真实 `extensions/` 目录：
+    // 不加锁时并行跑会扫到那个缺 package.json 的探针（`pnpm test:all` 偶发红灯）。
+    withRepoStateLock(() => {
+      const result = spawnSync(process.execPath, [SCRIPT, '--skip-build'], { cwd: ROOT, encoding: 'utf8' })
+      expect(result.status, result.stdout + result.stderr).toBe(0)
+      const index = JSON.parse(
+        readFileSync(join(ROOT, 'broca-web/frontend/public/extensions/index.json'), 'utf8'),
+      )
+      expect(index).toEqual({ extensions: [] })
+      // 每个带 `extension.json` 的目录都被枚举到（extensions 目录一新增就自动进入构建门禁）。
+      // 期望值从磁盘推导，**不写死数量**：写死会让「新增一个扩展」变成一条与业务无关的红灯
+      // （纯后端扩展 feishu-bridge 落地时就撞过一次）。
+      const manifestCount = readdirSync(join(ROOT, 'extensions'), { withFileTypes: true }).filter(
+        (entry) => entry.isDirectory() && existsSync(join(ROOT, 'extensions', entry.name, 'extension.json')),
+      ).length
+      expect(manifestCount).toBeGreaterThanOrEqual(3)
+      expect(result.stdout).toContain(`${manifestCount} extension(s) scanned`)
+    })
   })
 })
 

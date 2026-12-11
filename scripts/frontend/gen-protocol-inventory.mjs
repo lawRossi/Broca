@@ -292,7 +292,11 @@ if (matrixRows.some((row) => row.uplink_mode === 'missing')) {
 // Phase 4 / Task 4.1：passthrough 29 → 22 = 删掉 7 条**全是 passthrough** 的零消费者 op
 // （getRunners / getRunnerStats / getCommand / getJobExecutions / updateJob /
 // getTaskComments / getTaskChildren），与 rest 72 → 65 同额；channel / httpOnly 不变。
-const UPLINK_EXPECTED = { channel: 39, passthrough: 22, httpOnly: 4 }
+// 27b9b3a「chore(broca-web): 清理死代码」：passthrough 22 → 20 = 删掉 2 条前端 → 协议 → 后端
+// 的死链 op（getAgentConfigs / updateAgentStatus，后端无路由、生产代码从不调用，同为
+// passthrough），与 rest 65 → 63 同额；channel / httpOnly 不变。同一提交只同步了
+// `rest.test.ts` / `bridge*.test.ts` 的计数 pin，漏了本脚本 → 本行是对它的补齐。
+const UPLINK_EXPECTED = { channel: 39, passthrough: 20, httpOnly: 4 }
 for (const [mode, expected] of Object.entries(UPLINK_EXPECTED)) {
   const actual = matrixRows.filter((row) => row.uplink_mode === mode).length
   if (actual !== expected) {
@@ -313,7 +317,9 @@ const matrixCsv = [csvRow(MATRIX_HEADER), ...matrixRows.map((row) => csvRow(MATR
 // 是它唯一的生产者，删掉该方法后 webview / Web 两端都零消费者）。rest 仍是 72（它不是 REST op）。
 // Phase 4 / Task 4.1：rest 72 → 65 = 删掉 7 条零消费者 REST op（全部是 passthrough，无 channel
 // 绑定、无 socket signal）→ channel / event / signal / subscription / type 一律不变。
-const EXPECTED = { rest: 65, channel: 127, event: 40, signal: 34, subscription: 1, type: 3 }
+// 27b9b3a：rest 65 → 63 = 删掉 2 条前端 → 协议 → 后端的死链 op（getAgentConfigs /
+// updateAgentStatus，见上）；两条都不是 channel 绑定，channel 仍是 127。
+const EXPECTED = { rest: 63, channel: 127, event: 40, signal: 34, subscription: 1, type: 3 }
 for (const [kind, expected] of Object.entries(EXPECTED)) {
   const actual = rows.filter((row) => row.kind === kind).length
   if (actual !== expected) {
