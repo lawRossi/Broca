@@ -396,14 +396,17 @@ class TurnSummaryBundle:
 class TurnPage:
     """一页 turn 结果 + 分页游标信息。
 
-    默认模式（`include_internal_agents=False`）下，内部子 agent（session-memory、
-    persistent-memory、skill-evolution、sub-agent）的 turn 会**附加**在每页结果里但
-    **不消耗 `limit` 配额**，因此：
+    默认模式（`include_internal_agents=False`）下，框架内部 agent（session-memory、
+    persistent-memory、skill-evolution）的 turn 会**附加**在每页结果里但**不消耗
+    `limit` 配额**，因此：
 
     - `turns` 的长度 ≠ 本页消耗的分页配额（`consumed`）；
     - 客户端下一页必须使用 `next_skip`（= `skip + consumed`），而不是
-      `skip + len(turns)`。后者会让每个附加的子 agent turn 都多推进一格游标，
+      `skip + len(turns)`。后者会让每个附加的内部 turn 都多推进一格游标，
       于是每翻一页就漏掉一批主 agent 的 turn —— 前端表现为「有些 turn 看不到」。
+
+    用户可见的协作子 agent（`role="sub-agent"`，如 explorer）不在附加之列：它们与
+    主 agent 一样占配额、计入 `total`，`total` 因此等于时间线里真正会显示的 turn 数。
     """
 
     turns: List[Turn]
@@ -534,14 +537,14 @@ class TurnService(BaseService[Turn]):
         """获取会话的 turn 列表，支持按 execution_id 过滤。
 
         Args:
-            include_internal_agents: 是否包含内部子 agent（session-memory、
-                persistent-memory、skill-evolution、sub-agent）的 turn。
-                默认 False 时，sub-agent turn **加载但不占配额**：
-                limit 仅约束主 agent turn，sub-agent turn 额外附加在结果中。
+            include_internal_agents: 是否包含框架内部 agent（session-memory、
+                persistent-memory、skill-evolution）的 turn。
+                默认 False 时，这些 turn **加载但不占配额**：limit 只约束用户可见的
+                turn（主 agent + explorer 等协作子 agent），内部 turn 额外附加在结果中。
 
         ⚠️ 需要翻页的场景请用 :meth:`get_turn_page`：本方法只返回行，不返回游标。
-        默认模式下返回的行数会大于 ``limit``，直接把 ``len(返回值)`` 加到 ``skip``
-        上会漏页。
+        默认模式下返回的行数会大于 ``limit``（附加的内部 agent turn），直接把
+        ``len(返回值)`` 加到 ``skip`` 上会漏页。
         """
         page = await self.get_turn_page(
             session_id,
@@ -564,9 +567,10 @@ class TurnService(BaseService[Turn]):
     ) -> TurnPage:
         """取一页 turn，并给出翻页游标（见 :class:`TurnPage`）。
 
-        `skip` 只对**占用配额**的 turn 生效；默认模式下内部子 agent 的 turn 每次
-        都会整体附加返回（前端按 turn_id 去重合并），所以它们既不消耗配额，也不
-        影响 `skip` 的语义。
+        `skip` 只对**占用配额**的 turn 生效；默认模式下框架内部 agent（记忆提取 /
+        技能进化）的 turn 每次都会整体附加返回（前端按 turn_id 去重合并），所以它们
+        既不消耗配额，也不影响 `skip` 的语义。用户可见的协作子 agent（explorer 等）
+        与主 agent 一样正常参与分页。
         """
         if include_internal_agents:
             filters = {"session_id": session_id, "reverted": False}
@@ -585,11 +589,12 @@ class TurnService(BaseService[Turn]):
                 turns=turns, total=total, consumed=len(turns), next_skip=skip + len(turns)
             )
 
-        # 默认模式：主 agent turn 占 limit 配额，sub-agent turn 加载但不计数
-        exclude_ids = await self._get_subagent_ids(session_id)
+        # 默认模式：用户可见的 turn（主 agent + explorer 等协作子 agent）占 limit 配额，
+        # 框架内部 agent（记忆提取 / 技能进化）的 turn 附加返回但不计数。
+        exclude_ids = await self._get_internal_agent_ids(session_id)
 
         if not exclude_ids:
-            # 无 sub-agent，直接查
+            # 没有内部 agent，直接查
             filters = {"session_id": session_id, "reverted": False}
             if execution_id:
                 filters["execution_id"] = execution_id
@@ -605,19 +610,19 @@ class TurnService(BaseService[Turn]):
                 turns=turns, total=total, consumed=len(turns), next_skip=skip + len(turns)
             )
 
-        # 1) 主 agent turns（占用 limit 配额）
+        # 1) 占配额的 turns（主 agent + 协作子 agent）
         main_turns = await self._get_turns_excluding_agents(
             session_id, exclude_ids, order_by, skip, limit, execution_id
         )
-        # 2) sub-agent turns（加载但不占配额）
-        subagent_turns = await self._get_subagent_turns(
+        # 2) 内部 agent turns（附加返回但不占配额）
+        internal_turns = await self._get_internal_agent_turns(
             session_id, exclude_ids, order_by, execution_id
         )
         # 3) 合并并按 order_by 排序
-        all_turns = main_turns + subagent_turns
+        all_turns = main_turns + internal_turns
         self._sort_turns(all_turns, order_by)
 
-        # total 与 next_skip 必须同口径（都只数主 agent），否则前端的
+        # total 与 next_skip 必须同口径（都只数占配额的行），否则前端的
         # 「还有更多」判断会在附加行上失真。
         total = await self._count_turns_excluding_agents(session_id, exclude_ids, execution_id)
         return TurnPage(
@@ -627,18 +632,25 @@ class TurnService(BaseService[Turn]):
             next_skip=skip + len(main_turns),
         )
 
-    async def _get_subagent_ids(self, session_id: str) -> List[str]:
-        """获取会话中所有内部子 agent 的 ID。
+    async def _get_internal_agent_ids(self, session_id: str) -> List[str]:
+        """获取会话中所有**框架内部** agent 的 ID（turn 分页时不占配额）。
 
-        排除范围包括：
-        - SUBAGENT_ROLES 中的角色（session_memory_manager, skill_evolution,
-          persistent_memory_manager）
-        - role="sub-agent" 的 agent（如 explorer），避免其 turn 占据分页配额
-          导致前端无主 agent turn 可显示。
+        排除范围 = :data:`SUBAGENT_ROLES`（session_memory_manager / skill_evolution /
+        persistent_memory_manager）—— 这些 agent 由框架自己拉起，前端默认不勾选
+        （见 `packages/features/src/stores/agentSlice.ts` 的 `INTERNAL_ROLES`），
+        所以它们的 turn 附加返回但不计入 `total` / `next_skip`。
+
+        ⚠️ **不变量：这里的集合必须与前端默认不勾选的集合一致。**
+        `role="sub-agent"` 的协作 agent（explorer / assistant 等）**不在**排除范围内：
+        它们是用户可见内容，必须像主 agent 一样正常参与分页（占配额、计入 total）。
+        曾经把 `"sub-agent"` 也排除掉，理由是「避免其 turn 占据分页配额导致前端无主
+        agent turn 可显示」—— 那个前提来自前端按名字硬编码隐藏 explorer
+        （`HIDDEN_NAMES`）。前端去掉硬编码后，继续排除会让 `total` 少算、
+        `_get_internal_agent_turns` 每页无上限地附加全部子 agent turn。
         """
         from broca.loop_engine.hooks.factory import SUBAGENT_ROLES
 
-        exclude_roles = set(SUBAGENT_ROLES) | {"sub-agent"}
+        exclude_roles = set(SUBAGENT_ROLES)
 
         async with db_manager.get_session() as session:
             rows = (
@@ -687,16 +699,18 @@ class TurnService(BaseService[Turn]):
             result = await session.execute(statement)
             return list(result.scalars().all())
 
-    async def _get_subagent_turns(
+    async def _get_internal_agent_turns(
         self,
         session_id: str,
         subagent_ids: List[str],
         order_by: str,
         execution_id: Optional[str],
     ) -> List[Turn]:
-        """获取 sub-agent 的 turn（加载但不占 limit 配额）。
+        """获取框架内部 agent 的 turn（附加返回但不占 limit 配额）。
 
-        使用 IN 过滤只取 sub-agent 的 turn，不做分页限制。
+        使用 IN 过滤只取内部 agent 的 turn，不做分页限制 —— 这些 agent 数量固定
+        （每个会话最多一个记忆提取 / 技能进化 agent），turn 数很小。
+        用户可见的协作子 agent 不走这里。
         """
         from sqlalchemy import and_ as sa_and
 
@@ -1001,14 +1015,15 @@ class TurnService(BaseService[Turn]):
     ) -> int:
         """统计会话的 turn 总数，支持按 execution_id 过滤。
 
-        默认排除内部子 agent 的 turn（与 get_turns_by_session / get_turn_page 一致）。
+        默认排除框架内部 agent 的 turn（与 get_turns_by_session / get_turn_page 一致）；
+        用户可见的协作子 agent（explorer 等）照常计数。
         """
         filters = {"session_id": session_id, "reverted": False}
         if execution_id:
             filters["execution_id"] = execution_id
 
         if not include_internal_agents:
-            exclude_ids = await self._get_subagent_ids(session_id)
+            exclude_ids = await self._get_internal_agent_ids(session_id)
             if exclude_ids:
                 return await self._count_turns_excluding_agents(
                     session_id, exclude_ids, execution_id

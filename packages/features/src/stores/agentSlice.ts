@@ -26,8 +26,23 @@ export interface FetchAgentsOptions {
   preserveRunning?: boolean
 }
 
-const SUBAGENT_ROLES = new Set(['session_memory_manager', 'persistent_memory_manager'])
-const HIDDEN_NAMES = new Set(['explorer'])
+/**
+ * 内部 agent 角色：记忆提取 / 技能进化这类**框架自己拉起**的 agent，用户既不需要
+ * 跟它们对话，也不该在明细里看到它们的行，因此默认不勾选。
+ *
+ * ⚠️ **不变量：这个集合必须与后端 `SUBAGENT_ROLES`
+ * （`broca/loop_engine/hooks/factory.py`）一致。** 后端按同一份角色集合决定哪些
+ * turn「附加返回但不占分页配额」；两边一旦分叉，就会出现「后端以为它被隐藏、前端
+ * 却把它渲染出来」或反过来的分页失真。
+ *
+ * 这里**只按 role 判定，不按 name 判定**：`explorer` 这类用户可见的协作 agent
+ * （`role="sub-agent"`）必须默认勾选。曾经有一份 `HIDDEN_NAMES = {'explorer'}`
+ * 把 explorer 默认藏起来，结果明细模式的分页被它的行占满、主 agent 的消息被挤到
+ * 好几页之外（首屏空白、点「加载更多」也没反应）——见 `messagesSlice` 的
+ * `MAX_PAGING_PAGES` 注释。要隐藏某个 agent 请让用户在侧边栏取消勾选，
+ * 不要在前端硬编码名字。
+ */
+const INTERNAL_ROLES = new Set(['session_memory_manager', 'skill_evolution', 'persistent_memory_manager'])
 
 export interface AgentSlice {
   sessionId: Ref<string>
@@ -109,7 +124,7 @@ export function createAgentSlice(): AgentSlice {
               : agent.status === 'disconnected'
                 ? 'disconnected'
                 : 'idle'
-        if (options.preserveRunning && status === 'idle' && !SUBAGENT_ROLES.has(agent.role || '')) {
+        if (options.preserveRunning && status === 'idle' && !INTERNAL_ROLES.has(agent.role || '')) {
           if (previous.find((a) => a.agent_id === agent.agent_id)?.status === 'running') status = 'running'
         }
         return { ...agent, status, type: agent.type || 'assistant' } as Agent
@@ -120,9 +135,8 @@ export function createAgentSlice(): AgentSlice {
         const ids = new Set(agents.value.map((a) => a.agent_id))
         visibleAgentIds.value = saved.filter((agentId) => ids.has(agentId))
       } else {
-        visibleAgentIds.value = agents.value
-          .filter((a) => !HIDDEN_NAMES.has(a.name || '') && !SUBAGENT_ROLES.has(a.role || ''))
-          .map((a) => a.agent_id)
+        // 默认全选，只排除框架内部 agent（见 INTERNAL_ROLES）。
+        visibleAgentIds.value = agents.value.filter((a) => !INTERNAL_ROLES.has(a.role || '')).map((a) => a.agent_id)
       }
       const main = agents.value.find((a) => a.role === 'main_agent' || a.role === 'main-agent') ?? agents.value[0]
       currentAgentId.value = main?.agent_id ?? 'main_agent'

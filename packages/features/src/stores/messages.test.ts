@@ -3,6 +3,7 @@
 // updates, JSON-only chunk merging, agent filtering, pagination guards).
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { ref } from 'vue'
 import { providePlatform, resetPlatformForTests } from '@broca/protocol'
 import { createMessagesSlice } from './messagesSlice.ts'
 import { createTestPlatform } from './testPlatform.ts'
@@ -28,12 +29,13 @@ function chunk(messageId: string, content: string, index = 0, reasoning = '') {
   })
 }
 
-function setup(visible: string[] = [], agentsLength = 0) {
+function setup(visible: string[] | (() => string[]) = [], agentsLength = 0) {
   resetPlatformForTests()
   setActivePinia(createPinia())
   const ctx = createTestPlatform()
   providePlatform(ctx)
-  const slice = createMessagesSlice({ visibleAgentIds: () => visible, agentsLength: () => agentsLength })
+  const visibleAgentIds = typeof visible === 'function' ? visible : () => visible
+  const slice = createMessagesSlice({ visibleAgentIds, agentsLength: () => agentsLength })
   return { ctx, slice }
 }
 
@@ -567,5 +569,133 @@ describe('messages slice — detail paging regressions', () => {
       showResult: false,
       showReasoning: false,
     })
+  })
+})
+
+// 明细模式翻页加固：服务端按**原始行**分页，前端却会丢掉「不可渲染的类型」和
+// 「被取消勾选的 agent 的行」两类行。一个长跑的子 agent（explorer）单个 turn 就能落
+// 200~300 行，于是「第 1 页有 50 行、可见行为 0」。
+//
+//   根因：旧实现把「有行被合并进列表」当成进展（`added > 0`）、且一次「加载更多」
+//   最多只翻 3 页 → 首屏空白、点击无反应（用户报过：explorer 运行中时明细模式一条
+//   消息都看不到，点「加载更多」也没有，预期要能看到其他 agent 的消息）。
+//   现在判据改成**可见行**，并且允许一次加载一直往更早翻（上限 MAX_PAGING_PAGES）。
+//
+// 下面用「某个 agent 被取消勾选」构造该场景：`explorer` 曾经被前端按名字默认隐藏
+// （`agentSlice.HIDDEN_NAMES`，已移除），但侧边栏取消勾选任何 agent 都走同一条路径，
+// 所以判据必须与 `filteredMessages` 同源。
+describe('messages slice — paging past rows of a hidden agent', () => {
+  const MAIN = 'main-1'
+  const EXPLORER = 'explorer-1'
+  const agentRow = (id: string, sender: string, timestamp?: string) =>
+    msg({
+      message_id: id,
+      sender_id: sender,
+      agent_id: sender,
+      timestamp,
+      data: { content: JSON.stringify({ content: id }) },
+    })
+  const hiddenRow = (id: string) => agentRow(id, EXPLORER)
+  const mainRow = (id: string, timestamp?: string) => agentRow(id, MAIN, timestamp)
+
+  it('backfills the first screen past pages that only hold hidden-agent rows', async () => {
+    // 两个 agent、只勾了主 agent ⇒ explorer 的行不可见
+    const { ctx, slice } = setup([MAIN], 2)
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce({ total: 400, messages: [hiddenRow('e-0'), hiddenRow('e-1')] } as never)
+    call.mockResolvedValueOnce({ total: 400, messages: [hiddenRow('e-2')] } as never)
+    call.mockResolvedValueOnce({ total: 400, messages: [mainRow('m-0')] } as never)
+
+    await slice.loadHistory('s-1')
+
+    expect(call).toHaveBeenCalledTimes(3)
+    // 第一页之后必须按「向上翻页」推进游标，否则会在 skip=0 上原地打转
+    expect(call).toHaveBeenNthCalledWith(2, 'getSessionMessages', {
+      session_id: 's-1',
+      skip: 50,
+      limit: 50,
+      execution_id: undefined,
+    })
+    expect(call).toHaveBeenNthCalledWith(3, 'getSessionMessages', {
+      session_id: 's-1',
+      skip: 100,
+      limit: 50,
+      execution_id: undefined,
+    })
+    // 明细模式首屏不再是空白：主 agent 的消息被翻出来了
+    expect(slice.filteredMessages.value.map((m) => m.message_id)).toEqual(['m-0'])
+    expect(slice.historySkip.value).toBe(150)
+    expect(slice.hasMoreHistory.value).toBe(true)
+    expect(slice.loading.value).toBe(false)
+  })
+
+  it('walks a single "load more" across hidden pages until a visible row shows up', async () => {
+    const { ctx, slice } = setup([MAIN], 2)
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce({ total: 400, messages: [mainRow('m-2')] } as never)
+    await slice.loadHistory('s-1')
+    expect(call).toHaveBeenCalledTimes(1)
+
+    call.mockResolvedValueOnce({ total: 400, messages: [hiddenRow('e-0')] } as never)
+    call.mockResolvedValueOnce({ total: 400, messages: [hiddenRow('e-1')] } as never)
+    call.mockResolvedValueOnce({ total: 400, messages: [mainRow('m-1')] } as never)
+
+    await slice.loadHistory('s-1', true)
+
+    // 一次点击跨过两页 explorer 的行 —— 旧实现到这里 `added > 0` 就收手，屏幕毫无变化
+    expect(call).toHaveBeenCalledTimes(4)
+    expect(slice.historySkip.value).toBe(200)
+    expect(slice.filteredMessages.value.map((m) => m.message_id)).toEqual(['m-1', 'm-2'])
+    expect(slice.loadingMore.value).toBe(false)
+  })
+
+  it('stops after a bounded number of pages and stays paginatable when everything is hidden', async () => {
+    const { ctx, slice } = setup([MAIN], 2)
+    const hiddenPage = async (_op: string, params: { skip: number }) => ({
+      total: 100_000,
+      messages: [hiddenRow(`e-${params.skip}`)],
+    })
+    const call = vi.spyOn(ctx.apiClient, 'call').mockImplementation(hiddenPage as never)
+
+    await slice.loadHistory('s-1')
+
+    // 有上限（不能无限往下拉），但明显多于旧实现的 3 页
+    expect(call.mock.calls.length).toBeGreaterThan(3)
+    expect(call.mock.calls.length).toBeLessThanOrEqual(20)
+    expect(slice.filteredMessages.value).toHaveLength(0)
+    // 游标照常前进、hasMoreHistory 仍为 true ⇒ 下一次点击能接着往前翻
+    expect(slice.historySkip.value).toBe(call.mock.calls.length * 50)
+    expect(slice.hasMoreHistory.value).toBe(true)
+    expect(slice.loading.value).toBe(false)
+  })
+
+  it('does not keep backfilling when live rows already put content on screen', async () => {
+    const { ctx, slice } = setup([MAIN], 2)
+    // 模式切换时列表里已有主 agent 的实时消息（比服务端这一页都新）
+    slice.addMessage(mainRow('live-1', '2026-01-02T00:00:00.000Z'))
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce({ total: 400, messages: [hiddenRow('e-0')] } as never)
+
+    await slice.loadHistory('s-1', false, undefined, { preserveLive: true })
+
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(slice.filteredMessages.value.map((m) => m.message_id)).toEqual(['live-1'])
+  })
+
+  it('reveals the hidden agent rows once it is checked in the sidebar', async () => {
+    // 侧边栏勾上 explorer 是既有的临时绕过路径，修分页不能把它弄坏
+    const visible = ref([MAIN])
+    const { ctx, slice } = setup(() => visible.value, 2)
+    vi.spyOn(ctx.apiClient, 'call').mockResolvedValueOnce({
+      total: 400,
+      messages: [hiddenRow('e-0'), mainRow('m-0')],
+    } as never)
+
+    await slice.loadHistory('s-1')
+    expect(slice.filteredMessages.value.map((m) => m.message_id)).toEqual(['m-0'])
+
+    visible.value = [MAIN, EXPLORER]
+
+    expect(slice.filteredMessages.value.map((m) => m.message_id)).toEqual(['e-0', 'm-0'])
   })
 })

@@ -56,8 +56,22 @@ function emptyState(): MessageState {
 
 /** Page size requested from `GET /session/{id}/messages` (server default is the same). */
 const PAGE_SIZE = 50
-/** Extra pages a single "Load more" may walk when a page renders nothing at all. */
-const PAGING_ATTEMPTS = 3
+/**
+ * 单次加载最多连翻几页。
+ *
+ * 服务端按**原始行**分页，前端却会丢掉两类行：
+ *   1. 不可渲染的类型（`step_*` / `turn_*` / `permission_*` … 同样落库）；
+ *   2. **被取消勾选的 agent 的行**——侧边栏的 agent 过滤是纯前端的
+ *      （`filteredMessages`），服务端并不知道用户勾了谁。
+ *
+ * 一个长跑的子 agent（explorer）单个 turn 就能落 200~300 行，于是「第 1 页有 50 行、
+ * 可见行为 0」。旧实现把「有行被合并进列表」当成进展（`added > 0`），于是明细模式
+ * 首屏空白、「加载更多」一次只前进一页（旧上限 3 页还不够跨过一个 explorer turn），
+ * 表现就是「点加载更多也没反应」。
+ *
+ * 现在判据改成**可见行**，并允许一次加载一直往更早翻到出现可见行为止。
+ */
+const MAX_PAGING_PAGES = 20
 
 export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
   const ctx = useCtx()
@@ -81,17 +95,36 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     const visible = deps.visibleAgentIds()
     if (!visible.length) return messages.value
     const allSelected = deps.agentsLength() > 0 && visible.length >= deps.agentsLength()
-    return messages.value.filter((m) => {
-      if (m.role === 'user') {
-        if (m.receiver_id) return visible.includes(m.receiver_id)
-        if (m.agent_id) return visible.includes(m.agent_id)
-        return allSelected
-      }
-      if (m.role === 'system' || m.message_type === 'system_message') return true
-      if (m.message_type === 'error' || m.message_type === 'agent_error') return true
-      return Boolean((m.sender_id && visible.includes(m.sender_id)) || (m.agent_id && visible.includes(m.agent_id)))
-    })
+    return messages.value.filter((m) => isMessageVisible(m, visible, allSelected))
   })
+
+  /**
+   * 单条消息在当前 agent 勾选下是否可见。
+   *
+   * 必须与 `filteredMessages` 共用同一份判据：分页循环要按「可见行」判断有没有进展，
+   * 两套判据一旦分叉，就会重新出现「服务端有行、列表空白、加载更多不动」的死角。
+   */
+  function isMessageVisible(message: Message, visible: string[], allSelected: boolean): boolean {
+    if (message.role === 'user') {
+      if (message.receiver_id) return visible.includes(message.receiver_id)
+      if (message.agent_id) return visible.includes(message.agent_id)
+      return allSelected
+    }
+    if (message.role === 'system' || message.message_type === 'system_message') return true
+    if (message.message_type === 'error' || message.message_type === 'agent_error') return true
+    return Boolean(
+      (message.sender_id && visible.includes(message.sender_id)) ||
+      (message.agent_id && visible.includes(message.agent_id)),
+    )
+  }
+
+  /** `visibleAgentIds` 为空表示「不做 agent 过滤」（首屏 agent 列表还没落地时）——与 `filteredMessages` 一致。 */
+  function visibilityFilter(): (message: Message) => boolean {
+    const visible = deps.visibleAgentIds()
+    if (!visible.length) return () => true
+    const allSelected = deps.agentsLength() > 0 && visible.length >= deps.agentsLength()
+    return (message) => isMessageVisible(message, visible, allSelected)
+  }
 
   /** Streaming chunk ordinal (fallback 0) — used to keep re-delivered chunks idempotent. */
   function chunkIndex(message: Message): number {
@@ -280,12 +313,22 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     }
     const generation = loadGeneration
     try {
-      // 一次「加载更多」可能要连翻几页：服务端有行、但全被列表过滤掉（权限请求等
-      // 同样会落库）时不能原地干等下一次点击。每轮都会推进游标，最多补翻 2 页即收敛。
-      for (let attempt = 0; attempt < PAGING_ATTEMPTS; attempt += 1) {
-        const added = await fetchPage({ id, more, executionId, generation, limit: PAGE_SIZE, options })
-        // `added < 0`：会话已切换 / 整页重载已取代本次请求，响应被丢弃，直接收手。
-        if (added < 0 || !more || added > 0 || !hasMoreHistory.value) break
+      // 一次加载可能要连翻几页：服务端有行、但全被列表过滤掉（权限请求 / step 事件 /
+      // 被隐藏的 explorer 行都会落库）时不能原地干等下一次点击。判据是**可见行**——
+      // 「有 50 行被合并」不等于用户看得见任何东西。
+      for (let page = 0; page < MAX_PAGING_PAGES; page += 1) {
+        // 第一页之后一律按「向上翻页」处理：整页重载（首屏 / 撤销后重载）一旦确认
+        // 这一页渲染不出可见行，也要继续往更早的页走，直到翻出可见行为止。
+        const prepending = more || page > 0
+        const result = await fetchPage({ id, more: prepending, executionId, generation, limit: PAGE_SIZE, options })
+        // `null`：会话已切换 / 整页重载已取代本次请求，响应被丢弃，直接收手。
+        if (!result) break
+        // 翻出了新的可见行 ⇒ 有进展。
+        if (result.visibleAdded > 0) break
+        // 首屏/重载：列表里本来就有可见行（例如还没落库的实时消息）⇒ 屏幕不是空的。
+        // 翻页（Load more）不能套用这条，否则「这一页什么也没加」会被误判成收敛。
+        if (!prepending && result.visibleRows > 0) break
+        if (!hasMoreHistory.value) break
       }
     } catch (err) {
       if (generation === loadGeneration && !more) ctx.feedback.error('加载消息历史失败，请刷新页面重试')
@@ -300,7 +343,13 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     }
   }
 
-  /** 取一页消息历史并合并进列表，返回这一页**新增**的行数（`-1` = 响应已过期被丢弃）。 */
+  /**
+   * 取一页消息历史并合并进列表。
+   *
+   * 返回 `null` 表示响应已过期（切会话 / 被整页重载取代）必须丢弃；否则回报这一页的
+   * 进展口径——**可见行**才是用户能感知的进展，`processMessage` 之后的「可渲染行」
+   * 数量不足以判断（被取消勾选的 agent 的行全都可渲染，但一条都不显示）。
+   */
   async function fetchPage(request: {
     id: string
     more: boolean
@@ -308,7 +357,7 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     generation: number
     limit: number
     options: LoadHistoryOptions
-  }): Promise<number> {
+  }): Promise<{ visibleAdded: number; visibleRows: number } | null> {
     const { id, more, executionId, generation, limit, options } = request
     const skip = more ? historySkip.value : 0
     const params = { session_id: id, skip, limit, execution_id: executionId }
@@ -316,7 +365,7 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     // 切会话后迟到的响应不能被合并进来：旧逻辑会把上一个会话的消息灌进新列表，并把
     // `skip` / `total` / `historyLoaded` 覆盖成过期值。撤销后的整页重载同理（在飞的
     // 翻页响应会把刚被撤销的旧行重新插回来）。
-    if (generation !== loadGeneration) return -1
+    if (generation !== loadGeneration) return null
     historyTotal.value = response.total
     const history = response.messages.map((m) => processMessage(m, true)).filter((m): m is Message => m !== null)
     const known = new Set(messages.value.map((m) => m.message_id))
@@ -334,7 +383,15 @@ export function createMessagesSlice(deps: MessagesDeps): MessagesSlice {
     historySkip.value = skip + limit
     historyLoaded.value = true
     hasMoreHistory.value = historySkip.value < historyTotal.value
-    return next.reduce((count, msg) => (known.has(msg.message_id) ? count : count + 1), 0)
+    const isVisible = visibilityFilter()
+    let visibleAdded = 0
+    let visibleRows = 0
+    for (const msg of next) {
+      if (!isVisible(msg)) continue
+      visibleRows += 1
+      if (!known.has(msg.message_id)) visibleAdded += 1
+    }
+    return { visibleAdded, visibleRows }
   }
 
   function resetHistory(): void {

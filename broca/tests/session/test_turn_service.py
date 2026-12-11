@@ -295,20 +295,25 @@ class TestGetBatchInQuery:
         assert messages[0].message_id == "msg_start_0"
 
 
-class TestSubAgentTurnExclusion:
-    """回归测试：role="sub-agent"（如 explorer）的 turn 加载但不占分页配额。
+class TestSubAgentTurnPagination:
+    """`role="sub-agent"`（explorer 等协作子 agent）的 turn 与主 agent 一样正常参与分页。
 
-    背景：前端默认 limit=5，若后端返回的 5 个 turn 全是 explorer 的，
-    前端过滤 explorer 后用户看到空列表。
-    修复：后端 limit 仅约束主 agent turn 的分页，sub-agent turn 额外
-    加载附加在结果中（不计数），前端始终能拿到主 agent turn。
+    背景：后端曾经把 `role="sub-agent"` 也排除在分页配额外（附加返回、不计数），
+    理由是「前端默认隐藏 explorer，否则前端过滤后看到空列表」。前端去掉
+    `HIDDEN_NAMES` 硬编码后这个前提不成立了：继续排除会让 `total` 少算（时间线里
+    真正显示的 turn 比 `total` 多），并且每页都无上限地附加全部子 agent turn。
+
+    现在的不变量：**只有框架内部角色（`SUBAGENT_ROLES`：记忆提取 / 技能进化）走
+    「附加返回但不占配额」**，它们在前端也默认不勾选；用户可见的协作子 agent 与
+    主 agent 同口径分页。
     """
 
     @pytest_asyncio.fixture
-    async def subagent_session(self, services):
-        """创建含 main agent(7 turns) + explorer(5 turns) 的测试 session。
+    async def mixed_session(self, services):
+        """main(7 turns, seq1-7) + explorer(5 turns, seq8-12) + 内部记忆 agent(2 turns, seq13-14)。
 
-        7 个 main turn 确保 limit=5 时会截断（验证配额只计 main turn）。
+        12 条「占配额」的 turn 确保 limit=5 时会截断；explorer 的 seq 最新，
+        于是 desc 分页的第一页会整页都是 explorer —— 正是前端必须能继续翻页的场景。
         """
         from broca.session.service import get_agent_service, get_agent_config_service
 
@@ -318,205 +323,204 @@ class TestSubAgentTurnExclusion:
         config_svc = get_agent_config_service()
 
         session = await session_svc.create(
-            session_id="test_subagent_exclusion_session",
-            title="Sub-agent exclusion test",
+            session_id="test_subagent_pagination_session",
+            title="Sub-agent pagination test",
         )
         session_id = session.session_id
 
-        # 创建 AgentConfig（Agent 的 FK 依赖）
         config = await config_svc.create(
-            config_id="test_subagent_config",
+            config_id="test_subagent_pagination_config",
             session_id=session_id,
             name="test_config",
             config_content='{"role": "agent"}',
         )
 
-        # main agent
         main_agent = await agent_svc.create_agent(
-            agent_id="test_subagent_main_agent",
+            agent_id="test_subagent_pagination_main",
             config_id=config.config_id,
             session_id=session_id,
             name="main",
             role="agent",
         )
-        # explorer sub-agent (role="sub-agent")
         explorer_agent = await agent_svc.create_agent(
-            agent_id="test_subagent_explorer_agent",
+            agent_id="test_subagent_pagination_explorer",
             config_id=config.config_id,
             session_id=session_id,
             name="explorer",
             role="sub-agent",
         )
+        memory_agent = await agent_svc.create_agent(
+            agent_id="test_subagent_pagination_memory",
+            config_id=config.config_id,
+            session_id=session_id,
+            name="session-memory-agent",
+            role="session_memory_manager",
+        )
 
         now = datetime.utcnow()
-        # main agent: 7 个 turn（seq 1-7，seq 5-7 最新，模拟 limit=5 截断）
-        main_turn_ids = []
-        for i in range(7):
-            tid = f"test_subagent_main_turn_{i}"
-            main_turn_ids.append(tid)
-            await turn_svc.create(
-                turn_id=tid,
-                session_id=session_id,
-                agent_id=main_agent.agent_id,
-                turn_description=f"main turn {i}",
-                sequence_number=1 + i,
-                created_at=now - timedelta(minutes=30 - i),
-            )
-        # explorer: 5 个 turn（seq 8-12，最新，模拟 explorer 占满场景）
-        for i in range(5):
-            await turn_svc.create(
-                turn_id=f"test_subagent_explorer_turn_{i}",
-                session_id=session_id,
-                agent_id=explorer_agent.agent_id,
-                turn_description=f"explorer turn {i}",
-                sequence_number=8 + i,
-                created_at=now - timedelta(minutes=2 - i),
-            )
+        turn_ids: list[str] = []
+
+        async def add_turns(prefix: str, agent_id: str, count: int, first_seq: int):
+            for i in range(count):
+                tid = f"test_subagent_pagination_{prefix}_{i}"
+                turn_ids.append(tid)
+                await turn_svc.create(
+                    turn_id=tid,
+                    session_id=session_id,
+                    agent_id=agent_id,
+                    turn_description=f"{prefix} turn {i}",
+                    sequence_number=first_seq + i,
+                    created_at=now - timedelta(minutes=30 - first_seq - i),
+                )
+
+        await add_turns("main", main_agent.agent_id, 7, 1)
+        await add_turns("explorer", explorer_agent.agent_id, 5, 8)
+        await add_turns("memory", memory_agent.agent_id, 2, 13)
 
         yield {
             "session_id": session_id,
             "main_agent_id": main_agent.agent_id,
             "explorer_agent_id": explorer_agent.agent_id,
-            "main_turn_ids": main_turn_ids,
+            "memory_agent_id": memory_agent.agent_id,
+            "main_turn_ids": [t for t in turn_ids if "_main_" in t],
+            "explorer_turn_ids": [t for t in turn_ids if "_explorer_" in t],
+            "memory_turn_ids": [t for t in turn_ids if "_memory_" in t],
             "config_id": config.config_id,
         }
 
-        # cleanup
-        for tid in main_turn_ids:
+        for tid in turn_ids:
             await turn_svc.delete(tid)
-        for i in range(5):
-            await turn_svc.delete(f"test_subagent_explorer_turn_{i}")
-        await agent_svc.delete("test_subagent_main_agent")
-        await agent_svc.delete("test_subagent_explorer_agent")
-        await config_svc.delete("test_subagent_config")
+        for agent_id in (
+            "test_subagent_pagination_main",
+            "test_subagent_pagination_explorer",
+            "test_subagent_pagination_memory",
+        ):
+            await agent_svc.delete(agent_id)
+        await config_svc.delete("test_subagent_pagination_config")
         await session_svc.delete(session_id)
 
     @pytest.mark.asyncio
-    async def test_limit_applies_only_to_main_turns(self, services, subagent_session):
-        """limit=5 只约束 main turn（7个中取5个），explorer turn 额外加载"""
+    async def test_subagent_turns_consume_quota(self, services, mixed_session):
+        """limit 约束「主 agent + 协作子 agent」；内部 agent 的 turn 附加但不计数"""
         turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-        main_agent_id = subagent_session["main_agent_id"]
-        explorer_agent_id = subagent_session["explorer_agent_id"]
+        session_id = mixed_session["session_id"]
 
-        turns = await turn_svc.get_turns_by_session(session_id, limit=5)
-
-        # 分类：main turns 和 explorer turns
-        main_in_result = [t for t in turns if t.agent_id == main_agent_id]
-        explorer_in_result = [t for t in turns if t.agent_id == explorer_agent_id]
-
-        # limit=5 → 恰好 5 个 main turn（7个中的最近5个）
-        assert len(main_in_result) == 5, (
-            f"Expected 5 main turns (limit applies to main only), got {len(main_in_result)}"
+        page = await turn_svc.get_turn_page(
+            session_id, order_by="sequence_number desc", limit=5
         )
-        # explorer turns 全部加载（不占配额）
-        assert len(explorer_in_result) == 5, (
-            f"Expected 5 explorer turns (loaded without counting), got {len(explorer_in_result)}"
-        )
-        # 总计 10
-        assert len(turns) == 10, f"Expected 10 total turns, got {len(turns)}"
 
-    @pytest.mark.asyncio
-    async def test_explorer_turns_loaded_by_default(self, services, subagent_session):
-        """默认模式（include_internal_agents=False）下 explorer turn 仍被加载返回"""
-        turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-        explorer_agent_id = subagent_session["explorer_agent_id"]
-
-        turns = await turn_svc.get_turns_by_session(session_id, limit=5)
-        explorer_turns = [t for t in turns if t.agent_id == explorer_agent_id]
-        assert len(explorer_turns) == 5, "Explorer turns should be loaded even in default mode"
-
-    @pytest.mark.asyncio
-    async def test_include_all_returns_everything(self, services, subagent_session):
-        """include_internal_agents=True 时，所有 turn 统一分页返回"""
-        turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-
-        # 总共 12 个 turn（7 main + 5 explorer），limit=12 全取
-        turns = await turn_svc.get_turns_by_session(session_id, limit=12, include_internal_agents=True)
-        assert len(turns) == 12, f"Expected 12 turns, got {len(turns)}"
-
-    @pytest.mark.asyncio
-    async def test_count_excludes_subagent(self, services, subagent_session):
-        """count_turns_by_session 默认排除 sub-agent turn（不计数）"""
-        turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-
-        # 默认：只计 main agent 的 7 个 turn
-        count = await turn_svc.count_turns_by_session(session_id)
-        assert count == 7, f"Expected count=7, got {count}"
-
-        # include_internal_agents=True：计全部 12 个
-        count_all = await turn_svc.count_turns_by_session(
-            session_id, include_internal_agents=True
-        )
-        assert count_all == 12, f"Expected count=12, got {count_all}"
-
-    # ------------------------------------------------------------------
-    # 分页游标回归（session_14b7783a31cb490b）
-    #
-    # 「sub-agent turn 附加返回但不占 limit 配额」意味着 `len(turns) != limit`。
-    # 前端曾用 `skip + len(response.turns)` 推进游标，于是每个附加行都让游标多前进
-    # 一格 → 每翻一页就整页跳过主 agent 的 turn（真实会话 73 个主 turn 只翻出 15 个，
-    # 用户看到「有些 turn 在前端看不到」）。修复：后端显式给出 `next_skip`。
-    # ------------------------------------------------------------------
-
-    @pytest.mark.asyncio
-    async def test_get_turn_page_reports_consumed_quota_not_row_count(
-        self, services, subagent_session
-    ):
-        """next_skip 只按 main turn 推进，total 与 next_skip 同口径"""
-        turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-
-        page = await turn_svc.get_turn_page(session_id, order_by="sequence_number desc", limit=5)
-
-        # 5 个 main turn（占配额）+ 5 个 explorer turn（附加，不占配额）
-        assert len(page.turns) == 10, f"Expected 10 rows, got {len(page.turns)}"
+        # 占配额的 turn 共 12 条（7 main + 5 explorer），total 必须等于这个数
+        assert page.total == 12, f"Expected total=12 (main+explorer), got {page.total}"
         assert page.consumed == 5, f"Expected consumed=5, got {page.consumed}"
-        assert page.total == 7, f"Expected total=7 (main only), got {page.total}"
-        # 关键断言：游标 = skip + 消耗配额行数，而不是 skip + len(turns)（会得到 10）
+        # 游标 = skip + 消耗配额行数，而不是 skip + len(turns)
         assert page.next_skip == 5, f"Expected next_skip=5, got {page.next_skip}"
+        # 5 条占配额的行 + 2 条附加的内部 agent turn
+        assert len(page.turns) == 7, f"Expected 7 rows (5 quota + 2 attached), got {len(page.turns)}"
+        attached = [t for t in page.turns if t.agent_id == mixed_session["memory_agent_id"]]
+        assert len(attached) == 2, f"Expected 2 attached internal turns, got {len(attached)}"
 
     @pytest.mark.asyncio
-    async def test_paging_with_next_skip_covers_every_main_turn(
-        self, services, subagent_session
-    ):
-        """按 next_skip 连续翻页必须覆盖全部 main turn，且不漏任何一条"""
+    async def test_first_page_can_be_all_subagent_turns(self, services, mixed_session):
+        """explorer 的 turn 最新 ⇒ 第一页整页都是它，但必须照常返回（前端要能渲染）"""
         turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
-        main_agent_id = subagent_session["main_agent_id"]
+        session_id = mixed_session["session_id"]
+        explorer_agent_id = mixed_session["explorer_agent_id"]
 
-        loaded_main: list[str] = []
+        page = await turn_svc.get_turn_page(
+            session_id, order_by="sequence_number desc", limit=5
+        )
+
+        quota_rows = [t for t in page.turns if t.agent_id != mixed_session["memory_agent_id"]]
+        assert len(quota_rows) == 5
+        assert all(t.agent_id == explorer_agent_id for t in quota_rows), (
+            "desc 分页的第一页应当是最新的 5 条 explorer turn"
+        )
+
+    @pytest.mark.asyncio
+    async def test_paging_with_next_skip_covers_every_visible_turn(
+        self, services, mixed_session
+    ):
+        """按 next_skip 连续翻页必须覆盖全部占配额 turn（main + explorer），不漏不重"""
+        turn_svc = services["turn"]
+        session_id = mixed_session["session_id"]
+        memory_agent_id = mixed_session["memory_agent_id"]
+
+        loaded: list[str] = []
         skip = 0
-        for _ in range(20):  # 防御死循环
+        for _ in range(30):  # 防御死循环
             page = await turn_svc.get_turn_page(
                 session_id, order_by="sequence_number desc", skip=skip, limit=3
             )
             assert page.next_skip > skip, "游标必须前进，否则前端「加载更多」会卡死"
-            loaded_main.extend(t.turn_id for t in page.turns if t.agent_id == main_agent_id)
+            loaded.extend(
+                t.turn_id for t in page.turns if t.agent_id != memory_agent_id
+            )
             skip = page.next_skip
             if skip >= page.total:
                 break
 
-        assert sorted(loaded_main) == sorted(subagent_session["main_turn_ids"]), (
-            f"按 next_skip 翻页漏了 main turn："
-            f"loaded={sorted(loaded_main)}, expected={sorted(subagent_session['main_turn_ids'])}"
+        expected = sorted(mixed_session["main_turn_ids"] + mixed_session["explorer_turn_ids"])
+        assert sorted(loaded) == expected, (
+            f"按 next_skip 翻页漏了 turn：loaded={sorted(loaded)}, expected={expected}"
         )
-        assert len(loaded_main) == len(set(loaded_main)), "翻页不应重复返回同一条 main turn"
+        assert len(loaded) == len(set(loaded)), "翻页不应重复返回同一条 turn"
 
     @pytest.mark.asyncio
-    async def test_get_turns_by_session_rows_unchanged(self, services, subagent_session):
-        """get_turns_by_session 仍返回「主 turn + 附加 sub turn」的行集合（行为不变）"""
+    async def test_internal_agents_attached_on_every_page(self, services, mixed_session):
+        """内部 agent 的 turn 每页都附加返回（前端按 turn_id 去重），但不计入 total"""
         turn_svc = services["turn"]
-        session_id = subagent_session["session_id"]
+        session_id = mixed_session["session_id"]
+        memory_agent_id = mixed_session["memory_agent_id"]
+        expected_memory = sorted(mixed_session["memory_turn_ids"])
+
+        for skip in (0, 5, 10):
+            page = await turn_svc.get_turn_page(
+                session_id, order_by="sequence_number desc", skip=skip, limit=3
+            )
+            memory_in_page = sorted(
+                t.turn_id for t in page.turns if t.agent_id == memory_agent_id
+            )
+            assert memory_in_page == expected_memory, (
+                f"skip={skip} 时内部 agent turn 应整体附加：{memory_in_page}"
+            )
+
+    @pytest.mark.asyncio
+    async def test_count_excludes_internal_agents(self, services, mixed_session):
+        """count_turns_by_session 默认只数占配额的 turn（12），内部 agent 不计数"""
+        turn_svc = services["turn"]
+        session_id = mixed_session["session_id"]
+
+        assert await turn_svc.count_turns_by_session(session_id) == 12
+        assert (
+            await turn_svc.count_turns_by_session(session_id, include_internal_agents=True)
+            == 14
+        )
+
+    @pytest.mark.asyncio
+    async def test_include_all_returns_everything(self, services, mixed_session):
+        """include_internal_agents=True 时所有 turn 统一分页，无附加行"""
+        turn_svc = services["turn"]
+        session_id = mixed_session["session_id"]
+
+        page = await turn_svc.get_turn_page(
+            session_id, order_by="sequence_number desc", limit=14, include_internal_agents=True
+        )
+        assert len(page.turns) == 14, f"Expected 14 turns, got {len(page.turns)}"
+        assert page.total == 14
+        assert page.next_skip == 14
+
+    @pytest.mark.asyncio
+    async def test_get_turns_by_session_rows_match_page(self, services, mixed_session):
+        """get_turns_by_session 与 get_turn_page 返回同一行集合（它只是不带游标的包装）"""
+        turn_svc = services["turn"]
+        session_id = mixed_session["session_id"]
 
         rows = await turn_svc.get_turns_by_session(session_id, limit=5)
         page = await turn_svc.get_turn_page(session_id, limit=5)
 
         assert [t.turn_id for t in rows] == [t.turn_id for t in page.turns]
-        assert len(rows) == 10
+        assert len(rows) == 7
+
 
 
 class TestTurnStatsUserMessageAttribution:

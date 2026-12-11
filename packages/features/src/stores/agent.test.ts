@@ -99,9 +99,35 @@ describe('agent slice', () => {
     ])
     expect(agents.currentAgentId.value).toBe('a-main')
     expect(agents.currentAgentName.value).toBe('Main')
-    // Hidden-name agents stay in the list but are not visible by default.
-    expect(agents.visibleAgentIds.value).not.toContain('a-hidden')
+    // 默认全选：协作型子 agent（如 explorer）也必须可见，只有框架内部角色被排除。
+    expect(agents.visibleAgentIds.value).toEqual(['a-main', 'a-code', 'a-sub', 'a-odd', 'a-disc'])
     expect(agents.selectedAgentId.value).toBe('a-main')
+  })
+
+  it('leaves only framework-internal agents unchecked by default', async () => {
+    api(ctx, {
+      getSessionAgents: () => [
+        AGENT_MAIN,
+        { agent_id: 'a-explorer', name: 'explorer', role: 'sub-agent', status: 'idle' },
+        { agent_id: 'a-mem', name: 'session-memory-agent', role: 'session_memory_manager', status: 'idle' },
+        { agent_id: 'a-pmem', name: 'persistent-memory', role: 'persistent_memory_manager', status: 'idle' },
+        { agent_id: 'a-skill', name: 'skill-evolution-agent', role: 'skill_evolution', status: 'idle' },
+      ],
+      getAgentConfig: () => ({ agent_id: 'a-main', config_content: {} }),
+    })
+    const agents = createAgentSlice()
+
+    await agents.fetchAgents('s-1')
+
+    // explorer 是用户可见的协作 agent：曾经被 `HIDDEN_NAMES` 按名字默认藏起来，
+    // 导致明细模式首屏被它的行占满、主 agent 的消息翻不出来。
+    expect(agents.visibleAgentIds.value).toEqual(['a-main', 'a-explorer'])
+    // 框架内部 agent 是实现细节，默认不勾选。这份集合必须与后端 `SUBAGENT_ROLES`
+    // （broca/loop_engine/hooks/factory.py）一致 —— 后端按它决定哪些 turn
+    // 「附加返回但不占分页配额」，两边分叉就会分页失真。
+    expect(agents.visibleAgentIds.value).not.toContain('a-mem')
+    expect(agents.visibleAgentIds.value).not.toContain('a-pmem')
+    expect(agents.visibleAgentIds.value).not.toContain('a-skill')
   })
 
   it('keeps a running status when preserveRunning is set for non-subagents', async () => {

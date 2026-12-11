@@ -282,3 +282,117 @@ describe('turn card ordering — in-progress turns stay last', () => {
     }
   })
 })
+
+// 简洁模式翻页加固：一页只有 `TURN_PAGE_SIZE = 5` 条，而侧边栏的 agent 过滤是纯前端的
+// （`filteredTurnSummaries`）。用户取消勾选某个 agent 后，一页可能整页都是它的 turn，
+// 渲染出来是空的。旧实现把「有 turn 被合并进列表」当成进展（`added > 0`），于是
+// 「加载更多」点一次只前进一页，用户得连点很多次才看得见东西。
+// 现在判据改成**可见 turn**，与 `messagesSlice.MAX_PAGING_PAGES` 同源。
+describe('turns slice — paging past turns of an unchecked agent', () => {
+  const MAIN = 'agent-main'
+  const HIDDEN = 'agent-explorer'
+
+  function makeSlice(visible: () => string[]) {
+    resetPlatformForTests()
+    const ctx = createTestPlatform()
+    providePlatform(ctx)
+    const turns = createTurnsSlice({
+      sessionId: () => 's1',
+      executionId: () => undefined,
+      visibleAgentIds: visible,
+      agentName: (id) => id,
+      defaultAgentId: () => MAIN,
+      historyLoaded: () => false,
+      loadHistory: async () => {},
+    })
+    return { ctx, turns }
+  }
+
+  /** 后端一页：`rows` 是占配额的 turn，`total` / `nextSkip` 与真实 service 同口径。 */
+  function page(rows: Array<[id: string, agent: string, seq: number]>, total: number, nextSkip: number) {
+    return {
+      total,
+      next_skip: nextSkip,
+      turns: rows.map(([id, agent, seq]) => backendTurn({ turn_id: id, agent_id: agent, sequence_number: seq })),
+    }
+  }
+
+  it('keeps paging past a page whose turns all belong to an unchecked agent', async () => {
+    const { ctx, turns } = makeSlice(() => [MAIN])
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce(
+      page(
+        [
+          ['e-0', HIDDEN, 5],
+          ['e-1', HIDDEN, 4],
+        ],
+        100,
+        5,
+      ) as never,
+    )
+    call.mockResolvedValueOnce(page([['m-0', MAIN, 3]], 100, 10) as never)
+
+    await turns.loadTurnHistory('s1')
+
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(call).toHaveBeenNthCalledWith(2, 'getSessionTurns', {
+      session_id: 's1',
+      skip: 5,
+      limit: 5,
+      execution_id: undefined,
+    })
+    expect(turns.filteredTurnSummaries.value.map((t) => t.turnId)).toEqual(['m-0'])
+    expect(turns.hasMoreTurns.value).toBe(true)
+    turns.stopDurationTimer()
+  })
+
+  it('walks a single "load more" across unchecked pages until a visible turn shows up', async () => {
+    const { ctx, turns } = makeSlice(() => [MAIN])
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce(page([['m-1', MAIN, 9]], 100, 5) as never)
+    await turns.loadTurnHistory('s1')
+    expect(call).toHaveBeenCalledTimes(1)
+
+    call.mockResolvedValueOnce(page([['e-0', HIDDEN, 8]], 100, 10) as never)
+    call.mockResolvedValueOnce(page([['e-1', HIDDEN, 7]], 100, 15) as never)
+    call.mockResolvedValueOnce(page([['m-0', MAIN, 6]], 100, 20) as never)
+
+    await turns.loadTurnHistory('s1', true)
+
+    expect(call).toHaveBeenCalledTimes(4)
+    expect(turns.filteredTurnSummaries.value.map((t) => t.turnId)).toEqual(['m-0', 'm-1'])
+    turns.stopDurationTimer()
+  })
+
+  it('stops after a bounded number of pages and stays paginatable when everything is unchecked', async () => {
+    const { ctx, turns } = makeSlice(() => [MAIN])
+    const call = vi
+      .spyOn(ctx.apiClient, 'call')
+      .mockImplementation((async (_op: string, params: { skip: number }) =>
+        page([[`e-${params.skip}`, HIDDEN, 100 - params.skip]], 100_000, params.skip + 5)) as never)
+
+    await turns.loadTurnHistory('s1')
+
+    // 有上限（不能无限往下拉），但明显多于旧实现的 3 页
+    expect(call.mock.calls.length).toBeGreaterThan(3)
+    expect(call.mock.calls.length).toBeLessThanOrEqual(20)
+    expect(turns.filteredTurnSummaries.value).toHaveLength(0)
+    // 游标照常前进、hasMoreTurns 仍为 true ⇒ 下一次点击能接着往前翻
+    expect(turns.hasMoreTurns.value).toBe(true)
+    turns.stopDurationTimer()
+  })
+
+  it('does not keep paging when the timeline already holds a visible turn', async () => {
+    const { ctx, turns } = makeSlice(() => [MAIN])
+    // 实时卡片（还没落库）已经让屏幕不空了
+    turns.handleTurnStart(msg('turn_start', {}, 'live-1'), MAIN)
+    const call = vi.spyOn(ctx.apiClient, 'call')
+    call.mockResolvedValueOnce(page([['e-0', HIDDEN, 5]], 100, 5) as never)
+
+    await turns.loadTurnHistory('s1')
+
+    expect(call).toHaveBeenCalledTimes(1)
+    expect(turns.filteredTurnSummaries.value.map((t) => t.turnId)).toEqual(['live-1'])
+    turns.stopDurationTimer()
+  })
+})

@@ -104,10 +104,23 @@ export interface TurnsSlice {
 /**
  * 简洁模式一页拉多少条 turn。
  *
- * 注意：后端默认模式会在这 `limit` 条之外**附加**内部子 agent 的 turn（不占配额），
- * 所以响应里的 `turns.length` 可能大于本值 —— 翻页游标必须用后端返回的 `next_skip`。
+ * 注意：后端默认模式会在这 `limit` 条之外**附加**框架内部 agent（记忆提取 / 技能
+ * 进化）的 turn（不占配额），所以响应里的 `turns.length` 可能大于本值 —— 翻页游标
+ * 必须用后端返回的 `next_skip`。
  */
 export const TURN_PAGE_SIZE = 5
+
+/**
+ * 单次加载最多连翻几页。
+ *
+ * 一页只有 `TURN_PAGE_SIZE = 5` 条，而侧边栏的 agent 过滤是纯前端的
+ * （`filteredTurnSummaries`）：用户取消勾选某个 agent 后，一页可能整页都是它的
+ * turn，渲染出来是空的。旧实现把「有 turn 被合并进列表」当成进展（`added > 0`），
+ * 于是「加载更多」点一次只前进一页，用户得连点很多次才看得见东西。
+ *
+ * 现在判据改成**可见 turn**，与 `messagesSlice.MAX_PAGING_PAGES` 同源。
+ */
+const MAX_TURN_PAGING_PAGES = 20
 
 /**
  * 「进行中」的唯一判据：卡片上那个状态徽标（`TurnCard.simplifiedStatus`）用的是同一套
@@ -215,8 +228,26 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
 
   const filteredTurnSummaries = computed(() => {
     const visible = deps.visibleAgentIds()
-    return visible.length === 0 ? turnSummaries.value : turnSummaries.value.filter((t) => visible.includes(t.agentId))
+    return visible.length === 0 ? turnSummaries.value : turnSummaries.value.filter((t) => isTurnVisible(t, visible))
   })
+
+  /**
+   * 单张 turn 卡片在当前 agent 勾选下是否可见。
+   *
+   * 必须与 `filteredTurnSummaries` 共用同一份判据：分页循环要按「可见 turn」判断
+   * 有没有进展，两套判据一旦分叉就会重新出现「服务端有 turn、列表空白、加载更多
+   * 点不动」的死角（`messagesSlice` 修过同一个 bug）。
+   */
+  function isTurnVisible(turn: TurnSummary, visible: string[]): boolean {
+    return visible.includes(turn.agentId)
+  }
+
+  /** `visibleAgentIds` 为空表示「不做 agent 过滤」——与 `filteredTurnSummaries` 一致。 */
+  function turnVisibilityFilter(): (turn: TurnSummary) => boolean {
+    const visible = deps.visibleAgentIds()
+    if (!visible.length) return () => true
+    return (turn) => isTurnVisible(turn, visible)
+  }
 
   function clearTurnTrackers(): void {
     lastResponseIds.clear()
@@ -589,12 +620,19 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
       activeTurnIndex.value = -1
     }
     try {
-      // 一次「加载更多」可能要连翻几页：整页都是已撤销 / 已渲染的 turn 时不能停在
-      // 原地干等下一次点击。每轮都会推进游标，所以最多补翻 2 页即收敛。
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const added = await fetchTurnPage(id, executionId)
-        // `added < 0` 表示会话已切换（响应过期），直接收手。
-        if (!more || added < 0 || added > 0 || !hasMoreTurns.value) break
+      // 一次加载可能要连翻几页：整页都是已撤销 / 已渲染 / 被取消勾选的 agent 的 turn 时
+      // 不能停在原地干等下一次点击。判据是**可见 turn**——「有 5 条被合并」不等于用户
+      // 看得见任何东西。每轮都会推进游标，所以最多翻到出现可见 turn 为止。
+      for (let page = 0; page < MAX_TURN_PAGING_PAGES; page += 1) {
+        const result = await fetchTurnPage(id, executionId)
+        // `null` 表示会话已切换（响应过期），直接收手。
+        if (!result) break
+        // 翻出了新的可见 turn ⇒ 有进展。
+        if (result.visibleAdded > 0) break
+        // 首屏：时间线里本来就有可见 turn（例如实时卡片）⇒ 屏幕不是空的。
+        // 翻页（Load more）不能套用这条，否则「这一页什么也没加」会被误判成收敛。
+        if (!more && result.visibleRows > 0) break
+        if (!hasMoreTurns.value) break
       }
       if (!more) {
         const activeIdx = turnSummaries.value.findIndex((t) => t.isActive)
@@ -612,16 +650,21 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
   }
 
   /**
-   * 取一页 turn 历史并合并进时间线，返回这一页**新增**的 turn 数量
-   * （`-1` 表示会话已切换、响应被丢弃）。
+   * 取一页 turn 历史并合并进时间线。
+   *
+   * 返回 `null` 表示会话已切换、响应被丢弃；否则回报这一页的进展口径——**可见 turn**
+   * 才是用户能感知的进展（被取消勾选的 agent 的 turn 一样会被合并进列表）。
    */
-  async function fetchTurnPage(id: string, executionId?: string): Promise<number> {
+  async function fetchTurnPage(
+    id: string,
+    executionId?: string,
+  ): Promise<{ visibleAdded: number; visibleRows: number } | null> {
     const skip = turnHistorySkip.value
     const limit = TURN_PAGE_SIZE
     const params = { session_id: id, skip, limit, execution_id: executionId }
     const response = await ctx.apiClient.call('getSessionTurns', params)
     // 切换会话后迟到的响应不能被合并进来（旧逻辑会把上一个会话的 turn 灌进新列表）。
-    if (deps.sessionId() !== id) return -1
+    if (deps.sessionId() !== id) return null
     const incoming: TurnSummary[] = response.turns
       .filter((t) => !t.is_reverted)
       .map((t) => ({
@@ -678,7 +721,15 @@ export function createTurnsSlice(deps: TurnsDeps): TurnsSlice {
     // 变成死循环点击，这里至少保证每次请求推进一格。
     turnHistorySkip.value = Math.max(nextSkip, skip + (response.turns.length > 0 ? 1 : 0))
     hasMoreTurns.value = turnHistorySkip.value < response.total
-    return incoming.reduce((count, turn) => (known.has(turn.turnId) ? count : count + 1), 0)
+    const isVisible = turnVisibilityFilter()
+    let visibleAdded = 0
+    let visibleRows = 0
+    for (const turn of turnSummaries.value) {
+      if (!isVisible(turn)) continue
+      visibleRows += 1
+      if (!known.has(turn.turnId)) visibleAdded += 1
+    }
+    return { visibleAdded, visibleRows }
   }
 
   /**

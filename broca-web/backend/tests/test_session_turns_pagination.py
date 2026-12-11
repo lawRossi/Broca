@@ -1,10 +1,13 @@
 """`GET /session/{id}/turns` 必须把分页游标（`next_skip`）透传给客户端。
 
 回归（session_14b7783a31cb490b「有些 main-agent 的 turn 在前端看不到」）：
-后端默认把内部子 agent（session-memory / explorer / sub-agent）的 turn **附加**
-在每页结果里但不占 `limit` 配额，于是 `turns.length > limit`。前端旧逻辑用
+后端默认把框架内部 agent（session-memory / skill-evolution）的 turn **附加**在每页
+结果里但不占 `limit` 配额，于是 `turns.length > limit`。前端旧逻辑用
 `skip + turns.length` 推进游标，每个附加行都让游标多前进一格 → 每翻一页就整页
 跳过主 agent 的 turn（真实会话 73 个主 turn 只翻出 15 个）。
+
+注意：用户可见的协作子 agent（`role="sub-agent"`，如 explorer）**不**走附加通道，
+它们与主 agent 同口径分页（见 `TestSubAgentTurnPagination`）。
 
 修复：service 返回 `TurnPage`（turns/total/consumed/next_skip），API 把
 `next_skip` 透传到响应里，客户端按它翻页。本测试锁住这条契约。
@@ -58,10 +61,10 @@ def _patch(monkeypatch, service):
 
 @pytest.mark.asyncio
 async def test_turns_response_exposes_next_skip_not_row_count(monkeypatch):
-    """默认模式下附加的 sub-agent 行不推进游标：next_skip = skip + 消耗配额行数"""
-    # 5 个 main turn + 2 个附加的 sub-agent turn（不占配额）
+    """默认模式下附加的内部 agent 行不推进游标：next_skip = skip + 消耗配额行数"""
+    # 5 个占配额的 turn + 2 个附加的内部 agent turn（不占配额）
     rows = [_FakeTurn(f"turn-main-{i}", 10 - i, "main-agent") for i in range(5)]
-    rows += [_FakeTurn(f"turn-sub-{i}", 100 + i, "sub-agent") for i in range(2)]
+    rows += [_FakeTurn(f"turn-internal-{i}", 100 + i, "session_memory_manager") for i in range(2)]
     page = TurnPage(turns=rows, total=73, consumed=5, next_skip=5)
     service = _FakeTurnService(page, total_main=73)
     _patch(monkeypatch, service)
