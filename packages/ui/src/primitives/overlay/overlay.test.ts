@@ -13,6 +13,53 @@ import UiConfirmHost from './UiConfirmHost.vue'
 import UiToastHost from './UiToastHost.vue'
 import { confirm, confirmRequests } from './confirm.ts'
 import { showToast, toastItems } from './toast.ts'
+import { revealInScrollContainer } from '../viewport.ts'
+
+vi.mock('../viewport.ts', { spy: true })
+
+/** 固定 30ms：`scheduleViewportSync` 走 requestAnimationFrame 才写样式。 */
+const sleep = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+
+/**
+ * 假的 `window.visualViewport`。
+ *
+ * jsdom 没有这个 API，而移动端键盘的真实表现就是「它的高度变小、offsetTop 偏移」，
+ * 只能靠它来复现。`set()` 改属性并派发 `resize`，与浏览器一致。
+ */
+function stubVisualViewport(initial: { height: number; offsetTop?: number; scale?: number }) {
+  const listeners = new Map<string, Set<() => void>>()
+  const state = { height: initial.height, offsetTop: initial.offsetTop ?? 0, scale: initial.scale ?? 1 }
+  const viewport = {
+    get height() {
+      return state.height
+    },
+    get offsetTop() {
+      return state.offsetTop
+    },
+    get scale() {
+      return state.scale
+    },
+    addEventListener(type: string, handler: () => void) {
+      const set = listeners.get(type) ?? new Set()
+      set.add(handler)
+      listeners.set(type, set)
+    },
+    removeEventListener(type: string, handler: () => void) {
+      listeners.get(type)?.delete(handler)
+    },
+  }
+  Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: viewport })
+  return {
+    set(next: { height?: number; offsetTop?: number; scale?: number }) {
+      Object.assign(state, next)
+      for (const handler of listeners.get('resize') ?? []) handler()
+    },
+    restore() {
+      Object.defineProperty(window, 'visualViewport', { configurable: true, writable: true, value: undefined })
+      listeners.clear()
+    },
+  }
+}
 
 describe('UiDialog', () => {
   it('uses a near-fullscreen panel on narrow viewports (fullscreen dialogs keep their contract)', () => {
@@ -97,18 +144,76 @@ describe('UiDialog', () => {
     wrapper.unmount()
   })
 
-  it('fullscreen CSS 走 dvh，且窄屏不给整窗弹窗留贴边 8px', () => {
+  it('fullscreen CSS 走 dvh（并可被实测的 --ui-dialog-vh 覆盖），窄屏不给整窗弹窗留贴边 8px', () => {
     const css = readFileSync(resolve(process.cwd(), 'src/primitives/overlay/UiDialog.vue'), 'utf8')
     const fullscreen = /\.ui-dialog--fullscreen\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
-    expect(fullscreen).toMatch(/height:\s*100dvh/)
-    expect(fullscreen).toMatch(/height:\s*100%;\s*\n\s*height:\s*100dvh;/)
-    expect(fullscreen).toMatch(/max-height:\s*100dvh/)
+    // dvh 兜底 + 实测可视高度覆盖：键盘弹起时 dvh 不变，只有 --ui-dialog-vh 会让
+    // footer 留在键盘上方（回归：移动端键盘一弹，footer 被压到键盘后面）。
+    expect(fullscreen).toMatch(/height:\s*var\(--ui-dialog-vh,\s*100dvh\)/)
+    expect(fullscreen).toMatch(/height:\s*100%;\s*\n\s*height:\s*var\(--ui-dialog-vh,\s*100dvh\);/)
+    expect(fullscreen).toMatch(/max-height:\s*var\(--ui-dialog-vh,\s*100dvh\)/)
     const mobile = /@media \(max-width: 640px\)\s*\{([\s\S]*?)\n\}/.exec(css)?.[1] ?? ''
-    // 8px 贴边留白会把 100dvh 的整窗弹窗顶出屏幕 16px，底部按钮又被裁掉。
+    // 8px 贴边留白会把整窗弹窗顶出屏幕 16px，底部按钮又被裁掉。
     expect(mobile).toMatch(/\.ui-dialog-overlay--fullscreen\s*\{\s*padding:\s*0/)
-    // 非整窗弹窗继续用 dvh 算最大高度。
-    expect(mobile).toMatch(/max-height:\s*calc\(100dvh - 16px\)/)
+    // 非整窗弹窗的 max-height 同样跟随实测可视高度。
+    expect(mobile).toMatch(/max-height:\s*calc\(var\(--ui-dialog-vh,\s*100dvh\) - 16px\)/)
     expect(css).toMatch(/\.ui-overlay\s*\{[^}]*overflow:\s*hidden/)
+  })
+
+  it('键盘弹起：overlay 钉到 visual viewport（footer 留在键盘上方）', async () => {
+    const viewport = stubVisualViewport({ height: 800 })
+    const wrapper = mount(UiDialog, {
+      props: { modelValue: true, title: '创建新会话', fullscreen: true },
+      slots: { default: '<input id="field" />', footer: '<button>创建</button>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    const overlay = () => wrapper.get('.ui-dialog-overlay')
+    expect(overlay().attributes('style')).toContain('height: 800px')
+
+    // 键盘弹起：只剩 420px 可视高度，且被顶下去 24px（iOS 会连带滚动可视视口）。
+    viewport.set({ height: 420, offsetTop: 24 })
+    await sleep(30)
+    const style = overlay().attributes('style') ?? ''
+    expect(style).toContain('height: 420px')
+    expect(style).toContain('top: 24px')
+    expect(style).toContain('--ui-dialog-vh: 420px')
+    wrapper.unmount()
+    viewport.restore()
+  })
+
+  it('键盘弹起：把聚焦控件滚回可视区（iOS 不会替弹窗正文滚动）', async () => {
+    const viewport = stubVisualViewport({ height: 800 })
+    const wrapper = mount(UiDialog, {
+      props: { modelValue: true, title: '创建新会话', fullscreen: true },
+      slots: { default: '<div style="overflow-y: auto"><input id="field" /></div>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    const field = wrapper.get('#field').element as HTMLElement
+    field.focus()
+    vi.mocked(revealInScrollContainer).mockClear()
+
+    viewport.set({ height: 420 })
+    await sleep(30)
+    expect(vi.mocked(revealInScrollContainer).mock.calls.at(-1)?.[0]).toBe(field)
+    wrapper.unmount()
+    viewport.restore()
+  })
+
+  it('双指缩放时不接管高度（弹窗不该跟着缩放一起缩）', async () => {
+    const viewport = stubVisualViewport({ height: 800 })
+    const wrapper = mount(UiDialog, {
+      props: { modelValue: true, title: 'Zoom', fullscreen: true },
+      slots: { default: '<p>body</p>' },
+      attachTo: document.body,
+    })
+    await nextTick()
+    viewport.set({ height: 400, scale: 2 })
+    await sleep(30)
+    expect(wrapper.get('.ui-dialog-overlay').attributes('style') ?? '').not.toContain('height: 400px')
+    wrapper.unmount()
+    viewport.restore()
   })
 
   it('renders a labelled modal and closes on Escape with focus restored', async () => {

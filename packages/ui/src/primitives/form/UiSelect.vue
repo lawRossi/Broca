@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, useSlots, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useSlots, watch } from 'vue'
 import type { OptionData } from './context'
 import { extractOptions, nextId, normalizeOption, useControlState, valueEquals } from './context'
 import type { BrocaSize, BrocaValue, ErrorState } from './context'
-import { isRealHover } from '../hover.ts'
+import { isHoverCapable, isRealHover } from '../hover.ts'
+import { DROPDOWN_MAX_HEIGHT, MIN_USABLE_DROPDOWN, availableSpaceBelow, revealInScrollContainer } from '../viewport.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -35,12 +36,28 @@ const emit = defineEmits<{
 const { disabled: disabledByContext, invalid, required, controlId, describedBy, message } = useControlState(props)
 const slots = useSlots()
 const inputEl = ref<HTMLInputElement | null>(null)
+const rootEl = ref<HTMLElement | null>(null)
+const controlEl = ref<HTMLElement | null>(null)
 const open = ref(false)
 const query = ref('')
 const activeIndex = ref(-1)
 const hovered = ref(false)
 const focused = ref(false)
 const listId = nextId('ui-select-list')
+/** 下拉层实测可用高度（见 `updateDropdownSize`）：被滚动祖先裁掉时压到只剩可见的那截。 */
+const dropdownMaxHeight = ref<number | null>(null)
+
+/**
+ * 触摸端（主指针没有 hover）：点开下拉**不应该**弹软键盘。
+ *
+ * 回归（移动端创建会话弹窗）：点「LLM 提供商」时 `openList()` 会 `focus()` 那个
+ * combobox 输入框（`filterable`），软键盘立刻弹起 —— 用户只是想选一项，却被键盘
+ * 挤掉大半屏，弹窗只剩按钮（截图回归）。触摸端因此改成：
+ *   - combobox 输入框 `readonly`（聚焦也不弹键盘）+ 打开时不再 `focus()`；
+ *   - 要筛选就点列表顶部 sticky 的搜索框，那时候弹键盘才是用户的本意；
+ *   - 收起靠外部 `pointerdown`（触摸端没有 blur 可用）。
+ */
+const touchMode = ref(!isHoverCapable())
 
 const allOptions = computed<OptionData[]>(() => {
   if (props.options?.length) return props.options.map((option, index) => normalizeOption(option, index))
@@ -75,7 +92,8 @@ const hasSelection = computed(() => selectedValues.value.length > 0)
 /** Tags are rendered for `multiple`; the text input then only holds the filter keyword. */
 const tags = computed(() => (props.multiple ? selectedOptions.value : []))
 const inputValue = computed(() => {
-  if (props.filterable && open.value) return query.value
+  // 触摸端的关键字在列表里的搜索框上输入，combobox 本身只显示已选项。
+  if (props.filterable && open.value && !touchMode.value) return query.value
   return props.multiple ? '' : displayText.value
 })
 const inputPlaceholder = computed(() => (props.multiple && hasSelection.value ? '' : (props.placeholder ?? '')))
@@ -105,14 +123,94 @@ function setOpen(value: boolean) {
   if (open.value === value) return
   open.value = value
   emit('visible-change', value)
-  if (!value && !props.reserveKeyword) query.value = ''
+  if (value) {
+    bindDropdownTracking()
+    if (touchMode.value) bindDismiss()
+    void nextTick(updateDropdownSize)
+  } else {
+    if (!props.reserveKeyword) query.value = ''
+    dropdownMaxHeight.value = null
+    unbindDropdownTracking()
+    unbindDismiss()
+    if (touchMode.value) focused.value = false
+  }
 }
 function openList() {
   if (isDisabled.value) return
+  touchMode.value = !isHoverCapable()
   focused.value = true
-  inputEl.value?.focus()
+  // 触摸端不聚焦 combobox：聚焦文本输入框等于主动招来软键盘（回归：点下拉弹键盘）。
+  if (!touchMode.value) inputEl.value?.focus()
   setOpen(true)
 }
+
+/**
+ * 触摸端的「点别处收起」。
+ *
+ * 桌面靠 combobox 的 blur 收列表；触摸端为了不弹键盘根本没有焦点，blur 永远不会来，
+ * 列表就会一直挂在那里。
+ */
+let dismissHandler: ((event: Event) => void) | null = null
+function bindDismiss(): void {
+  if (dismissHandler || typeof document === 'undefined') return
+  dismissHandler = (event: Event) => {
+    const target = event.target
+    if (target instanceof Node && rootEl.value?.contains(target)) return
+    setOpen(false)
+  }
+  document.addEventListener('pointerdown', dismissHandler, true)
+}
+function unbindDismiss(): void {
+  if (!dismissHandler) return
+  document.removeEventListener('pointerdown', dismissHandler, true)
+  dismissHandler = null
+}
+
+let dropdownFrame = 0
+/**
+ * 量一次下拉层的可用高度。
+ *
+ * 下拉层是**绝对定位**（相对控件），会被最近的滚动祖先裁掉 —— 移动端创建会话弹窗
+ * 键盘弹起后正文只剩两百来像素，12 个提供商里有 9 个落在 `.ui-dialog__body` 的裁剪
+ * 区外：列表自己虽然 `overflow-y: auto`，可视高度还是 240px，用户既点不到也滚不到。
+ * 所以打开时（以及滚动/视口变化时）把 `max-height` 压到「控件下方到裁剪边界」的实际
+ * 空间，并把控件先滚进可视区，列表就能完整展开。
+ */
+function updateDropdownSize(): void {
+  if (!open.value) return
+  revealInScrollContainer(controlEl.value)
+  let space = availableSpaceBelow(controlEl.value, { max: DROPDOWN_MAX_HEIGHT })
+  // 下方放不下一张能用的列表（移动端弹窗正文只有两百来像素时很常见）：把控件顶到
+  // 滚动容器上沿，给下拉层腾空间，再量一次。
+  if (space < MIN_USABLE_DROPDOWN) {
+    revealInScrollContainer(controlEl.value, { align: 'start' })
+    space = availableSpaceBelow(controlEl.value, { max: DROPDOWN_MAX_HEIGHT })
+  }
+  dropdownMaxHeight.value = space
+}
+function scheduleDropdownSize(): void {
+  if (typeof window === 'undefined') return
+  cancelAnimationFrame(dropdownFrame)
+  dropdownFrame = requestAnimationFrame(updateDropdownSize)
+}
+function bindDropdownTracking(): void {
+  if (typeof window === 'undefined') return
+  window.addEventListener('resize', scheduleDropdownSize)
+  window.addEventListener('scroll', scheduleDropdownSize, true)
+  window.visualViewport?.addEventListener('resize', scheduleDropdownSize)
+}
+function unbindDropdownTracking(): void {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('resize', scheduleDropdownSize)
+  window.removeEventListener('scroll', scheduleDropdownSize, true)
+  window.visualViewport?.removeEventListener('resize', scheduleDropdownSize)
+  cancelAnimationFrame(dropdownFrame)
+}
+
+onBeforeUnmount(() => {
+  unbindDismiss()
+  unbindDropdownTracking()
+})
 function onInput(event: Event) {
   if (isDisabled.value || !props.filterable) return
   query.value = (event.target as HTMLInputElement).value
@@ -125,6 +223,9 @@ function onFocus() {
   setOpen(true)
 }
 function onBlur() {
+  // 触摸端列表开着时不要跟着 blur 收起：用户点列表顶部的搜索框会让 combobox 先 blur，
+  // 一收列表手指就落空了（收起交给「点别处」的 pointerdown）。
+  if (touchMode.value && open.value) return
   focused.value = false
   setOpen(false)
   activeIndex.value = -1
@@ -227,8 +328,13 @@ defineExpose({ focus })
 </script>
 
 <template>
-  <div class="ui-select" :class="classes" :aria-busy="loading ? 'true' : undefined">
-    <div class="ui-select__control" @mouseenter="hovered = isRealHover($event)" @mouseleave="hovered = false">
+  <div ref="rootEl" class="ui-select" :class="classes" :aria-busy="loading ? 'true' : undefined">
+    <div
+      ref="controlEl"
+      class="ui-select__control"
+      @mouseenter="hovered = isRealHover($event)"
+      @mouseleave="hovered = false"
+    >
       <div class="ui-select__values" @click="openList">
         <span v-for="tag in tags" :key="String(tag.value)" class="ui-select__tag">
           <span class="ui-select__tag-label">{{ tag.label }}</span>
@@ -250,7 +356,7 @@ defineExpose({ focus })
           role="combobox"
           type="text"
           autocomplete="off"
-          :readonly="!filterable"
+          :readonly="!filterable || touchMode"
           :value="inputValue"
           :placeholder="inputPlaceholder"
           :disabled="isDisabled"
@@ -298,8 +404,27 @@ defineExpose({ focus })
       class="ui-select__dropdown"
       role="listbox"
       :aria-multiselectable="multiple ? 'true' : undefined"
+      :style="dropdownMaxHeight === null ? undefined : { maxHeight: `${dropdownMaxHeight}px` }"
       @click.stop.prevent
     >
+      <!--
+        触摸端的筛选入口：combobox 在触摸端是 readonly（点开不弹键盘），关键字只能
+        在这里输入。sticky 保证列表滚动时搜索框还在。不聚焦、不弹键盘 —— 用户主动点
+        进来才弹。
+      -->
+      <li v-if="touchMode && filterable" class="ui-select__search-item" role="presentation">
+        <input
+          class="ui-select__search"
+          type="search"
+          inputmode="search"
+          autocomplete="off"
+          placeholder="搜索..."
+          aria-label="搜索选项"
+          :value="query"
+          @input="onInput"
+          @keydown="onKeydown"
+        />
+      </li>
       <li
         v-for="(option, index) in filteredOptions"
         :id="`${listId}-option-${index}`"
@@ -461,6 +586,26 @@ defineExpose({ focus })
   border-radius: var(--broca-radius-md);
   background: var(--broca-color-surface);
   box-shadow: var(--broca-shadow-md);
+}
+/* 触摸端的搜索行：贴在列表顶部，列表滚动时不跟着滚走。 */
+.ui-select__search-item {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 0 0 var(--broca-space-1);
+  background: var(--broca-color-surface);
+}
+.ui-select__search {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: var(--broca-touch-min);
+  padding: 0 var(--broca-space-2);
+  border: 1px solid var(--broca-color-border);
+  border-radius: var(--broca-radius-sm);
+  background: var(--broca-color-surface-raised);
+  color: var(--broca-color-fg);
+  /* iOS 上 < 16px 的输入框聚焦会放大页面。 */
+  font-size: max(16px, var(--broca-text-sm));
 }
 .ui-select__option {
   display: flex;

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { focusFirst, trapTab } from './focus.ts'
+import { revealInScrollContainer, visualViewportOf } from '../viewport.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -44,6 +45,83 @@ const emit = defineEmits<{
 const panel = ref<HTMLElement | null>(null)
 let previousFocus: HTMLElement | null = null
 
+/**
+ * 可视区域（键盘弹起后会变矮、并带 `offsetTop` 偏移）。
+ *
+ * 回归（移动端创建会话弹窗）：键盘弹起后 `100dvh` 不会跟着缩（`dvh` 只跟随地址栏），
+ * 于是整窗弹窗比可见区域更高：footer 的「取消 / 创建」被键盘压住点不到，正文又刚好
+ * 没溢出到能滚动；iOS 更糟 —— 布局视口根本不变。这里把 overlay 钉在 visual viewport
+ * 上，弹窗高度用 `--ui-dialog-vh` 跟随，任何宿主下都刚好落在键盘上方。
+ */
+const viewport = ref<{ top: number; height: number } | null>(null)
+let viewportFrame = 0
+let revealTimers: number[] = []
+
+const overlayStyle = computed<Record<string, string>>(() => {
+  const style: Record<string, string> = {}
+  const box = viewport.value
+  if (!box) return style
+  style.top = `${box.top}px`
+  style.height = `${box.height}px`
+  style.bottom = 'auto'
+  // CSS 里 `.ui-dialog--fullscreen` / 窄屏 `max-height` 都用这个变量量高度。
+  style['--ui-dialog-vh'] = `${box.height}px`
+  return style
+})
+
+function isFormControl(element: HTMLElement): boolean {
+  return element.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(element.tagName)
+}
+
+/**
+ * 键盘弹起后把聚焦控件滚回可视区。
+ *
+ * 键盘展开时浏览器**不一定**会替弹窗正文（`overflow-y: auto`）滚动：Chrome 会，
+ * iOS Safari 常常不会 —— 用户点的是「描述」，看到的是顶上的会话类型，敲的字全在
+ * 折叠区外面（回归：移动端点描述/提供商后弹窗只剩按钮，看不到自己在输入什么）。
+ */
+function revealFocusedControl(): void {
+  const active = document.activeElement
+  if (!(active instanceof HTMLElement) || !isFormControl(active)) return
+  if (!panel.value?.contains(active)) return
+  revealInScrollContainer(active)
+}
+
+function syncViewport(): void {
+  const box = visualViewportOf()
+  viewport.value = box ? { top: Math.round(box.offsetTop), height: Math.round(box.height) } : null
+}
+
+/** 视口变化把 `resize` / `scroll` 打成一帧一次：键盘动画期间这两个事件非常密集。 */
+function scheduleViewportSync(): void {
+  if (typeof window === 'undefined') return
+  cancelAnimationFrame(viewportFrame)
+  viewportFrame = requestAnimationFrame(() => {
+    syncViewport()
+    // 键盘是动画展开的：第一帧量到的还是旧高度，补几拍再滚。
+    for (const timer of revealTimers) window.clearTimeout(timer)
+    revealTimers = [0, 120, 280, 520].map((delay) => window.setTimeout(revealFocusedControl, delay))
+  })
+}
+
+function bindViewport(): void {
+  if (typeof window === 'undefined') return
+  window.visualViewport?.addEventListener('resize', scheduleViewportSync)
+  window.visualViewport?.addEventListener('scroll', scheduleViewportSync)
+  window.addEventListener('resize', scheduleViewportSync)
+  syncViewport()
+}
+
+function unbindViewport(): void {
+  if (typeof window === 'undefined') return
+  window.visualViewport?.removeEventListener('resize', scheduleViewportSync)
+  window.visualViewport?.removeEventListener('scroll', scheduleViewportSync)
+  window.removeEventListener('resize', scheduleViewportSync)
+  cancelAnimationFrame(viewportFrame)
+  for (const timer of revealTimers) window.clearTimeout(timer)
+  revealTimers = []
+}
+
 /** Drag offset (px) from the centred/anchored position; reset whenever the dialog closes. */
 const offset = ref({ x: 0, y: 0 })
 let dragging = false
@@ -58,16 +136,16 @@ const panelStyle = computed(() => {
     style.transform = `translate(${offset.value.x}px, ${offset.value.y}px)`
   }
   if (props.fullscreen) {
-    // 高度/最大高度交给 CSS（`.ui-dialog--fullscreen` 用 `100%` + `100dvh`）：内联
-    // `100vh` 会盖掉动态视口高度，移动端地址栏存在时整窗弹窗比可见区域高一截，
-    // footer 的按钮被推到屏幕外（既看不到，也没溢出到能滚动）。
+    // 高度/最大高度交给 CSS（`.ui-dialog--fullscreen` 用 `100%` + `100dvh` / 实测的
+    // `--ui-dialog-vh`）：内联 `100vh` 会盖掉动态视口高度，移动端地址栏存在时整窗
+    // 弹窗比可见区域高一截，footer 的按钮被推到屏幕外（既看不到，也没溢出到能滚动）。
     style.top = '0'
   } else if (props.alignCenter) {
     style.top = 'auto'
-    style.maxHeight = 'calc(100vh - 2 * var(--broca-space-8))'
+    style.maxHeight = 'calc(var(--ui-dialog-vh, 100vh) - 2 * var(--broca-space-8))'
   } else {
     style.top = props.top
-    style.maxHeight = `calc(100vh - ${props.top} - 16px)`
+    style.maxHeight = `calc(var(--ui-dialog-vh, 100vh) - ${props.top} - 16px)`
   }
   return style
 })
@@ -77,11 +155,14 @@ watch(
   async (open) => {
     if (open) {
       previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      bindViewport()
       await nextTick()
       if (panel.value) focusFirst(panel.value)
     } else {
       offset.value = { x: 0, y: 0 }
       stopDrag()
+      unbindViewport()
+      viewport.value = null
       if (previousFocus) {
         previousFocus.focus()
         previousFocus = null
@@ -93,6 +174,7 @@ watch(
 
 onBeforeUnmount(() => {
   stopDrag()
+  unbindViewport()
   previousFocus?.focus()
   previousFocus = null
 })
@@ -155,6 +237,7 @@ function onBackdrop(): void {
       'ui-dialog-overlay--center': alignCenter,
       'ui-dialog-overlay--fullscreen': fullscreen,
     }"
+    :style="overlayStyle"
     @mousedown.self="onBackdrop"
     @keydown="onKeydown"
   >
@@ -220,11 +303,13 @@ function onBackdrop(): void {
    * 的 `100vh` 比当前可见区域高一截（地址栏 + 工具栏），整窗弹窗会被撑出屏幕，
    * footer 里的「创建」按钮随之落到屏幕外 —— 用户既看不到按钮，正文也没溢出到
    * 可以滚动（回归：移动端创建会话弹窗看不到创建按钮、也滚不动）。
-   * `100dvh` 跟随地址栏收放；不支持的宿主回退 `100%`（= overlay 的包含块）。 */
+   * `100dvh` 跟随地址栏收放；不支持的宿主回退 `100%`（= overlay 的包含块）。
+   * `--ui-dialog-vh` 是组件实测的 visual viewport 高度（见 `UiDialog.vue`）：键盘
+   * 弹起时 `dvh` 不会变，只有它能让 footer 留在键盘上方。 */
   height: 100%;
-  height: 100dvh;
+  height: var(--ui-dialog-vh, 100dvh);
   max-height: 100%;
-  max-height: 100dvh;
+  max-height: var(--ui-dialog-vh, 100dvh);
   border-radius: 0;
 }
 .ui-dialog__header {
@@ -298,8 +383,9 @@ function onBackdrop(): void {
     width: calc(100vw - 16px) !important;
     max-width: calc(100vw - 16px);
     top: 0 !important;
+    /* 高度同样以实测可视视口为准：键盘弹起时 `dvh` 不变，弹窗会被键盘压掉一截。 */
     max-height: calc(100vh - 16px) !important;
-    max-height: calc(100dvh - 16px) !important;
+    max-height: calc(var(--ui-dialog-vh, 100dvh) - 16px) !important;
   }
   .ui-dialog__header {
     gap: 8px;

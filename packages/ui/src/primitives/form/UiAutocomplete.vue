@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { nextId, useControlState, valueEquals } from './context'
 import type { AutocompleteItem, BrocaSize, BrocaValue, ErrorState } from './context'
 import { isRealHover } from '../hover.ts'
+import { DROPDOWN_MAX_HEIGHT, MIN_USABLE_DROPDOWN, availableSpaceBelow, revealInScrollContainer } from '../viewport.ts'
 
 const props = withDefaults(
   defineProps<{
@@ -32,11 +33,14 @@ const emit = defineEmits<{
 
 const { disabled, invalid, required, controlId, describedBy, message } = useControlState(props)
 const inputEl = ref<HTMLInputElement | null>(null)
+const controlEl = ref<HTMLElement | null>(null)
 const open = ref(false)
 const activeIndex = ref(-1)
 const hovered = ref(false)
 const focused = ref(false)
 const listId = nextId('ui-autocomplete-list')
+/** 建议层实测可用高度：被滚动祖先裁掉时压到只剩可见的那截（见 `updateDropdownSize`）。 */
+const dropdownMaxHeight = ref<number | null>(null)
 
 interface NormalizedSuggestion {
   label: string
@@ -82,9 +86,59 @@ watch(
 )
 
 function setOpen(value: boolean) {
-  open.value = value
+  if (open.value !== value) {
+    open.value = value
+    if (value) {
+      bindDropdownTracking()
+      void nextTick(updateDropdownSize)
+    } else {
+      dropdownMaxHeight.value = null
+      unbindDropdownTracking()
+    }
+  }
+  // 历史上 `setOpen(false)` 即使已经收起也会复位高亮项（Escape / blur 后残留的
+  // `aria-activedescendant`），保持这个语义。
   if (!value) activeIndex.value = -1
 }
+
+let dropdownFrame = 0
+/**
+ * 建议层是绝对定位的，会被最近的滚动祖先裁掉 —— 移动端弹窗（键盘弹起后正文只有
+ * 两百来像素）里，工作目录建议有一半落在 `.ui-dialog__body` 的裁剪区外。
+ * 打开时把 `max-height` 压到实际剩余空间，并把输入框先滚进可视区。
+ */
+function updateDropdownSize(): void {
+  if (!open.value) return
+  revealInScrollContainer(controlEl.value)
+  let space = availableSpaceBelow(controlEl.value, { max: DROPDOWN_MAX_HEIGHT })
+  // 下方放不下一张能用的列表（移动端弹窗正文只有两百来像素时很常见）：把控件顶到
+  // 滚动容器上沿，给下拉层腾空间，再量一次。
+  if (space < MIN_USABLE_DROPDOWN) {
+    revealInScrollContainer(controlEl.value, { align: 'start' })
+    space = availableSpaceBelow(controlEl.value, { max: DROPDOWN_MAX_HEIGHT })
+  }
+  dropdownMaxHeight.value = space
+}
+function scheduleDropdownSize(): void {
+  if (typeof window === 'undefined') return
+  cancelAnimationFrame(dropdownFrame)
+  dropdownFrame = requestAnimationFrame(updateDropdownSize)
+}
+function bindDropdownTracking(): void {
+  if (typeof window === 'undefined') return
+  window.addEventListener('resize', scheduleDropdownSize)
+  window.addEventListener('scroll', scheduleDropdownSize, true)
+  window.visualViewport?.addEventListener('resize', scheduleDropdownSize)
+}
+function unbindDropdownTracking(): void {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('resize', scheduleDropdownSize)
+  window.removeEventListener('scroll', scheduleDropdownSize, true)
+  window.visualViewport?.removeEventListener('resize', scheduleDropdownSize)
+  cancelAnimationFrame(dropdownFrame)
+}
+
+onBeforeUnmount(unbindDropdownTracking)
 function onInput(event: Event) {
   const value = (event.target as HTMLInputElement).value
   emit('update:modelValue', value)
@@ -165,7 +219,7 @@ defineExpose({ focus })
     @mouseenter="hovered = isRealHover($event)"
     @mouseleave="hovered = false"
   >
-    <div class="ui-autocomplete__control">
+    <div ref="controlEl" class="ui-autocomplete__control">
       <input
         :id="controlId"
         ref="inputEl"
@@ -201,7 +255,13 @@ defineExpose({ focus })
         ×
       </button>
     </div>
-    <ul v-if="open && filtered.length" :id="listId" class="ui-autocomplete__dropdown" role="listbox">
+    <ul
+      v-if="open && filtered.length"
+      :id="listId"
+      class="ui-autocomplete__dropdown"
+      role="listbox"
+      :style="dropdownMaxHeight === null ? undefined : { maxHeight: `${dropdownMaxHeight}px` }"
+    >
       <li
         v-for="(item, index) in filtered"
         :id="`${listId}-option-${index}`"
