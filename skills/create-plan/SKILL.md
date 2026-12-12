@@ -1,7 +1,7 @@
 ---
 name: create-plan
 version: "3.0.0"
-description: "Turn a user goal into a coarse-grained, verifiable plan document. Use this skill for any complicate multi-step engineering work."
+description: "Turn a user goal into a coarse-grained, verifiable plan document. You must use this skill for any complicate multi-step engineering work."
 ---
 
 # Create Plan

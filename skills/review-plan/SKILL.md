@@ -13,9 +13,9 @@ is anything it mentions still unowned?
 
 - **I own the only decision of**: **whether the plan delivers** — does executing it make the user's
   problem disappear, and is anything it mentions unowned.
-- **My input**: a `create-plan` **v3** plan document (IC-1) + read-only repository exploration.
-- **My output**: a review report (IC-2) — verdict + three handoff lists (**① missing entities
-  ② unguarded failure modes ③ verification points still to be added**) + per-dimension findings.
+- **My input**: a `create-plan` plan document + read-only repository exploration.
+- **My output**: a review report — verdict + two handoff lists (**① missing entities
+  ② unguarded failure modes + per-dimension findings.
 - **I do NOT**: change the plan or supply an implementation; demand verification commands from the
   plan; create tasks; judge DAG quality, parallel groups or critical path (the landing layer's job).
 - **Standards I reference (not redefine)**: the `G#` contract and AC shape (`create-plan`), the
@@ -33,7 +33,7 @@ project edits, no state changes. Your sole output is a review report.
 
 ### 1. Pre-execution review
 
-`create-plan → plans/*.md (IC-1) → review-plan (you are here) → create-tasks → execute-tasks`, with
+`create-plan → plans/*.md → review-plan (you are here) → create-tasks → execute-tasks`, with
 handoff lists ①② going back up. Catching a problem here saves an execution cycle. Look hard, not fast.
 
 ### 2. Two methods, then seven dimensions
@@ -51,18 +51,6 @@ The **methods** are mechanical procedures — run them before forming any opinio
 reports layout problems and misses "a whole block has no owner". Three findings means the enumeration
 never ran.
 
-**Old 10 dimensions → new 7 (zero omissions).** Each old dimension has exactly one home:
-
-| Old | New | Note |
-|---|---|---|
-| 0a goal observable + count ceiling · 0b AC shape | `D1` | `G#` standard is `create-plan`'s — judge, don't restate |
-| 0c `G#` ↔ AC coverage · 0d end-to-end task | `D2` | no matrix in the plan; re-derive from `→ G#` |
-| 0e green-but-unmet red team · 0f risk-coverage audit | **M1** → `D4` | |
-| 0g phase-AC independence · 1 completeness · 2 clarity · 5 cohesion · 7 proportionality | `D5` | DAG/parallel items **deleted**; one sentence: is the dependency intent realisable downstream |
-| 3 AC quality | `D1` + Step 2 row 4 | the "command / baseline present?" check is **deleted** — v3 plans carry none |
-| 4 feasibility · 6 risk identification | `D6` | |
-| 8 internal consistency · multi-file 6 checks | `D7` | |
-| 9 coverage closure | **M2** → `D3` | the closure table lives in **your report**, not the plan |
 
 ### 3. Constructive, actionable feedback
 
@@ -81,6 +69,25 @@ without evidence is a guess.
   `path:line` references and **all** quantitative claims. **Never trust the author's
   self-assessment** (including their closure claims): on Round 2 re-verify every previous finding and
   look for contradictions the revision introduced.
+- **A cited range is read in full, or it is not read.** Writing `path:553-646 ✓` after reading 13 lines
+  of it is a false claim of verification, and the defect you most need is usually the line you skipped.
+  Report the exact sub-range you actually read (`:553-560`) or mark the rest `⚠️ Unverified`.
+
+### 5. The plan's claims are not evidence — verify the claim, not the sentence
+
+The most dangerous sentences in a plan are the ones that **stop you doubting**. Each claim type has one
+cheap mechanical check; skipping it turns the author's blind spot into yours.
+
+| The plan claims | Do not read it — **run** it | If it fails |
+|---|---|---|
+| 「门禁测试扫 X」/ "a lint / test / scan gates this" | Apply the **predicate itself** to the real artifact and count what it cannot see (e.g. the gate regex catches hex literals, while the file hides 7 non-literal declarations of the same variable) | **Critical** — a gate that reports green over a real defect is worse than no gate |
+| 「`path:line` 已核对」 | Read the whole range (see above) | `⚠️ Unverified` until read |
+| 「与 X 一致」/ "aligned with X — X does *not* support Y" | Open X yourself. The plan's **materials list is the author's blind spot, not the reference set** — enumerate X's surfaces independently | **Critical** if X actually has the behaviour being written off |
+| 「无未覆盖项 / 缺陷已修 / 全部规则可机械检查」 | Recompute the closure table from scratch | **Major** — a distorted self-certification is worse than a plain miss, because it suppresses the reader's doubt |
+
+**Severity consequence**: a claim contradicted by reality is never Minor. A silently omitted
+requirement leaves a hole the executor might still notice; **certifying it as handled removes that
+chance.**
 
 ## Workflow
 
@@ -103,22 +110,7 @@ a form to fill: 概述 (goal in the user's words, background, constraints, non-g
 - **Declare your read inventory** at the top of the report (files + line counts). An undeclared skip is
   indistinguishable from an oversight.
 
-### Step 2: Mandatory Verification Runs
-
-Do this **before** forming opinions.
-
-| # | Verify | How | Record |
-|:-:|---|---|---|
-| 1 | **All** quantitative claims ("N places", field / component counts, line counts) | `wc -l` / `grep -c` | mismatch → Major |
-| 2 | ≥15 `path:line` references across every phase | open, locate | missing / wrong → Major |
-| 3 | Referenced materials, APIs, endpoints, versions | read / `grep` | absent → Critical (`D6`) |
-| 4 | **Reachability of the verification points you will propose** (the module / test file / screen named in handoff list ③) | `ls` / `grep -n` / `pytest --collect-only -q` | not reachable → say so instead of proposing it |
-| 5 | The plan's own "execution log" / spike references exist | `grep -n "## 执行记录"` | absent → Major (unverifiable location) |
-
-> Every Critical / Major needs an **Evidence** cell with real output from one of these rows. A finding
-> you cannot back is downgraded to `⚠️ Unverified`.
-
-### Step 3: M1 — Failure-Mode Recomputation (method #1)
+### Step 2: M1 — Failure-Mode Recomputation (method #1)
 
 **In**: the goal contract. **Out**: handoff list ② + `D4`.
 
@@ -151,7 +143,7 @@ suite") — "looks fine" is not accepted.
 | The declared scope only partly covered · no guard for reload / undo / in-flight state · no regression guard for touched existing interactions | Major |
 | No guard for upstream-down / empty list / first use | Minor–Major |
 
-### Step 4: M2 — Delivery-Closure Enumeration (method #2)
+### Step 3: M2 — Delivery-Closure Enumeration (method #2)
 
 **In**: the whole plan. **Out**: handoff list ① + `D3`.
 
@@ -163,7 +155,7 @@ suite") — "looks fine" is not accepted.
 | 2 | **Every clause** of every `G#` | "CSV / XLSX / PDF" = 3 entities; "list + start/stop + error report" = 3 behaviours | Critical |
 | 3 | "defect / inconsistent / must also fix / differs from X" in background, constraints, materials | each defect = one entity, and does the task **really fix it fully** (half-fixed passes a half-AC) | Critical |
 | 4 | **Every step** of the end-to-end script | carried by some `G#` AC | Major |
-| 5 | The reference implementation in the materials | "align with X" → X's fields / panels / interactions / empty and error states, item by item | Critical (user-visible) / Minor (internal) |
+| 5 | The reference implementation in the materials | "align with X" → X's fields / **panels** / interactions / empty and error states, **item by item**. The reference set is defined by the **goal's wording**, not by the plan's materials list: enumerate X's own top-level surfaces (settings tabs, dialogs, input affordances) and diff them against what the plan cites — a surface the plan never cites is a **candidate omission**, not an out-of-scope area | Critical (user-visible) / Minor (internal) |
 | 6 | Every non-goal | reason? inheritance note? a real user demand written off? | Minor (Critical if it is the user's own) |
 | 7 | **Every** coding rule / convention | a gate, or explicitly "checked by hand" | Major |
 | 8 | The destination of every 风险与失效模式 row | is a task carrying it? | Minor (Major for high impact) |
@@ -183,7 +175,7 @@ enters the Issue Summary at that severity.
 "all 7 rules are grep-checkable"), spot-check each claim. A distorted claim is **Major** — worse than
 a plain miss, because it stops the reader doubting.
 
-### Step 5: The Seven Dimensions
+### Step 4: The Seven Dimensions
 
 Report each issue in exactly **one** dimension — no double counting.
 
@@ -194,6 +186,8 @@ The goal contract is checkable and each AC is a *decidable* observation.
 | Check | Severity |
 |---|---|
 | The goal merely restates the user's words → nothing downstream can verify it | Critical |
+| **A demand clause in the user's own words has no `G#`** — it survives only inside a cleanup / enabling task's ACs (e.g. 「模块化组件化更好、更符合编码规范」→ "the largest file shrinks noticeably") | Critical |
+| That clause's only AC passes **before the work starts** (`grep` shows 0 violations today), so it can at best catch a future regression and never certifies this delivery | Critical when it is the clause's only guard |
 | A plan whose **entire** AC set is implementation-shaped (however precise) | Critical |
 | `G#` described with adjectives instead of observable results · an AC needing judgement ("works", "reasonable") · `G#` count approaching the task count (a paraphrase of the task list) | Major |
 | Vague scope, no non-goals · mergeable `G#`s (different sides of one flow) → suggest merging, then re-check coverage | Minor |
@@ -218,6 +212,19 @@ Does every goal behaviour have a guard, and is there an end-to-end proof?
   traces to a `G#`** — otherwise it is an orphan. *Re-derive the mapping from the ACs' `→ G#`
   annotations* (no matrix in the plan), then run the **inversion**: per `G#`, name the AC that would go
   red if that behaviour broke. Cannot name one → **Critical**.
+- **The join: demand clause → `G#` → red-able AC.** Inversion alone only covers the `G#`s that already
+  exist, so a demand with no `G#` is never tested — and it usually hides behind a task that "cleans up"
+  that area, which makes the coverage table look full. Build the three columns from the user's own
+  words: every clause → the `G#` carrying it → the AC that goes red. An empty middle column →
+  **Critical**.
+- **An AC annotated to a semantically unrelated `G#` is worse than an orphan.** The presence of `→ G#`
+  is not the validity of it: 「依赖方向可机械验证」tagged `→ G1` (a landing-page goal) hides the fact that
+  the clause has no goal of its own, and every downstream check then passes. Verify that the `G#` an AC
+  points at is the behaviour that AC observes → otherwise **Major** here, plus the missing `G#` above →
+  **Critical**.
+- **"Already green" is not a guard.** Ask of each goal-shaped AC: *what is red today?* If the whole AC
+  set for a clause would pass on the untouched code, that clause has no delivery guard — it cannot fail,
+  so it cannot certify anything → **Critical** when it is the only guard for a user-visible demand.
 - **End-to-end acceptance task**: a final task whose ACs *are* the `G#`s, depending on all
   implementation tasks. Missing → **Major** (Critical for multi-phase / cross-component); its ACs being
   a restatement of task ACs → **Major**.
@@ -272,7 +279,7 @@ on the author's behalf.
 | Horizontal: uniform approach, consistent naming, no contradiction between tasks | Major |
 | Materials: cited files / links exist and support the approach | Major |
 | **Single source of truth**: each fact (path, field list, copy string, number, contract) defined once — `grep` for a second wording | Major |
-| **Distorted self-certification**: do the plan's own claims match reality? | Major |
+| **Distorted self-certification**: do the plan's own claims match reality? Reading the claim is not checking it — run the claimed gate on the real artifact (Core Principle 5) | **Critical** when the plan certifies a mechanism that does not work (a gate that passes over a real defect); Major otherwise |
 | **Contradictions introduced by the revision** (Round 2+) | one finding each |
 | Multi-file: `G#` defined once; task index table matches the sub-plans (count / numbering / dependencies / names); contract facts not restated outside `contracts.md`; each sub-plan self-sufficient; index links valid | Critical (a `G#` reworded in a sub-plan) / Major (the rest) |
 
@@ -312,14 +319,7 @@ Write to `reports/review/{plan-name}-review.md`:
 | D5–D7 | 🏗️ 结构 / 🧭 可行性 / 🔗 一致性 | ⭐/5 | {各一句话} |
 | | **Overall** | **⭐/5** | **{总评}** |
 
-### Verification Log（Step 2 实跑记录）
-| # | 核验对象 | 命令 | 结果 | 结论 |
-|:-:|---|---|---|---|
-| 1 | 定量："`exporter.py` 1213 行" | `wc -l …/exporter.py` | 1213 | ✅ |
-| 2 | 建议的验证点 `tests/test_export.py` | `pytest --collect-only -q` | 不存在 | ③ 改为可达落点 |
-| 3 | `path:line` 抽查 15 处 | 逐个定位 | 12 正确 / 3 偏移 | Major |
-
-## Handoff Lists（下游直接消费）
+## Handoff Lists
 
 ### ① 漏项清单 → `create-plan`
 | 实体 | 出处 | 建议归属 | 严重级 |
@@ -334,13 +334,7 @@ Write to `reports/review/{plan-name}-review.md`:
 |:-:|---|:--:|---|
 | G2 / 新 F | {只做了 CSV 分支，XLSX 分页字段错位} | ❌ | {XLSX 列数与类型同 CSV，50k 行不丢行} |
 
-### ③ 待补验证方法清单 → `create-tasks`
-| AC 定位 | 可观测结果（简称） | 建议验证点类型 | 建议 L 级 |
-|---|---|---|:--:|
-| Task 2.3 AC#2 | {XLSX 分页不丢行} | 具名用例（`tests/test_export.py`） | L2 |
-| Task 3.1 AC#4 | {字段集等价} | 手工编号步骤（表单页 3 步） | L1 |
-
-### ④ 结论
+### ③  结论
 {Verdict + 否决项；按优先级说明先改什么、改完是否需要复评}
 
 ## Findings by Dimension
@@ -371,7 +365,6 @@ Write to `reports/review/{plan-name}-review.md`:
 | ⚠️ **Conditional Pass** | 仅有轻微 Critical，或部分维度 <3 星（D1/D2/D4 至少 3 星） |
 | ❌ **Needs Revision** | 有 Critical、总分 <3 星、D1/D2/D4 任一 Critical、或 D3 ≥2 条 Critical 漏项 |
 
-**Recommendation**：{先改什么、改完是否需要复评}　**Summary**：{2–3 句总体评价}
 ````
 
 ### Step 8: Report to the User
@@ -385,9 +378,7 @@ Keep the summary tight — details live in the report file.
 3. **Coverage finding second** — *"I enumerated N entities; M have no task: the two config panels, the
    sidebar info, the list filter. They are not under-specified — nobody is doing them."* Numbers and
    names, never "there are a few omissions".
-4. **Handoff lists in one line each**: items back to `create-plan`, verification points queued for
-   `create-tasks`.
-5. **Evidence highlights, strengths, next step**: 2–3 of the most critical runs (wrong quantitative
+4. **Evidence highlights, strengths, next step**: 2–3 of the most critical runs (wrong quantitative
    claim, missing verification location, unreachable proposed test), what was done well, then what to
    fix first and the report path. Note the plan carries no commands **by design** — `execute-tasks`
    Step 0.5 gates verification once `create-tasks` adds it.
@@ -399,5 +390,4 @@ Keep the summary tight — details live in the report file.
 | The plan file does not exist | Search `plans/*.md`, list them; none → tell the user to run `create-plan` |
 | Single phase, few tasks | Normal: skip cross-phase coupling, judge cohesion at task level. **M1, M2 and Step 2 are not optional** — small plans also drop entities and carry inflated numbers |
 | Over-long plan (>600 lines / >50KB) | Read in segments (split at `### Phase`), declare what you read and skipped. **Never score after reading only the overview** |
-| Round 2+ | A line-by-line disposition table for the previous round first (re-run each item), then the contradictions the revision introduced, then the new content |
 | The goal is unreachable under the constraints | `D1`/`D6` Critical: name the blocker, recommend renegotiating scope via `ask_user` — quietly shrinking the goal to what the ACs can cover is the worst outcome |
