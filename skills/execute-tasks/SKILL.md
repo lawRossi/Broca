@@ -1,7 +1,7 @@
 ---
 name: execute-tasks
-version: "1.2.0"
-description: "Executes implementation tasks from a plan with dependency-aware, workload-balanced parallel delegation and a baseline-once, targeted-only test discipline (no blind full-suite runs)."
+version: "1.3.0"
+description: "Executes implementation tasks from a plan."
 ---
 
 # Execute Tasks
@@ -256,6 +256,8 @@ At the start of each phase, **re-read the plan document** for this phase:
 
 > Why re-read? Context may have been compressed. Re-reading ensures your execution stays anchored in the latest, most complete plan content, including the parallelism structure.
 
+**Split plans** (index + `plans/{plan-name}/phase-*.md` + possibly `contracts.md`): re-read the **index** for the goal contract `G#` and the phase map, **plus this phase's sub-plan in full** for task details, **plus** `contracts.md` if the phase touches a shared type / schema / interface. Task steps and ACs live in the sub-plan — executing from the index alone means you are executing one-line summaries.
+
 ---
 
 ### Step 2: Task Execution Loop
@@ -457,29 +459,3 @@ Write phase reports to `plans/reports/execution/{plan-name}-phase-{N}.md`.
 - [ ] Code follows project conventions
 - [ ] Compatible with existing work
 ```
-
-## Anti-Patterns
-
-| Don't                                 | Do Instead                                                         |
-| ---------------------------------------| --------------------------------------------------------------------|
-| Skip reading the plan document        | Always re-read the relevant plan section (including 并行执行图) for context |
-| Skip acceptance criteria verification | Verify EVERY acceptance criterion before marking complete          |
-| Ignore dependencies                   | Check all dependencies are completed before starting               |
-| Repeat failed approaches              | Log failures, try different methods, use 3-Strike Protocol         |
-| Serialize all tasks even when parallelism is possible | Check the ready set; execute independent tasks in parallel to save time |
-| Execute a task before its dependencies are met | Respect the dependency graph — only start tasks whose deps are all `completed` |
-| Delegate a task with unmet dependencies | Verify every dependency is `completed` immediately before assigning |
-| Delegate tiny/trivial tasks | Execute locally — context-loading overhead exceeds the work itself |
-| Pile all heavy tasks on one agent | Balance workloads; give each agent a roughly equal share |
-| Assign via `mode: "request"` (blocks) | Always use `mode: "delegate"` — non-blocking assignment |
-| Re-execute a task you already delegated | Hands off once assigned; only touch it after return/cancellation |
-| Nag agents for progress updates | Wait patiently; monitor task status instead of pinging |
-| Leave a stalled delegation running forever | Notify the agent of cancellation, reset the task, then re-plan |
-| Skip progress tracking                | Update status → in_progress → completed with report                |
-| Write verbose task-level reports      | Keep task reports concise; put details in the phase report instead |
-| Run the full suite at every phase / after every edit | Run the **baseline once before Phase 1**, then targeted L2/L3 regression only at phase end |
-| Test defensively "just in case" | Every test run must trace to an AC, a changed file, or a concrete failure |
-| Re-run the same passing command | One run per scope per phase; re-run only after code changes (`--lf` / `-k` the fixed case) |
-| Let delegatees run suites in parallel | Centralize phase-end testing in the orchestrator; tell delegatees "implement only, no suites" |
-| Escalate to a full suite when a targeted test is unclear | Narrow to the failing case first; escalate L2→L3 with justification, and L3→L4 only after `ask_user` |
-| Claim "all tests pass" with no evidence | Record the exact command + pass/fail/skip counts (baseline vs phase end) |

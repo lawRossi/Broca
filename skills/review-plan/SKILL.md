@@ -1,53 +1,72 @@
 ---
 name: review-plan
-version: "1.3.0"
-description: "Reviews a plan document for goal attainment, completeness, clarity, feasibility, AC quality, cohesion & coupling, risk identification, and overall soundness before execution. Most importantly it verifies that an all-green AC board would actually prove the user's goal was met — catching plans where every acceptance criterion passes but the goal is still unmet. Use this skill after create-plan and before executing tasks."
+version: "2.0.0"
+description: "Review a plan before execution. Use this skill when asked to review a plan."
 ---
 
 # Review Plan
 
-Reviews a plan document **before execution begins** — is it complete, clear, feasible, well-structured, and would executing it actually deliver the user's goal?
+Review a plan **before execution begins** — would executing it actually deliver the user's goal, and is anything it mentions still unowned?
 
 ## ⚠️ Core Constraint
 
 **You only review the plan. You must NOT execute any plan step or modify any implementation file.**
-- Do not create tests, run code, or edit project files
+- Do not create tests, or edit project files
 - Do not change system state
 - Your sole output is a review report
+
+Reading files, running `grep` / `wc` / `git`-read-only commands, and running `pytest --collect-only` **to verify a plan's claims** is required, not forbidden — see Step 2.
 
 ## Core Principles
 
 ### 1. Pre-Execution Review
 
 ```
-User Input → create-plan → plans/*.md → review-plan (you are here) → create-tasks → execute-tasks
+User Input → create-plan → plans/*.md (+ plans/{topic}/phase-*.md) → review-plan (you are here) → create-tasks → execute-tasks
 ```
 
 Catching issues here saves an entire execution cycle, so look hard rather than fast.
 
-### 2. 9-Dimension Framework (0–8)
+### 2. 10-Dimension Framework (0–9)
 
-**Dimension 0 is numbered zero on purpose: it is checked first, and it is the only dimension that can veto an otherwise perfect plan.**
+**Dimension 0 is numbered zero on purpose: it is checked first and can veto a plan on its own; Dimension 9 runs second, because a plan can be perfectly goal-shaped and still silently drop half of what it mentioned.**
 
 | # | Dimension | Core Question |
 |:-:|-----------|---------------|
 | 0 | 🏁 **Goal Attainment** | If every AC turns green, will the user's problem actually be solved? Or can they all pass while the goal stays unmet? |
+| 9 | 🕳️ **Coverage Closure** | Everything the plan *mentions* (goal clauses, "must fix" defects, script steps, reference-implementation features, coding rules) — does each have a task and an AC, or an explicit non-goal? |
 | 1 | 📋 **Completeness** | All required sections present, including dependencies and parallelism annotations? |
 | 2 | 🔍 **Clarity** | Unambiguous to whoever executes it? |
-| 3 | 🎯 **AC Quality** | Is each AC specific, measurable and verifiable — is the ruler itself accurate? |
+| 3 | 🎯 **AC Quality** | Is each AC decidable and discriminating — is the ruler itself accurate, and does it measure something today? |
 | 4 | 🏗️ **Feasibility** | Technically achievable with the stated constraints and resources? |
 | 5 | 🔗 **Cohesion & Coupling** | One concern per phase, tasks self-contained, graph optimized for parallelism? |
-| 6 | ⚠️ **Risk Identification** | Risks named with actionable mitigations? |
-| 7 | ⚖️ **Proportionality** | Detail level matches complexity (not over- nor under-engineered)? |
-| 8 | ✅ **Internal Consistency** | No contradictions; dependencies match the parallelism diagram? |
+| 6 | ⚠️ **Risk Identification** | Risks named with actionable mitigations, and does each risk have an owner task? |
+| 7 | ⚖️ **Proportionality** | Detail level matches complexity; file layout matches plan size (single file unless genuinely huge)? |
+| 8 | ✅ **Internal Consistency** | No contradictions; dependencies match the parallelism diagram; split plans have no cross-file drift? |
+
+**Run order: 0 → 9 → 1–8.** Dimensions 0 and 9 are the two that catch "the plan looks complete but isn't"; the other eight only judge craft.
 
 ### 3. Constructive, Actionable Feedback
 
-Every issue needs **Location** (phase/task/section), **Severity** (Critical / Major / Minor), **Description**, and **Suggestion** (how to fix it). A finding the user can't act on is noise.
+Every issue needs **Location** (phase/task/section), **Severity** (Critical / Major / Minor), **Evidence** (the command + output, or `path:line` + quote that proves it), and **Suggestion** (how to fix it). A finding the user can't act on is noise; a finding without evidence is a guess.
+
+### 4. Review Discipline: Miss No Defect, Raise No False Alarm (Evidence & Coverage)
+
+Two failure modes of the reviewer itself:
+
+| Failure | Symptom | Discipline |
+|---|---|---|
+| **Missed finding** | Only layout and wording problems were reported; nobody found "a whole block of functionality has no owner", "the fields don't match the reference implementation", "the defect listed as must-fix was only half fixed" — these are not "is the plan written well" but "does anyone do it" | You must run the **Dimension 9 entity enumeration** first (mechanical scan, not inspiration), then judge subjectively. Stopping after 3 findings = the enumeration was never run |
+| **False alarm** | Asserting from memory that "the same anti-pattern exists elsewhere" without looking; the suggestion itself is infeasible (e.g. asking a static gate to verify runtime behavior); the previous round's reviewer was wrong and the plan author was right | Every Critical/Major must carry **a verification command you actually ran and its output**; anything uncertain is marked `⚠️ Unverified` and may never be written up as Critical |
+
+Two more hard rules:
+
+- **Never assume something is "already verified"**: the plan says "verified that `App.register_theme` exists" — you still spot-check it (at least 15 `path:line` references, and **all** quantitative claims).
+- **Never trust the author's self-assessment**: on Round 2, re-verify each previous finding's fix independently, and **specifically re-check whether the revision introduced new contradictions**.
 
 ## Input
 
-The plan file path (e.g. `plans/my-plan.md`); if absent, search `plans/`.
+The plan file path (e.g. `plans/my-plan.md`); if absent, search `plans/`. If the file is an **index** (it links to `plans/{topic}/phase-*.md`), the input is the whole set: index + every sub-plan + any `contracts.md`.
 
 ## Workflow
 
@@ -58,46 +77,65 @@ The plan file path (e.g. `plans/my-plan.md`); if absent, search `plans/`.
 ## 概述               → goal, context, constraints, non-goals
 ## 目标契约           → G1..Gn observable behaviors + end-to-end acceptance script
 ## 目标覆盖矩阵       → G# → guarding AC (bidirectional)
+## 重点与失效模式     → per-G failure modes + intercepting AC   (create-plan v2+)
+## 交付闭环表         → entity → task → AC                     (create-plan v2+)
 ## 相关材料 / 总体方案
 ## 执行计划
   ### Phase N        → phase goal + phase ACs + 并行执行图
     #### Task N.M    → 目标, 依赖, 步骤, 预期产出, 验收标准
   ### Task {末尾}    → end-to-end goal acceptance (ACs = G#)
-## 风险与应对 / 未解决的问题
+## 风险与应对 / 执行记录 / 未解决的问题
 ```
 
 - `并行执行图` is optional when a phase has ≤2 tasks.
-- `目标契约` / `覆盖矩阵` come from `create-plan` v1.2+. If absent, don't fail immediately — reconstruct the goal contract yourself from 概述 plus the user's original ask, run Dimension 0 against that reconstruction, and report the missing section as a finding.
+- `目标契约` / `覆盖矩阵` / `重点与失效模式` / `交付闭环表` come from `create-plan` v2+. If a section is absent, don't fail immediately — **reconstruct it yourself** (goal contract from the overview + the user's original ask; failure-mode ledger from your own Dimension 0f list; closure table from your own Dimension 9 enumeration), run those dimensions against your reconstruction, and report the missing section as a finding.
+- **Split plans**: read the index **and every sub-plan and `contracts.md`**, in full. Reading only the index is the single most common way a review turns into a missed finding — task steps and phase ACs live in the sub-plans.
+- **Declare your read inventory** at the top of the report: files read + line counts (`wc -l`). If you skipped anything (e.g. a 1000-line appendix), say so — an undeclared skip is indistinguishable from an oversight.
 
-### Step 2: Evaluate Each Dimension
+### Step 2: Mandatory Verification Runs
 
-#### Dimension 0: 🏁 Goal Attainment (目标达成度)
+Do this **before** forming opinions.
 
-**This is the gate.** Every other dimension asks "is this plan well made?" This one asks what the user cares about: **"执行完之后，用户的问题消失了吗？"**
+| # | What to verify | How to run it | Record |
+|:-:|---|---|---|
+| 1 | The baseline of every **command / grep / test**-type AC | Execute it exactly as written | Two columns `today → required after the change`. Green already today = **no discriminating power** (Dim 3 Major); never green no matter what = **unreachable** (Dim 3 Major) |
+| 2 | **All** quantitative claims (line counts, file counts, hit counts, field counts, component counts) | `wc -l` / `grep -c` / `ls` | Any mismatch is recorded as Major on the spot (material credibility) |
+| 3 | ≥15 `path:line` references (sampled, covering every phase) | Open the file and locate | Missing or wrong line number → Major |
+| 4 | Whether the **verification location** each AC claims actually exists (e.g. the section referenced by "see the execution log", the named test file / case) | `ls` / `grep -n` / `pytest --collect-only -q \| grep name` | Doesn't exist → Major (an unverifiable AC is equivalent to no AC) |
+| 5 | Factual APIs / endpoints / dependency versions the plan cites | Read the source / `grep` | Doesn't exist → Critical (Dim 4) |
+| 6 | Dim 9 entity enumeration (see that dimension) | See below | Produce the three columns "entity → task → AC" |
 
-A plan can score 5 stars on all of Dimensions 1–8 and still fail here — that's exactly what happens when ACs are precise, measurable, well-organized, and measure the wrong thing. Do not let a well-formatted plan talk you out of this check.
+> Rule: **every Critical / Major in the report needs an Evidence column** holding the real output of one of the rows above (command + key fragment). A finding you cannot back with evidence is downgraded to `⚠️ Unverified` rather than Critical.
 
-##### 0a. 目标契约是否可观测
+### Step 3: Evaluate Each Dimension
+
+#### Dimension 0: 🏁 Goal Attainment
+
+**This is the gate.** Every other dimension asks "is this plan well made?" This one asks what the user cares about: **"once it is executed, has the user's problem gone away?"**
+
+A plan can score 5 stars on Dimensions 1–9 and still fail here; do not let good formatting talk you out of this check.
+
+##### 0a. Is the goal contract observable?
 
 Does the goal appear as numbered `G#` behaviors, each with trigger condition + observable result + judgement method?
 
-| 情况 | 严重度 |
+| Situation | Severity |
 |------|:------:|
-| 目标只是用户原话的复述（如"实现文件存储迁移"）→ 下游无法验证 | **Critical** |
-| 有 `G#` 但用形容词而非可观测结果描述 | **Major** |
-| 范围含糊却没有非目标 (non-goals) | **Minor** |
+| The goal is only a restatement of the user's own words (e.g. "implement the file-storage migration") → nothing downstream can verify it | **Critical** |
+| `G#`s exist but are described with adjectives instead of observable results | **Major** |
+| The scope is vague and there are no non-goals | **Minor** |
 
-**目标数量**：默认应 **≤5 条 `G#`**，只有确实庞大的计划（多子系统、多端、跨服务）才可超出并说明理由。
+**Goal count**: **≤5 `G#` by default**; only genuinely large plans (multiple subsystems, multiple clients, cross-service) may exceed it, and must justify why.
 
-- `G#` 数量接近任务数量 → **Major**：目标是任务清单的转述，覆盖矩阵退化成"一任务一目标"，既看不出交付物也看不出洞
-- 多条 `G#` 明显可合并（同一用户流程的不同侧面）→ **Minor**，建议合并后重查覆盖
-- 巨型计划（5 个服务、3 个端）出现 6–8 条各有独立验收场景的 `G#` → 合理，不要为凑数硬合并
+- `G#` count approaching task count → **Major**: the goals are a paraphrase of the task list, the coverage matrix degenerates into "one task, one goal", and neither the deliverable nor the holes are visible
+- Several `G#`s that can obviously be merged (different sides of one user flow) → **Minor**; suggest merging and re-checking coverage
+- A huge plan (5 services, 3 clients) with 6–8 `G#`s that each have their own acceptance scenario → reasonable; do not force-merge just to hit a number
 
-##### 0b. AC 形状审计（实现形状 vs 目标形状）
+##### 0b. AC shape audit (implementation-shaped vs goal-shaped)
 
 Every AC gets one question: **could this AC pass while the goal stays broken?** If yes, it is implementation-shaped no matter how precise it reads.
 
-> 信号词：已删除 / 已新增 / 已创建 / 已实现 / 存在 / 返回空 / 无 import / 无引用 / 已注册 / 全量通过 / lint 通过 / 覆盖率 X%
+> Signal words (in the plan's own language): `已删除` / `已新增` / `已创建` / `已实现` / `存在` / `返回空` / `无 import` / `无引用` / `已注册` / `全量通过` / `lint 通过` / `覆盖率 X%` — i.e. deleted / added / created / implemented / exists / returns nothing / no imports / no references / registered / full suite passes / lint passes / coverage X%.
 
 Implementation-shaped ACs are fine as **enablers** if labeled and if goal-shaped ACs exist elsewhere. They are not acceptable as the *only* evidence of goal attainment: a plan whose entire AC set is implementation-shaped → **Critical**, even if all 40 are precise.
 
@@ -105,160 +143,244 @@ Worked example (migrating file uploads from local disk to object storage):
 
 | AC | Verdict |
 |---|---|
-| `app/storage/local.py` 已删除 | implementation-shaped — passes the moment `rm -rf` runs |
-| `grep -r "local_storage" src/` 返回空 | implementation-shaped — verifies cleanup, not capability |
-| 全量测试通过 | implementation-shaped — was green before the change too, so no discriminating power |
-| *(missing)* 20MB 文件上传后能取回逐字节一致的内容 | goal-shaped — the only AC that could catch the failure |
+| `app/storage/local.py` has been deleted | implementation-shaped — passes the moment `rm -rf` runs |
+| `grep -r "local_storage" src/` returns nothing | implementation-shaped — verifies cleanup, not capability |
+| The full test suite passes | implementation-shaped — it was green before the change too, so no discriminating power |
+| *(missing)* after a 20MB upload, the content can be fetched back byte-identical | goal-shaped — the only AC that could catch the failure |
 
-Report it as: **"全部 N 条 AC 均为实现形状，把整层实现删干净也能全绿通过，而目标（大文件上传仍可用）无人守护。"**
+Report it as: **"All N ACs are implementation-shaped: deleting the entire implementation layer still passes, while the goal (large uploads still work) has no guard."**
 
-##### 0c. 双向覆盖：G# ↔ AC
+##### 0c. Bidirectional coverage: G# ↔ AC
 
-- **每个 `G#` 至少被一条 AC 守护**，否则是"需求静默丢失"（没做，或做了没人验）
-- **每条 AC 能追溯到某个 `G#`**，否则是"孤儿 AC"（验了跟目标无关的东西）
+- **Every `G#` is guarded by at least one AC**, otherwise it is a "silently dropped requirement" (not built, or built and never verified)
+- **Every AC traces back to some `G#`**, otherwise it is an "orphan AC" (verifying something unrelated to the goal)
 
-No 覆盖矩阵? Build it yourself. Then run the **反演**: for each `G#`, name the AC that would go red if that behavior broke. Can't name one → **Critical**.
+No coverage matrix? Build it yourself. Then run the **inversion**: for each `G#`, name the AC that would go red if that behavior broke. Can't name one → **Critical**.
 
-##### 0d. 端到端验收是否存在
+##### 0d. Is there an end-to-end acceptance?
 
 Is there a final task whose ACs *are* the goal behaviors and which depends on all implementation tasks?
 
-| 情况 | 严重度 |
+| Situation | Severity |
 |------|:------:|
-| 完全没有端到端验收 → "done" 只等于"任务清单空了" | **Major**（多阶段 / 跨组件计划为 **Critical**） |
-| 有，但 AC 只是任务 AC 的复述 → 没有新增鉴别力 | **Major** |
-| AC 就是 `G#`，且真的走了用户场景 | ✅ |
+| No end-to-end acceptance at all → "done" only means "the task list is empty" | **Major** (**Critical** for multi-phase / cross-component plans) |
+| It exists, but its ACs are only a restatement of task ACs → no added discriminating power | **Major** |
+| Its ACs *are* the `G#`s and it really walks the user scenario | ✅ |
 
-##### 0e. 绿而不达反演（Red-team — the core check）
+##### 0e. Green-but-unmet red team (the core check)
 
-Actively construct failure paths: **"列出所有 AC 全绿、但目标仍失败的具体路径。"** Then ask whether any AC catches each one. The seams ACs habitually miss:
+Actively construct failure paths: **"list every concrete path where all ACs go green but the goal still fails."** Then ask whether any AC catches each one. The seams ACs habitually miss:
 
-| 缝隙 | 典型漏法 |
+| Seam | Typical miss |
 |---|---|
-| 集成 | 各部分 AC 都绿，但 A 的产出从未被 B 真正消费 |
-| 平台差异 | 只在 Web 端验过，桌面 / 移动 / CLI 的接线没验 |
-| 边界 / 空数据 | 只验 happy path，首次使用、空列表、超长输入没验 |
-| 行为等价 | 重构后"符号都在"，但行为变了 |
-| 迁移 / 存量数据 | 新逻辑对了，旧数据没迁或迁完读不出 |
-| 并发 / 时序 | 单条路径对，交叉时错 |
-| 回滚 | 成功路径验了，失败回滚的中间态没验 |
-| 用户可见交互 | 数据对了，但按钮点了没反应 / 文案错误 |
+| Integration | Every part's ACs are green, but A's output is never really consumed by B |
+| Platform differences | Verified on web only; desktop / mobile / CLI wiring unverified |
+| Boundaries / empty data | Only the happy path; first use, empty list, over-long input unverified |
+| Behavioral equivalence | After the refactor "all the symbols are there", but the behavior changed |
+| Migration / existing data | The new logic is right, but old data was never migrated or is unreadable after migration |
+| Concurrency / timing | Single path correct, wrong when interleaved |
+| Rollback | The success path is verified; the intermediate state of a failed rollback is not |
+| User-visible interaction | The data is right, but clicking the button does nothing / the copy is wrong |
 
-**构造出一条无 AC 拦截的具体路径，就是一条 Critical** —— 而且必须点明缺的是哪条 AC，不能只描述缺口。做这件事等于在花一个执行周期之前先把用户的痛复现一遍。
+**Constructing one concrete path with no intercepting AC is one Critical** — and you must name the AC that is missing, not merely describe the gap.
 
-##### 0f. 阶段 AC 的独立性
+**Quota**: ≥3 for simple plans; ≥5 for multi-phase / cross-component / refactor-containing plans. **If you cannot construct a single one you must explain why** (e.g. "single function + a complete existing regression suite"), and the explanation must be concrete; "looks fine" is not accepted.
 
-Phase AC 是否等于其下任务 AC 的并集？如果是，它必然随任务变绿，等于没验 → **Major**。阶段 AC 应描述一个*可演示状态*（"Phase 2 结束时 `POST /api/orders` 能创建订单并返回 201，这条 curl 可复现"）。
+##### 0f. Risk-coverage audit (do the ACs guard the risky part?)
 
-##### 与 Dimension 3 的分界
+0e asks "could everything go green while the goal fails"; 0f asks a more upstream question: **did the plan grow its ACs on the three-to-five places where this goal breaks most easily?** This is the defect class reviewers most easily let through: each AC looks fine on its own.
 
-Dimension 0 问 **"这把尺子量的是不是对的东西"**；Dimension 3 问 **"这把尺子本身准不准"**。同一问题只在其中一处报告，避免重复计数。
+**Method (do not reuse the plan's own list)**: for each `G#`, **independently** write down the 2–3 paths you believe are most likely to break (method: open the real code and look at which layers this goal's implementation spans — content layer / wiring layer / scope / entry point / timing / degradation / existing interactions), **then** open the plan and see whether its ACs cover them. Then compare with the plan's own `## 重点与失效模式` table (if present).
+
+| Check | Criterion | Severity |
+|------|------|:------:|
+| Content layer vs container layer | For rendering / interaction goals, do all ACs stop at "message arrived, component created, event emitted"? | **Critical** (the goal is guarded for "arrival" only; the content can be largely unimplemented and still go green) |
+| Set completeness | For "align with / equivalent to X" goals, is the AC **set equivalence** rather than "edit one element and round-trip it"? | **Critical** (omitting a whole group of fields/panels also passes) |
+| Entry authenticity | Do all ACs bypass the real entry point (constructor calls / `python -m` / calling the handler directly)? | **Major** (green even when the entry point was never wired) |
+| Scope coverage | Is every item of the goal's declared scope (all pages / all clients / all strategies / all formats) covered by some AC? | **Major** (the goal says "three formats", the ACs run one) |
+| Timing / intermediate state | Are there ACs for streaming, switching, reloading, after-undo? | **Major** |
+| Regression of existing interactions | Do the existing interactions touched by this change have regression ACs (not "the full test suite passes")? | **Major** |
+| Degradation / empty state | Are there ACs for backend unreachable, empty list, first use? | **Minor–Major** |
+
+**The plan has no `## 重点与失效模式` table** → **Major**: it means the ACs grew out of the implementation structure, not out of risk.
+
+**Output**: the report must contain a table "goal → the most fatal failure mode I listed → does the plan's AC intercept it / which one is missing". **That table is the most valuable part of this review.**
+
+##### 0g. Independence of phase ACs
+
+Is a phase AC equal to the union of its task ACs? If so it necessarily turns green with the tasks, which means it verifies nothing → **Major**. A phase AC should describe a *demonstrable state* ("at the end of Phase 2, `POST /api/orders` creates an order and returns 201, reproducible with this curl").
+
+##### Boundary with Dimension 3
+
+Dimension 0 asks **"is this ruler measuring the right thing"**; Dimension 3 asks **"is the ruler itself accurate"**. Report each issue in only one of the two places to avoid double counting.
+
+#### Dimension 9: 🕳️ Coverage Closure (missed-item audit)
+
+**This is the dimension reviewers most easily miss, because it does not rely on inspiration — it relies on mechanical enumeration.** Its findings are not "is the plan written well" but "does anyone do it": mentioned in the body, yet with no task or no AC (two config panels, a list-filter parameter the server had always supported, dialogs left without regression ACs, a "must fix" defect only half fixed). Run the scan before judging subjectively.
+
+##### Enumeration algorithm (run every row; none may be skipped)
+
+| # | Scan source | What to extract | If missed |
+|:-:|---|---|:--:|
+| 1 | The user's own words in the overview's goal | **Every** demand clause of the user ("modularize" counts as one too, even if it is a "non-functional" goal) | **Critical** |
+| 2 | **Every clause** of every `G#` | "CSV / XLSX / PDF" = 3 entities; "list + start/stop + error report" = 3 behaviors; "(left / middle / right)" = 3 regions | **Critical** |
+| 3 | "Defects, inconsistencies, must fix as well, differs from X" in background / constraints | Each defect = one entity; check whether the task **really fixes it completely** (not half of it) | **Critical** |
+| 4 | Every step of the end-to-end acceptance script | Every step must be carried by some `G#` AC | **Major** |
+| 5 | The reference implementation in the materials | "Align with X" → X's list of fields / panels / interactions / empty states / error states, checked item by item | **Critical** (user-visible) / Minor (internal) |
+| 6 | Every non-goal | Does it have a reason, does it have an inheritance plan | **Minor** |
+| 7 | Every coding rule / architectural convention | Has a gate, or is explicitly marked "checked manually" | **Major** (claiming a gate that does not exist) |
+| 8 | The "response" of every risk row | Is there a task that carries it | **Minor** (Major for high-impact risks) |
+| 9 | Reverse check of task ACs | Does each AC serve some entity (an orphan AC = noise or a missed goal) | **Minor** |
+
+##### Criteria
+
+- If the plan says **"must / also needs fixing / align / equivalent / consistent with X"** and the corresponding task column is empty → **Critical**: this is a broken "mentioning is committing" contract; readers take it as already scheduled.
+- **Do not let a "non-goal" gloss over it**: for anything claimed out of scope, check whether it is actually a real user demand (present in the user's own words yet written as a non-goal → **Critical**); it only qualifies when the reason is concrete and the scope explicit.
+- When the plan ships its own closure table: **rebuild it independently and compare row by row**. The author's table says ✅ while the task does not exist, or a status is wrong → **Major** (the "distorted self-certification" case from Dim 8).
+
+##### Output (must be in the report)
+
+| Entity | Source | Task in the plan | AC in the plan | Review conclusion |
+|---|---|---|:-:|---|
+| {…} | G1 clause / background defect ③ / script step 7 / material X | Task 2.8 / **none** | AC#1–3 / — | ✅ / ❌ Missing / ⚠️ Only the main path |
+
+One `❌ Missing` row is one Critical or Major — and it goes straight into the Issue Summary at that severity, not just into the body text.
+
+**Scoring**: per the general rule (Critical −2 / Major −1 / Minor −0.5, floor 1 star). With ≥2 Critical misses it is 1 star outright and triggers a veto.
 
 #### Dimension 1: 📋 Completeness
 
-| 章节 / 元素 | 必须包含 | 缺失时 |
+| Section / element | Must contain | If missing |
 |-------------|----------|:------:|
-| 概述 | 目标、背景、约束、非目标 | Major |
-| 目标契约 | `G#`（触发 + 可观测结果 + 判定方式）、端到端验收脚本 | Major（转用 Dimension 0 重建） |
-| 目标覆盖矩阵 | 每个 `G#` 对应的 AC，无悬空 G、无孤儿 AC | Major |
-| 端到端验收任务 | 依赖全部实现任务，AC 来自 `G#` | Major |
-| 相关材料 | 可定位的参考（文件路径/链接/设计稿） | Minor–Major（视复杂度） |
-| 总体方案 | 技术选型、关键决策、为什么能达成目标 | Major |
-| 执行计划 | 至少一个阶段及任务，阶段有 AC | Critical |
-| 任务字段 | 目标、步骤、预期产出、**依赖**、AC | Major |
-| 并行执行图 | 每阶段 3+ 任务时必须给出 | Minor–Major |
-| 风险与应对 / 未解决的问题 | 表格存在（后者理想为空） | Minor |
+| Overview | goal, background, constraints, non-goals | Major |
+| Goal contract | `G#` (trigger + observable result + judgement method), end-to-end acceptance script | Major (fall back to the Dimension 0 reconstruction) |
+| Goal coverage matrix | the ACs guarding each `G#`, no dangling G, no orphan AC | Major |
+| Failure-mode ledger | ≥2 failure modes per `G#` + interception destination | Major (see 0f: the ACs may have grown out of the implementation structure) |
+| Delivery closure table | entity → task → AC, missing count 0 | Major (see Dimension 9) |
+| End-to-end acceptance task | depends on all implementation tasks, ACs come from `G#` | Major |
+| Materials | locatable references (file path / link / mockup); quantitative claims carry verification commands | Minor–Major (by complexity) |
+| Overall approach | technology choices, key decisions, why they make the goal attainable | Major |
+| Execution plan | at least one phase with tasks, the phase has ACs | Critical |
+| Task fields | goal, steps, expected output, **dependencies**, ACs | Major |
+| Parallel execution graph | required whenever a phase has 3+ tasks | Minor–Major |
+| Execution log | must exist whenever any AC says "see the execution log"; spike conclusions / Go-No-Go have a landing spot | Major (a non-existent verification location = an unverifiable AC) |
+| Risks & mitigations / open questions | the tables exist (the latter ideally empty) | Minor |
+| **Multi-file plans** | the index holds the only `G#` definition + coverage matrix + task index table + sub-plan links; each sub-plan holds all fields of its phase's tasks; `contracts.md` exists (when cross-phase contracts exist) | Critical (a missing sub-plan = that phase is not executable) / Major (index missing the task index table) |
 
 #### Dimension 2: 🔍 Clarity
 
-| 检查 | 不合格信号 |
+| Check | Failing signal |
 |------|-----------|
-| 阶段目标可命名 | 名字需要"和"（"数据层和 API"） |
-| 步骤可照做 | 执行者需要猜"用哪个文件 / 哪个接口" |
-| 无模糊措辞 | 出现 "适当 / 合理 / 按需 / 完善" 而无定义 |
-| 引用具体 | 只写"相关模块"而不给路径、函数名、端点 |
-| 依赖无歧义 | 写"上一个任务"而不是精确任务 ID |
-| 两人可复现同一结果 | 两处描述互相矛盾 |
+| Phase goal nameable | the name needs "and" ("data layer and API") |
+| Steps followable | the executor has to guess "which file / which endpoint" |
+| No vague wording | "appropriate / reasonable / as needed / complete" appears with no definition |
+| References concrete | "the relevant module" with no path, function name or endpoint |
+| Dependencies unambiguous | "the previous task" instead of a precise task ID |
+| Two people reproduce the same result | two descriptions contradict each other |
 
 #### Dimension 3: 🎯 AC Quality
 
-> 是否测量了*正确的目标*由 Dimension 0 判定；这里只判断 AC 本身写得好不好。**不要在此重复 Dimension 0 的问题。**
+> Whether it measures *the right target* is Dimension 0's job; here we only judge whether the AC itself is well written. **Do not repeat Dimension 0's findings here.**
 
-| 检查 | 判据 | 不合格 |
+| Check | Criterion | Failing |
 |------|------|--------|
-| **S**pecific | 定义了要验的具体行为与边界 | "注册能用" |
-| **M**easurable | 客观可测（数值、状态码、字段） | "性能良好" |
-| **A**chievable | 与资源/时间匹配 | 两周项目要求"支持十亿用户" |
-| **R**elevant | 直指该任务要交付的行为 | Python 后端任务里要求"代码都是 TS" |
-| **T**estable | 可执行/可观察，无需主观判断 | "体验流畅" |
+| **S**pecific | the concrete behavior and boundary to verify is defined | "registration works" |
+| **M**easurable | objectively measurable (numbers, status codes, fields) | "performance is good" |
+| **A**chievable | matches resources / time | a two-week project demanding "supports a billion users" |
+| **R**elevant | points straight at the behavior this task delivers | a Python backend task demanding "all code is TS" |
+| **T**estable | executable / observable, no subjective judgement | "the experience is smooth" |
 
-**逐条追加检查：**
+**Additional per-AC checks:**
 
-- **写明验证方式**：`— 验证: …` 必须是可复制命令、*具名*测试用例（到 `::test_name`，不接受目录级"全量通过"）或编号人工步骤。"检查页面是否正常"不算验证方式。
-- **撤销测试**：撤销本次改动后它会变红吗？改动前就是绿的 AC 没有鉴别力。
-- **门禁 ≠ 证据**："全量测试通过 / lint 通过 / 覆盖率 ≥N%" 只有当计划说明它覆盖了哪条 `G#` 时才算证据；若它是唯一的收尾判据 → **Major**。
+- **Verification method stated**: `— Verify: …` must be a copy-pasteable command, a *named* test case (down to `::test_name`; a directory-level "everything passes" is not accepted), or numbered manual steps. "Check whether the page works" is not a verification method.
+- **Mutation check / discriminating power**: does it go red when this change is reverted? **And** — per the Step 2 baseline runs — is it already green today? Green today + green after = **dormant AC** (Major). Typical shape: the grep literal does not exist today (the tests build paths by concatenating segments while the AC greps the whole path literal → zero hits).
+- **Reachability**: according to the plan's steps, will it really turn green? Unreachable (still red after the work) → **Major**. Typical shape: the AC asserts "no X remains anywhere in the repo" while another copy of the same anti-pattern survives elsewhere with no task handling it.
+- **Verification location exists**: the AC says "see the execution log / see `test_x.py::test_y` / see `docs/x.md`" — do those locations exist? (Step 2 row 4 ran this.) Not existing → **Major**; this is the laziest fake-AC shape.
+- **The criterion must be an observable**: `code review`, `confirmed correct`, `manually compared for consistency` are not verification methods; manual steps must specify "which page to open / what to input / what is expected (with concrete copy, colors, numbers)".
+- **Gate ≠ evidence**: "the full test suite passes / lint passes / coverage ≥N%" counts as evidence only when the plan states which `G#` it covers; if it is the only closing criterion → **Major**.
+- **Untestable "visual consistency"**: if a CSS / layout refactor only says "visually identical to before (manual screen-by-screen comparison)", record **Minor–Major** and give an executable substitute (screenshot baselines + geometric assertions on key regions).
 
 #### Dimension 4: 🏗️ Feasibility
 
-| 维度 | 检查 | 不合格信号 |
+| Aspect | Check | Failing signal |
 |------|------|-----------|
-| 技术 | 依赖可用、版本兼容、步骤无循环前置 | 引用了不存在的 API / 缺失前置 |
-| 顺序 | 步骤无遗漏前置条件 | "先迁移再建表" |
-| 环境 | 装依赖、初始化、权限是否在步骤里 | 默认环境已就绪却没人搭 |
-| 范围 | 阶段数/任务数与隐含工期匹配 | 每阶段边界都没有可停下的状态 |
-| 资源 | 是否需要未提供的 key、付费服务、外部协调 | 假设有生产数据访问权 |
-| 假设 | 最脆弱的假设是否有前置验证任务 | 关键未知留到最后才发现 |
+| Technology | dependencies available, versions compatible, no circular prerequisites | cites a non-existent API / missing prerequisite |
+| Order | no missing preconditions between steps | "migrate first, then create the table" |
+| Environment | dependency install, initialization, permissions are in the steps | assumes the environment is ready but nobody sets it up |
+| Scope | phase / task count matches the implied effort | no phase boundary leaves a stoppable state |
+| Resources | does it need unprovided keys, paid services, external coordination | assumes production data access |
+| Assumptions | does the most fragile assumption have an upfront validation task | a key unknown only discovered at the end |
 
 #### Dimension 5: 🔗 Cohesion & Coupling
 
-| 子维度 | 检查 | 不合格信号 |
+| Sub-dimension | Check | Failing signal |
 |--------|------|-----------|
-| 阶段内聚 | 阶段能用单个名词命名 | 名字含 "and" |
-| 阶段边界 | 阶段结束时系统处于可演示、可测状态 | 阶段 AC 依赖下一阶段的内部状态 |
-| 阶段顺序 | 阶段构成自然递进 | Phase N 缺 Phase N+1 就无意义（反向依赖） |
-| 跨阶段契约 | 依赖 API / schema / 共享类型等**明确定义的接口** | 直接引用上一阶段内部函数或文件 |
-| 实现泄漏 | 上一阶段内部改动不会破坏下一阶段 | 下一阶段 AC 绑定实现细节而非行为 |
-| 任务自足 | 任务无需读兄弟任务的内部实现 | 步骤写"用 Task B 里那个 helper" |
-| 依赖正当性 | 每条声明的依赖都真的被用到 | 声明依赖却从不消费其产出 |
-| 可移交 | 单个执行者凭 任务步骤 + 阶段契约 + 材料 即可完成 | 需要"Task X 的上下文"而没写在共享产物里 |
-| 宽优于深 | 依赖图有合理宽度而非长链 | 5 个任务是纯链 1→2→3→4→5 |
-| 关键路径 | 最长时序链相对任务总数足够短 | 关键路径覆盖 >70% 任务 |
-| 图与依赖一致 | 并行执行图与依赖声明一致 | 图画并行、依赖写串行（或反之） |
-| 未用上的并行 | 真正可并行的任务没被串起来 | 两个任务改不同文件却排成先后 |
+| Phase cohesion | the phase is nameable with a single noun | the name contains "and" |
+| Phase boundary | at the end of the phase the system is in a demonstrable, testable state | the phase AC depends on the next phase's internal state |
+| Phase order | phases form a natural progression | Phase N is meaningless without Phase N+1 (reverse dependency) |
+| Cross-phase contract | depends on **explicitly defined interfaces** (API / schema / shared types) | directly references the previous phase's internal functions or files |
+| Task self-sufficiency | a task needs no sibling task's internal implementation | a step says "use that helper from Task B" |
+| Dependency legitimacy | every declared dependency is actually used | a dependency is declared but its output never consumed |
+| Transferability | one executor can finish using task steps + phase contract + materials | it needs "Task X's context" and that is not written into a shared artifact |
+| Wide beats deep | the dependency graph has reasonable width instead of a long chain | 5 tasks form a pure chain 1→2→3→4→5 |
+| Critical path | the longest chain is short relative to the task count | the critical path covers >70% of the tasks |
+| Graph matches dependencies | the parallel graph agrees with the declared dependencies | the graph shows parallel while dependencies say serial (or vice versa) |
 
-规模小的时候按比例检查：单阶段计划跳过跨阶段项，≤2 任务时跳过并行图相关项。
+Scale the checks down for small plans: skip cross-phase items for single-phase plans, skip graph-related items when there are ≤2 tasks.
 
 #### Dimension 6: ⚠️ Risk Identification
 
-| 检查 | 不合格信号 |
+| Check | Failing signal |
 |------|-----------|
-| 风险具体相关 | 放之四海皆准的空话（"可能有 bug"） |
-| 应对可执行 | "注意测试" 这类不可操作的建议 |
-| 高影响风险已进任务拆解 | 风险表里写了，任务里没人负责 |
-| 明显风险缺失 | 迁移/兼容/回滚/权限等本行业常识性风险缺席 |
-| 并行风险 | 两并行任务写同一文件、争用同一资源未提及 |
+| Risks specific and relevant | universally true platitudes ("there may be bugs") |
+| Mitigations executable | non-actionable advice like "pay attention to testing" |
+| **High-impact risks have an owner** | the risk is in the table but **no task carries it** → Minor (Major for high impact / involving migration rollback); a mitigation that is only "keep an eye on it" also counts as unowned |
+| Obvious risks missing | domain-common risks absent: migration / compatibility / rollback / permissions / concurrency / platform differences |
+| Parallel risks | two parallel tasks writing the same file or contending for the same resource, unmentioned |
+| Entry / packaging / scaffolding | entry-point migration, packaging manifests, code-generator templates not updated — CI usually cannot catch these, and the pitfall lands straight on the user |
+| User-visible degradation | nobody says what the UI looks like when a dependency is unavailable / data is missing |
 
-风险表整体缺失时：简单计划记 **Minor**，多阶段复杂计划记 **Major**，并代为列出 2–3 条应当记录的风险。
+When the risk table is missing entirely: **Minor** for simple plans, **Major** for multi-phase complex plans, and list 2–3 risks that should have been recorded on the author's behalf.
 
 #### Dimension 7: ⚖️ Proportionality
 
-| 任务复杂度 | 合理 | 不合理 |
+| Task complexity | Reasonable | Unreasonable |
 |-----------|------|--------|
-| 简单（单文件 bug/小功能） | 单阶段 1–5 任务；AC 直白；并行图可省 | 三阶段 15 任务 → 过度设计 |
-| 复杂（新系统/大重构） | 多阶段；每任务详细 AC；完整风险表；3+ 任务阶段给并行图 | 单阶段 2 条含糊任务 → 严重不足 |
+| Simple (single-file bug / small feature) | one phase, 1–5 tasks; straightforward ACs; parallel graph may be omitted | three phases, 15 tasks → over-engineering |
+| Complex (new system / large refactor) | multiple phases; detailed ACs per task; full risk table; parallel graph for 3+ task phases | one phase with 2 vague tasks → seriously insufficient |
 
-也要反向检查：复杂计划若全串行且无并行标注，属于漏掉优化机会。
+**Is the file layout proportional** (applies from create-plan v2): by default it should be **a single file**.
+
+| Plan size | Reasonable layout | Unreasonable |
+|---|---|---|
+| ≤4 phases **and** ≤20 tasks | single file | split into sub-plans that reference each other → **Major** ("cannot finish reading" becomes "cannot read it all") |
+| phases ≥5 and tasks ≥20 / >600 lines / ≥3 independent subsystems each with its own `G#` / multiple cross-week handoffs — ≥2 of these hold | index + per-phase sub-plans + `contracts.md` | still crammed into one file → **Minor–Major** (beyond the read budget, executors work from the summary) |
+| split too finely (sub-plan <50 lines, a task needs 3 files to be understood) | — | **Major** |
 
 #### Dimension 8: ✅ Internal Consistency
 
-| 一致性 | 检查 |
+| Consistency | Check |
 |--------|------|
-| 垂直 | 任务 AC 合成后满足阶段 AC；每任务产出指向阶段目标（阶段 AC 是否达成用户目标由 Dimension 0 负责） |
-| 水平 | 各阶段技术方案统一（不无故换技术栈）；命名一致；任务间无矛盾 |
-| 并行 | 任务依赖声明与并行执行图一致（"依赖: 无"却画了箭头 → 不一致） |
-| 材料 | 引用的文件/链接真实存在且支持该方案 |
+| Vertical | task ACs compose to satisfy the phase AC; each task's output points at the phase goal (whether the phase AC achieves the user goal is Dimension 0's job) |
+| Horizontal | the technology approach is uniform across phases (no unjustified stack changes); naming is consistent; no contradictions between tasks |
+| Parallel | declared dependencies match the parallel execution graph ("dependencies: none" yet an arrow is drawn → inconsistent) |
+| Materials | cited files / links really exist and support the approach |
+| **Single source of truth** | Is each fact (file path, field list, UI copy, number, cross-phase contract) defined in exactly **one** place? `grep` a keyword across the document for a second wording → the executor may land somewhere else, and the acceptance script's "clean environment" step stops working. Two wordings found → **Major** |
+| **Distorted self-certification** | Does the plan's self-claimed coverage match reality ("uncovered G: none" / closure table all ✅ / "all rules are grep-checkable" / "defect X fixed")? Spot-check each; distortion → **Major** (more dangerous than a plain miss, because it makes the reader stop doubting) |
+| **New contradictions introduced by the revision** (Round 2+) | Does the revised part conflict with unrevised parts (AC contradicts step, dependency contradicts graph, a new `G#` missing from the matrix, stale numbers not synced) → one finding per case |
 
-### Step 3: Calculate Scores
+**Six extra checks for multi-file plans (index + sub-plans + contracts)**
+
+| Check | Failing signal |
+|------|-----------|
+| `G#` defined once | a sub-plan adds or rewords a `G#`, or copies the goal contract table → **Critical** (one goal with two wordings = two goals) |
+| Single coverage matrix | each sub-plan carries its own matrix, or the index matrix disagrees with the aggregation of sub-plan AC `→ G#` annotations → **Major** |
+| Consistent numbering | the index's task table disagrees with the sub-plan tasks (count / numbering / dependencies / names) → **Major**: `create-tasks` builds from the index, so exactly the sub-plan details get lost |
+| Contract single point | a cross-phase shared type / field / config key is restated outside `contracts.md`, and worded differently → **Major** |
+| Sub-plan self-sufficiency | can a sub-plan be executed on its own? (are materials, contracts, dependency outputs reachable) → no → **Major** |
+| Links valid | do the index's sub-plan links / anchors exist → broken link → **Minor–Major** |
+
+### Step 4: Calculate Scores
 
 | Score | Meaning |
 |:-----:|---------|
@@ -268,13 +390,15 @@ Dimension 0 问 **"这把尺子量的是不是对的东西"**；Dimension 3 问 
 | ⭐⭐ | Poor — significant issues, needs revision |
 | ⭐ | Critical — not usable as-is |
 
-Start at 5; Critical −2, Major −1, Minor −0.5; floor at 1.
+Start at 5; Critical −2, Major −1, Minor −0.5; floor at 1. Every star must correspond to a concrete issue recorded above — no stars by feeling.
 
-**Dimension 0 否决规则**：只要 Dimension 0 出现任一 Critical，总判定即为 **❌ Needs Revision，与其它维度得分无关**。一个能全绿通过却没交付目标的计划不是"基本没问题"——执行它既浪费整个周期又制造虚假信心，比不执行更糟。要明说，例如：
+**Dimension 0 veto rule**: any Critical in Dimension 0 makes the overall verdict **❌ Needs Revision, regardless of the other dimensions' scores**. Say it plainly (phrasing: Step 6 items 2–3).
 
-> 其余 8 个维度均 ≥4 星，但任务 AC 全部为实现形状：把旧实现删干净即可全绿，而"大文件上传仍然可用"无人守护。综合判定 ❌ Needs Revision。
+**Dimension 9 veto rule**: **≥2 Critical misses** in Dimension 9 (or 1 that hits a demand from the user's own words) likewise makes it **❌ Needs Revision** — a dropped requirement is not in the task list the executor receives, so it cannot be recovered later.
 
-### Step 4: Write the Report
+**Scores only order the improvement priorities; they never offset these two veto lines.**
+
+### Step 5: Write the Report
 
 Write to `reports/review/{plan-name}-review.md`:
 
@@ -284,8 +408,10 @@ Write to `reports/review/{plan-name}-review.md`:
 ## Overview
 | Item | Content |
 |------|---------|
-| Plan File | {path} |
+| Plan File | {path}（多文件计划列出索引 + 全部子计划 + contracts） |
+| Plan Size | {单文件行数 / 或 索引行数 + 各子计划行数} |
 | Reviewed At | {timestamp} |
+| Read Inventory | {读了哪些文件 / 多少行；明确声明未读的部分} |
 | Overall Score | ⭐/5 |
 | Verdict | ✅ Pass / ⚠️ Conditional Pass / ❌ Needs Revision |
 
@@ -293,6 +419,7 @@ Write to `reports/review/{plan-name}-review.md`:
 | # | Dimension | Score | Key Finding |
 |:-:|-----------|:-----:|-------------|
 | 0 | 🏁 Goal Attainment | ⭐/5 | {一句话} |
+| 9 | 🕳️ Coverage Closure | ⭐/5 | {一句话：漏了几项、最严重是哪项} |
 | 1 | 📋 Completeness | ⭐/5 | {一句话} |
 | 2 | 🔍 Clarity | ⭐/5 | {一句话} |
 | 3 | 🎯 AC Quality | ⭐/5 | {一句话} |
@@ -302,6 +429,14 @@ Write to `reports/review/{plan-name}-review.md`:
 | 7 | ⚖️ Proportionality | ⭐/5 | {一句话} |
 | 8 | ✅ Internal Consistency | ⭐/5 | {一句话} |
 | | **Overall** | **⭐/5** | **{总评}** |
+
+### Verification Log（Step 2 实跑记录，报告必须含此节）
+| # | 核验对象 | 命令 | 结果 | 结论 |
+|:-:|---|---|---|---|
+| 1 | Task 2.3 AC#3 | `grep -rn 'legacy_module' src/` vs 计划写的 `grep -rn "src/legacy/module.py"` | 前者多处命中；后者 0 命中 | 空转 AC → Major |
+| 2 | 定量："`exporter.py` 1213 行" | `wc -l src/export/exporter.py` | 1213 | ✅ |
+| 3 | 验证位置"执行记录" | `grep -n "## 执行记录" plans/x.md` | 无该章节 | 不存在 → Major |
+| … | | | | |
 
 ## Detailed Findings
 
@@ -321,25 +456,51 @@ Write to `reports/review/{plan-name}-review.md`:
 |:-:|------|---------|----------------------|
 | 1 | Task {N.M} | "{AC text}" | 是 → Critical / 否 |
 
-**绿而不达路径**（本维度最重要产出；一条都构造不出要说明原因）：
+**重点覆盖（0f — 本维度最有价值产出）**：
+| G# | 我独立列出的最致命失效模式 | 计划是否覆盖 | 缺的 AC（可直接抄进计划） |
+|:-:|---|:---:|---|
+| G2 | {…} | ❌ 只覆盖 CSV，XLSX / PDF 分支无人验 | "{AC 原文} — 验证: {命令} — → G2" |
+
+**绿而不达路径**（≥3 条；多阶段/含重构目标 ≥5 条；一条都构造不出要说明具体原因）：
 | # | 路径（所有 AC 绿但目标失败的场景） | 有无 AC 拦截 | 建议补的 AC |
 |:-:|-----------------------------------|:------------:|-------------|
-| 1 | {例如：各部分 AC 均绿，但前端从未真正调用新接口} | ❌ 无 | "{AC 文本 + 验证方式 + → G#}" |
+| 1 | {例如：各部分 AC 均绿，但下游消费方从未真正调用新接口} | ❌ 无 | "{AC 文本 + 验证方式 + → G#}" |
 
 **端到端验收任务**：{✅ 存在且 AC 来自 G# / Major：缺失或只是任务 AC 复述}
 **阶段 AC 独立性**：{是否等于任务 AC 并集}
+
+### 9. 🕳️ Coverage Closure — {score}
+
+**Summary**: {扫出 N 个实体，其中 M 个无任务 / K 个无 AC}
+
+| 实体 | 出处 | 计划里的任务 | 计划里的 AC | 结论 |
+|---|---|---|:-:|---|
+| {…} | G1 分句 / 背景缺陷③ / 脚本 step 7 / 材料"对齐 X" | Task 2.8 / 无 | AC#1–3 / — | ✅ / ❌ 漏项 / ⚠️ 只做了主干 |
+
+**计划自带闭环表是否可信**：{独立重建后比对结果；失真处逐条列出}
 **结论**：{用户要的是 {X}，而 {Y} 无人验证。}
 
 ### 1–8. 其余维度
 
 每个维度统一用这张表；**≥4 星且无问题时直接写 "No issues found"，不必填表**：
 
-| # | Severity | Location | Issue | Suggestion |
-|:-:|:--------:|----------|-------|------------|
-| 1 | {Critical/Major/Minor} | {Phase/Task} | {issue} | {fix} |
+| # | Severity | Location | Issue | Evidence（命令 + 关键输出 / path:line 原话） | Suggestion |
+|:-:|:--------:|----------|-------|------------------------------------------|------------|
+| 1 | {Critical/Major/Minor} | {Phase/Task} | {issue} | {`grep -c …` → 6 命中} | {fix} |
 
-- **Dim 3** 额外加一列 `AC`（原文），并在表格后列 2–3 条"写得好的 AC"及理由。
-- **Dim 5** 额外加一列 `子维度`（阶段内聚 / 跨阶段契约 / 依赖正当性 / 并行设计 …）。
+- **Evidence 列不可空**（规则见 Step 2）。
+- **Dim 3** 额外在 Issue 里带出 `AC`（原文），并在表格后列 2–3 条"写得好的 AC"及理由。
+- **Dim 5** 额外在 Issue 前标注 `子维度`（阶段内聚 / 跨阶段契约 / 依赖正当性 / 并行设计 …）。
+
+### 8b. 多文件计划一致性（仅索引 + 子计划时）
+
+| 检查 | 结论 | 证据 |
+|---|---|---|
+| `G#` 唯一定义（子计划无新增/改写） | ✅/❌ | {grep 结果} |
+| 矩阵 ↔ 子计划 `→ G#` 聚合一致 | ✅/❌ | {差异清单} |
+| 索引任务索引表 ↔ 子计划任务一致（编号/依赖/名称） | ✅/❌ | {差异清单} |
+| 契约单点真相（无跨文件重述） | ✅/❌ | {重复定义位置} |
+| 子计划自足 + 链接有效 | ✅/❌ | {断链/缺口} |
 
 ## Issue Summary
 
@@ -357,50 +518,31 @@ Write to `reports/review/{plan-name}-review.md`:
 
 | Verdict | Condition |
 |---------|-----------|
-| ✅ **Pass** | 无 Critical、所有维度 ≥3 星、**且 Dimension 0 无 Critical** |
-| ⚠️ **Conditional Pass** | 仅有轻微 Critical，或部分维度 <3 星（Dimension 0 至少 3 星） |
-| ❌ **Needs Revision** | 存在 Critical，或总分 <3 星，**或 Dimension 0 有任一 Critical（否决项）** |
+| ✅ **Pass** | 无 Critical、所有维度 ≥3 星、**且 Dimension 0 / 9 均无 Critical** |
+| ⚠️ **Conditional Pass** | 仅有轻微 Critical，或部分维度 <3 星（Dimension 0 与 9 至少 3 星） |
+| ❌ **Needs Revision** | 存在 Critical，或总分 <3 星，**或 Dimension 0 有任一 Critical（否决项）**，**或 Dimension 9 有 ≥2 条 Critical 漏项（否决项）** |
 
 **Recommendation**：{按优先级说明改什么、改完是否需要复评}
 **Summary**：{2–3 句总体评价}
 ````
 
-### Step 5: Report to User
+### Step 6: Report to User
+
+Keep the summary tight — details live in the report file.
 
 1. **Verdict**
-2. **Goal-attainment finding**（最重要，先说）：一句话答"全绿是否等于目标达成"。若否，给出你找到的**最致命的一条绿而不达路径** + 应当补上的那条 AC。用户就是为这个来的，不要埋在格式问题后面。例如：*"3 条 AC 全为实现形状，整层删干净也能全绿；而'10MB 以上文件取回内容被截断'没有任何 AC 会变红。建议补：{AC 原文} — 验证: {命令/用例} — → G1。"*
-3. **Key strengths**
-4. **Critical issues**（若有）
-5. **Parallelism insight**：例如"Phase 2 有 4 个任务，其中 2 个可并行"或"全串行，建议重画"
-6. **Recommendation** + **报告路径**
+2. **Goal-attainment finding** (most important — say it first): one sentence answering "does all-green equal goal attainment". If not, give the **most fatal green-but-unmet path** you found plus the AC that should be added. Say it first; don't bury it behind formatting issues. Example: *"All 3 ACs are implementation-shaped: deleting the whole layer still passes; and 'a file over 10MB comes back truncated' has no AC that turns red. Suggest adding: {AC text} — Verify: {command/case} — → G1."*
+3. **Coverage finding** (second most important): *"I scanned N entities; M of them have no task: the two config panels, the sidebar info, the list filter. They are not under-specified — nobody is doing them, so all-green will not deliver what you asked for."* Give numbers and names; never just "there are a few omissions".
+5. **Evidence highlights, strengths, parallelism, recommendation**: 2–3 of the most critical actual runs (dormant AC / unreachable AC / wrong quantitative claim / missing verification location) one sentence each; then what was done well, naming the specific items; then the parallelism insight (e.g. "Phase 2 has 4 tasks, 2 of which can run in parallel"); then what to fix first and the report path
 
 ## Handle Special Cases
 
-| 情况 | 处理 |
+| Situation | Handling |
 |------|------|
-| 计划文件不存在 | 搜 `plans/*.md`，列出让用户选；没有则提示先跑 `create-plan` |
-| 单阶段、少量任务 | 正常情况：跳过跨阶段耦合检查；≤2 任务时并行图非必需；重点看 Dimension 0 与 AC 质量；Cohesion 只评任务级 |
-| 无目标契约 / 覆盖矩阵（早于 create-plan v1.2） | 自己从 概述 + 用户原话 重建目标契约再跑 Dimension 0；缺章节记 Completeness **Major**；发现的绿而不达路径记 Dimension 0 **Critical**；建议补章节 |
-| 目标在约束下根本不可达 | Dimension 0 **Critical**，指出具体阻塞点，建议用 `ask_user` 重新协商范围。把目标悄悄缩小到 AC 能覆盖的程度，是最糟的结果——看着完美，交付为零 |
-| 风险表整体缺失 | 简单计划 **Minor**；多阶段复杂计划 **Major** |
-| 缺并行执行图 | ≤2 任务：非问题。3+ 任务：依赖已清晰则 **Minor**，否则 **Major** |
-| 计划用其它语言书写 | 9 个维度照评，按内容而非语言判断 |
-| 用户只要求评某几个阶段 | 只评指定范围；跨阶段项注明"Partial review" |
-
-## Anti-Patterns
-
-| Don't | Do Instead |
-|-------|------------|
-| 不读完就开评 | 通读全文建立上下文后再打分 |
-| 只查 AC 写得准不准，不查它测的是不是目标 | 先跑 Dimension 0；精确地测错东西最危险 |
-| 看到 40 条精确 AC 就觉得严谨 | 数"目标坏了会变红"的 AC 有几条，而不是数总数 |
-| 把"全量测试通过"当收尾证据 | 具名用例 + 撤销测试 |
-| 只指出"缺目标验证"，不给具体 AC | 直接写出建议补的 AC 原文 + 验证方式 + `→ G#` |
-| 用"格式完整 / 结构清晰"反驳目标达成度问题 | Dimension 0 的 Critical 是否决项，满分也救不回来 |
-| 说"AC 可以更好"这类模糊反馈 | 指明位置与改法："Task 1.1 AC#2 应给出状态码与错误体格式" |
-| 直接改计划 | 只报告问题，改动由计划作者完成 |
-| 因为费劲就跳过某个维度 | 9 个维度都要评；单阶段计划按比例裁剪检查项 |
-| 只检查依赖是否存在 | 还要判断依赖是否正当——多余依赖会杀掉并行 |
-| 凭感觉给星 | 每颗星都要对应上面记录的具体问题 |
-| 只批评不肯定 | 也说清哪些地方做得好，建议才更容易被采纳 |
-| 用户面摘要写成长篇 | 摘要精简，细节留在报告文件里 |
+| The plan file doesn't exist | Search `plans/*.md`, list them for the user to choose; if there are none, tell them to run `create-plan` first |
+| Single phase, few tasks | Normal case: skip cross-phase coupling checks; the parallel graph is not required with ≤2 tasks; focus on Dimensions 0 / 9 and AC quality; evaluate Cohesion at the task level only. **But Dimension 9's enumeration and Step 2's actual runs are not optional** (small plans also drop entities and also contain dormant ACs) |
+| Over-long plan (>600 lines / >50KB single file) | Read it in segments (split at `### Phase`), write a one-page note after each segment before moving on; declare how many segments you read and what you skipped. **Never score after reading only the overview + goal contract** |
+| Round 2+ re-review | First produce a **line-by-line disposition table** for the previous round's findings (never trust the author's self-assessment — re-run each item); then specifically re-check "new contradictions introduced by the revision" (AC↔step conflict, a new `G#` missing from the matrix, stale numbers not synced); only then evaluate the new content |
+| The goal is simply unreachable under the constraints | Dimension 0 **Critical**: name the concrete blocker and recommend renegotiating scope with `ask_user`. Quietly shrinking the goal to what the ACs can cover is the worst outcome — perfect on paper, zero delivered |
+| The plan is written in another language | Evaluate all 10 dimensions; judge by content, not by language |
+| The user asks to review only certain phases | Review only that scope; mark cross-phase items as "Partial review" |

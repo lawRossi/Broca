@@ -1,7 +1,7 @@
 ---
 name: create-tasks
-version: "2.1.0"
-description: "Parses a plan document and creates the task hierarchy **one phase at a time** in the Task Management Tool. Use AFTER `create-plan`, in a loop with `execute-tasks`."
+version: "2.2.0"
+description: "Parses a plan document and creates the task hierarchy in the Task Management Tool. Use AFTER `create-plan`, in a loop with `execute-tasks`."
 ---
 
 # Create Tasks from Plan Document
@@ -91,7 +91,7 @@ This makes it trivial to search and filter tasks by plan name.
 
 This step happens only once, at the very beginning, before any phase tasks are created.
 
-Locate and read the plan document. The plan is always at `plans/{plan-name}.md` unless the user specifies otherwise.
+Locate and read the plan document. The plan is usually at `plans/{plan-name}.md` unless the user specifies otherwise.
 
 ```json
 {
@@ -99,6 +99,14 @@ Locate and read the plan document. The plan is always at `plans/{plan-name}.md` 
     "path": "plans/{plan-name}.md"
 }
 ```
+
+**If the plan is split** (an index that links to `plans/{plan-name}/phase-*.md`, plus possibly `contracts.md`), read it in this order:
+
+1. **Index** (`plans/{plan-name}.md`) — 概述 / 目标契约 `G#` / 覆盖矩阵 / 任务索引表 / 阶段地图。The `G#` definitions and the matrix exist **only** here.
+2. **The current phase's sub-plan** (`plans/{plan-name}/phase-{N}-{slug}.md`) — task fields (steps / expected output / dependencies / ACs) live here, not in the index.
+3. **`contracts.md`** if present — cross-phase shared types / schemas / interfaces.
+
+> Never create tasks from the index alone: the index deliberately keeps only one line per task, so its absence of detail is not a missing detail. Before creating Phase N's tasks, you must have read Phase N's sub-plan in full.
 
 Extract the following from the plan:
 - **Plan title and goal** (for master task)
@@ -188,6 +196,8 @@ For each Task item inside the **current phase only**, create a child task:
 
 > If a task has no explicit `依赖` field (plan predates v1.1), infer dependencies from the `并行执行图` or mark as `[]` and flag for the user.
 
+For split plans, use the **sub-plan path** in `files` (or both index and sub-plan) so the executor re-reads the right file at execution time.
+
 ```json
 {
     "action": "create",
@@ -223,12 +233,6 @@ Cross-reference the returned children against this phase's task list in the plan
 
 
 ## Handle Special Cases
-
-### Case: No plan document exists yet
-
-If there is no plan document, you cannot create tasks from it. Ask the user to run `create-plan` first:
-
-> "No plan document found at `plans/`. Please use `create-plan` skill first to generate a plan, then I can create tasks from it."
 
 ### Case: Single-phase plan
 
