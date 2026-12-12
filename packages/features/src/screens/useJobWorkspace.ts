@@ -154,8 +154,12 @@ export function useJobWorkspace(options: UseJobWorkspaceOptions = {}): JobWorksp
   }
 
   async function deleteJob(jobId: string): Promise<void> {
+    const wasOpen = store.selectedJobId === jobId
     await store.deleteJob(jobId)
-    if (store.selectedJobId === undefined) options.onDeleted?.(jobId)
+    // 同 `useTaskWorkspace.deleteTask`：只有「删掉的正是详情里打开的那个 Job」才让宿主
+    // 导航。旧写法只判断 `selectedJobId === undefined`，于是列表删除（本就没有打开的
+    // 详情）也会触发 `onDeleted` —— VS Code 上删列表里任意一个 Job 都被踢回聊天屏。
+    if (wasOpen && store.selectedJobId === undefined) options.onDeleted?.(jobId)
   }
 
   const listProps: JobListProps = {

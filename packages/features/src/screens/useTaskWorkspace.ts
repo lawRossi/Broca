@@ -39,7 +39,13 @@ export interface TaskListProps {
   selected: readonly string[]
 }
 
-/** `TaskListScreen.vue` 的 emits 契约（`open` / `edit` / `create` 由宿主决定去哪）。 */
+/**
+ * `TaskListScreen.vue` 的 emits 契约（`open` / `edit` / `create` 由宿主决定去哪）。
+ *
+ * `delete` 必须在这里：宿主是 `v-on="listHandlers"` 一把转发，自己不再单独绑 `@delete`
+ * （与 `JobListHandlers` 对齐）。漏掉这一项时卡片右侧的删除按钮会 `emit('delete')`
+ * 到空气里 —— 看着像「点了没反应」。
+ */
 export interface TaskListHandlers {
   'update:keyword': (value: string) => void
   'update:status': (value: string) => void
@@ -55,6 +61,7 @@ export interface TaskListHandlers {
   selectAll: () => void
   deselectAll: () => void
   updateStatus: (payload: { taskId: string; status: TaskStatus }) => void
+  delete: (taskId: string) => void
 }
 
 export interface TaskDetailProps {
@@ -207,9 +214,13 @@ export function useTaskWorkspace(options: UseTaskWorkspaceOptions = {}): TaskWor
   }
 
   async function deleteTask(taskId: string): Promise<void> {
+    const wasOpen = store.selectedTaskId === taskId
     await store.deleteTask(taskId)
     // store 只在用户确认删除后才清掉选中项：宿主据此决定要不要离开详情。
-    if (store.selectedTaskId === undefined) options.onDeleted?.(taskId)
+    // 只有「删掉的正是详情里打开的那个任务」才通知宿主导航 —— 从列表删别的任务时
+    // 详情/路由都该原地不动（否则 Web 的 `router.replace({ path: '/tasks' })` 会把
+    // `?session_id` / `?parent_id` 这些筛选参数一起丢掉）。
+    if (wasOpen && store.selectedTaskId === undefined) options.onDeleted?.(taskId)
   }
 
   const listProps: TaskListProps = {
@@ -295,6 +306,9 @@ export function useTaskWorkspace(options: UseTaskWorkspaceOptions = {}): TaskWor
     },
     updateStatus: (payload) => {
       void store.updateTask(payload.taskId, { status: payload.status })
+    },
+    delete: (taskId) => {
+      void deleteTask(taskId)
     },
   }
 

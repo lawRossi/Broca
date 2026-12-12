@@ -8,6 +8,8 @@
  * 逻辑收口到这两个 composable 后，用它们的行为把两端一起钉住。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
@@ -253,6 +255,70 @@ describe('useTaskWorkspace', () => {
     expect(store.selectedTaskId).toBeUndefined()
   })
 
+  /**
+   * 回归（用户报「task 管理页点卡片上的删除按钮没反应」）：
+   * `TaskListScreen` 的删除按钮 `emit('delete')`，两个宿主都是 `v-on="listHandlers"`
+   * 一把转发、从不单独绑 `@delete`；而 `TaskListHandlers` 里当初只搬了详情抽屉的
+   * `delete`（`detailHandlers`），列表少了一份 —— 事件发出去没人接，点了毫无反应。
+   * 这里同时钉住「handler 存在」和「handler 真的发出 DELETE」。
+   */
+  it('列表卡片上的删除按钮接线到 deleteTask（此前 handler 缺失，点了一点反应都没有）', async () => {
+    const call = api(ctx, taskTable())
+    const store = useTaskStore()
+
+    let binding!: ReturnType<typeof useTaskWorkspace>
+    harness(() => {
+      binding = useTaskWorkspace()
+    })
+    await flushPromises()
+
+    const handler = (binding.listHandlers as unknown as Record<string, unknown>).delete
+    expect(typeof handler, 'listHandlers.delete 必须存在，否则列表删除按钮 emit 到空气里').toBe('function')
+
+    binding.listHandlers.delete(TASK.task_id)
+    await flushPromises()
+
+    expect(call.mock.calls.map(([op]) => op)).toContain('deleteTask')
+    expect(call.mock.calls.find(([op]) => op === 'deleteTask')![1]).toMatchObject({ task_id: TASK.task_id })
+    expect(store.selectedTasks).not.toContain(TASK.task_id)
+  })
+
+  it('从列表删非当前打开的任务不会触发宿主导航（否则 Web 的 ?session_id 会被冲掉）', async () => {
+    api(ctx, taskTable())
+    const onDeleted = vi.fn()
+
+    let binding!: ReturnType<typeof useTaskWorkspace>
+    harness(() => {
+      binding = useTaskWorkspace({ onDeleted })
+    })
+    await flushPromises()
+
+    binding.listHandlers.delete(TASK.task_id)
+    await flushPromises()
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it('删掉的正是详情里打开的任务时，通知宿主离开详情（且只通知一次）', async () => {
+    api(ctx, taskTable())
+    const store = useTaskStore()
+    const onDeleted = vi.fn()
+
+    let binding!: ReturnType<typeof useTaskWorkspace>
+    harness(() => {
+      binding = useTaskWorkspace({ onDeleted })
+    })
+    await flushPromises()
+
+    await binding.openTask(TASK.task_id)
+    expect(store.selectedTaskId).toBe(TASK.task_id)
+
+    binding.listHandlers.delete(TASK.task_id)
+    await flushPromises()
+
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+    expect(onDeleted).toHaveBeenCalledWith(TASK.task_id)
+  })
+
   it('创建任务时带上当前会话筛选（与 Web 旧行为一致）', async () => {
     api(ctx, taskTable())
     const store = useTaskStore()
@@ -265,6 +331,58 @@ describe('useTaskWorkspace', () => {
 
     await binding.createTask({ name: 'New', description: 'desc' })
     expect(store.sessionFilter).toBe('s-1')
+  })
+})
+
+/**
+ * 结构性回归：两个宿主对列表屏都是 `v-on="listHandlers"` 一把转发，自己不再逐个
+ * `@xxx` 绑定。类型系统抓不住这件事 —— `TaskListHandlers` 少一个键只是「少声明」，
+ * 屏幕上那次 `emit()` 会被静默丢弃（任务卡片的删除按钮就是这么死的）。
+ * 所以直接拿屏幕的 `defineEmits` 和 handler 表对账：除了明确由宿主决定去向的
+ * 事件（`navigate` / `open` / `edit` / `create`），其余必须都有 handler。
+ */
+describe('列表屏 emits ↔ listHandlers 对账', () => {
+  const HOST_OWNED = ['navigate', 'open', 'edit', 'create']
+
+  /** 从 `defineEmits<{ ... }>()` 里抽出事件名（`'update:status'` / `refresh` 两种写法）。 */
+  function emittedEvents(file: string): string[] {
+    const source = readFileSync(fileURLToPath(new URL(file, import.meta.url)), 'utf8')
+    const block = source.match(/defineEmits<\{([\s\S]*?)\}>\(\)/)
+    expect(block, `${file} 里找不到 defineEmits 块`).not.toBeNull()
+    return [...block![1]!.matchAll(/^\s+'?([A-Za-z][\w:.-]*)'?:/gm)].map((match) => match[1]!)
+  }
+
+  function bindings() {
+    resetPlatformForTests()
+    setActivePinia(createPinia())
+    providePlatform(createTestPlatform())
+    let taskHandlers: Record<string, unknown> = {}
+    let jobHandlers: Record<string, unknown> = {}
+    harness(() => {
+      taskHandlers = useTaskWorkspace().listHandlers as unknown as Record<string, unknown>
+      jobHandlers = useJobWorkspace().listHandlers as unknown as Record<string, unknown>
+    })
+    return { taskHandlers, jobHandlers }
+  }
+
+  it('TaskListScreen 的每个非宿主事件都有 handler（回归：delete 曾整条缺失）', async () => {
+    const events = emittedEvents('./TaskListScreen.vue')
+    expect(events).toContain('delete')
+
+    const { taskHandlers } = bindings()
+    await flushPromises()
+
+    const missing = events.filter((event) => !HOST_OWNED.includes(event) && typeof taskHandlers[event] !== 'function')
+    expect(missing, `TaskListScreen 这些事件没有任何 listHandlers 接管：${missing.join(', ')}`).toEqual([])
+  })
+
+  it('JobListScreen 的每个非宿主事件都有 handler（同一把转发的常态基线）', async () => {
+    const events = emittedEvents('./JobListScreen.vue')
+    const { jobHandlers } = bindings()
+    await flushPromises()
+
+    const missing = events.filter((event) => !HOST_OWNED.includes(event) && typeof jobHandlers[event] !== 'function')
+    expect(missing, `JobListScreen 这些事件没有任何 listHandlers 接管：${missing.join(', ')}`).toEqual([])
   })
 })
 
@@ -331,5 +449,38 @@ describe('useJobWorkspace', () => {
     await flushPromises()
     expect(call.mock.calls.map(([op]) => op)).toContain('executeJobNow')
     expect(store.jobs).toHaveLength(1)
+  })
+
+  it('从列表删 Job 不会把宿主踢走（旧判定 `selectedJobId === undefined` 必然命中）', async () => {
+    api(ctx, jobTable())
+    const onDeleted = vi.fn()
+
+    let binding!: ReturnType<typeof useJobWorkspace>
+    harness(() => {
+      binding = useJobWorkspace({ onDeleted })
+    })
+    await flushPromises()
+
+    binding.listHandlers.delete(JOB.job_id)
+    await flushPromises()
+    expect(onDeleted).not.toHaveBeenCalled()
+  })
+
+  it('删掉的正是详情里打开的 Job 时才通知宿主离开（VS Code 退屏 / Web 改路由）', async () => {
+    api(ctx, jobTable())
+    const onDeleted = vi.fn()
+
+    let binding!: ReturnType<typeof useJobWorkspace>
+    harness(() => {
+      binding = useJobWorkspace({ onDeleted })
+    })
+    await flushPromises()
+
+    await binding.openJob(JOB.job_id)
+    binding.listHandlers.delete(JOB.job_id)
+    await flushPromises()
+
+    expect(onDeleted).toHaveBeenCalledTimes(1)
+    expect(onDeleted).toHaveBeenCalledWith(JOB.job_id)
   })
 })
