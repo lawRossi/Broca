@@ -175,6 +175,25 @@ class TestLLMErrorPath:
         assert [(code, severity) for _, code, severity in errors] == [("LLM_AUTH_ERROR", "error")]
 
     @pytest.mark.asyncio
+    async def test_media_rejected_not_retried(self):
+        """回归：``LLM_MEDIA_REJECTED`` 是确定性失败（同一张图必然同样被拒），
+        必须立刻抛出，不能像其它 LLMError 那样睡 3 次再抛。
+
+        背景：session_04f12050980a4c8b 里一条 SVG 图导致的 400 被重试了 3 轮。
+        """
+        rejected = LLMError("invalid image_url", error_code=ErrorCode.LLM_MEDIA_REJECTED)
+        strategy = await _make_strategy([rejected] * 10)
+        errors, on_error = _recorder()
+        with patch(f"{STRATEGY_MODULE}.asyncio.sleep", new=AsyncMock()) as mock_sleep:
+            with pytest.raises(LLMError) as ei:
+                await strategy.call([], [], on_error=on_error)
+
+        assert ei.value.error_code == ErrorCode.LLM_MEDIA_REJECTED
+        assert mock_sleep.await_count == 0
+        assert strategy._llm_client.attempts == 1
+        assert errors == []  # 不产生 "正在重试" 通知
+
+    @pytest.mark.asyncio
     async def test_other_llm_error_exhausts_raises(self):
         """Migrated from ``test_loop_engine.TestRateLimitRetry``: retried
         ``step_max_errors - 1`` times, then raised (no extra sleep)."""

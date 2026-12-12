@@ -58,6 +58,32 @@ _EXCEPTION_MAP: list[tuple[type, ErrorCode, str]] = [
     (BadRequestError, ErrorCode.LLM_ERROR, "LLM 请求错误"),
 ]
 
+# 400/InvalidRequest 中"媒体被拒"的特征串：服务商的文案通常很含糊（DeepSeek 系对不支持
+# 的图片格式返回 "Invalid base64 image_url"，真实错误码是 UnsupportedImageFormat），
+# 因此只要能看出是图片/媒体参数问题，就归为 LLM_MEDIA_REJECTED，避免被误判成认证问题。
+_MEDIA_ERROR_HINTS = (
+    "image_url",
+    "image url",
+    "base64",
+    "unsupported image",
+    "invalid image",
+    "image format",
+    "video_url",
+    "audio_url",
+)
+
+# 明确的认证失败措辞（不能包含裸 "invalid"，否则 "Invalid base64 image_url" 会被误判）
+_AUTH_ERROR_HINTS = (
+    "api key",
+    "api_key",
+    "apikey",
+    "authentication",
+    "unauthorized",
+    "invalid token",
+    "auth failed",
+    "auth error",
+)
+
 
 class LiteLLMClient(LLMClientABC):
     """Default LLM Client implementation using LiteLLM.
@@ -360,6 +386,16 @@ class LiteLLMClient(LLMClientABC):
     ) -> LLMError:
         """子分类 InvalidRequestError / BadRequestError 为更精确的 ErrorCode."""
         error_msg = str(e).lower()
+        # 媒体被拒：服务商的报错文案常常极具误导性（DeepSeek 系对不支持的图片格式
+        # 返回 ``Invalid base64 image_url``，实际错误码是 UnsupportedImageFormat），
+        # 必须先于 auth 判断，否则会被 "invalid" 误导成 API Key 问题。
+        if any(hint in error_msg for hint in _MEDIA_ERROR_HINTS):
+            return LLMError(
+                message=f"LLM 拒绝了请求中的图片 (provider: {provider}, model: {model_name}): {e}",
+                error_code=ErrorCode.LLM_MEDIA_REJECTED,
+                details={"provider": provider, "model": model_name},
+                cause=e,
+            )
         # InvalidRequestError: 模型不存在/不可用
         if isinstance(e, InvalidRequestError) and "model" in error_msg and (
             "not found" in error_msg
@@ -373,11 +409,10 @@ class LiteLLMClient(LLMClientABC):
                 details={"provider": provider, "model": model_name},
                 cause=e,
             )
-        # BadRequestError: 某些提供商对无效 API Key 返回 400 而非 401
-        if isinstance(e, BadRequestError) and (
-            "auth" in error_msg
-            or "api key" in error_msg
-            or "invalid" in error_msg
+        # BadRequestError: 某些提供商对无效 API Key 返回 400 而非 401。
+        # 注意只匹配明确的认证措辞——不能用裸 "invalid"（见上面的媒体误判）。
+        if isinstance(e, BadRequestError) and any(
+            hint in error_msg for hint in _AUTH_ERROR_HINTS
         ):
             return LLMError(
                 message=f"API Key 认证失败 (provider: {provider}): {e}",

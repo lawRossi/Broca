@@ -38,6 +38,8 @@ class RetryLLMStrategy(LLMStrategy):
       ``step_max_errors`` consecutive times; the counter resets on success.
     - Other ``LLMError``: retried with the same parameters, re-raised once
       ``step_max_errors`` is reached (error code preserved for the caller).
+    - ``LLM_MEDIA_REJECTED``: deterministic failure (the same image would be
+      rejected again), so it is re-raised immediately without retrying.
     - Timeout / unexpected exception: retried with the same parameters,
       ``LLMCallResult(success=False)`` once exhausted.
     - Empty response (call succeeded but aggregation is empty): soft failure —
@@ -189,8 +191,13 @@ class RetryLLMStrategy(LLMStrategy):
                     await asyncio.sleep(self._retry_delay)
                     continue
 
+                if e.error_code == ErrorCode.LLM_MEDIA_REJECTED:
+                    # 确定性失败：重试只会重复同样的请求体（同一张图 → 同样的 400），
+                    # 白白等 3 个 retry delay，直接抛出交给上层提示用户。
+                    logger.error(f"LLM rejected media, not retrying: {e}")
+                    raise
+
                 errors += 1
-                logger.error(f"LLM error ({e.error_code}): {e}")
                 if errors == self._max_errors:
                     logger.error("Too many LLM errors, aborting...")
                     raise

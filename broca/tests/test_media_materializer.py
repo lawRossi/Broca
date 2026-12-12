@@ -212,3 +212,82 @@ class TestNoMutation:
         out = await mat.materialize_messages(msgs, "prov", "m")
         assert out[0]["content"] == "plain text"
         assert out[1]["content"][0]["image_url"]["url"] == "https://x/a.png"
+
+
+class TestNonWireImageMime:
+    """回归（session_04f12050980a4c8b）：``image/svg+xml`` 这类服务商必然拒绝的 mime
+    必须降级为文本链接，而不是把 base64 发出去撞 400。
+
+    背景：``read_image`` 曾把 Rich 导出的 SVG 注入为 image_url，DeepSeek 系返回
+    ``400 InvalidParameter.UnsupportedImageFormat``（文案误导为 "Invalid base64
+    image_url"）。更严重的是 ref 会持久化进历史，导致该会话此后每个 turn 都失败。
+    """
+
+    @pytest.mark.asyncio
+    async def test_svg_local_ref_downgraded_to_text_link(self):
+        mat = MediaMaterializer(make_config())
+        ref = encode_media_ref(
+            {"kind": "local", "path": "/tmp/shot.svg", "url": "https://cdn/shot.svg",
+             "sha256": "a", "mime": "image/svg+xml", "size": 10804}
+        )
+        out = await mat.materialize_messages(image_msg(ref), "prov", "m")
+        part = out[0]["content"][0]
+        assert part["type"] == "text"
+        assert "https://cdn/shot.svg" in part["text"]
+        assert "image/svg+xml" in part["text"]
+        # 不能残留 image_url（否则会被原样发给服务商）
+        assert "image_url" not in part
+
+    @pytest.mark.asyncio
+    async def test_svg_cloud_ref_downgraded_to_text_link(self):
+        mat = MediaMaterializer(make_config())
+        ref = encode_media_ref(
+            {"kind": "cloud", "key": "uploads/x.svg", "url": "https://cdn/x.svg",
+             "sha256": "a", "mime": "image/svg+xml", "size": 100}
+        )
+        out = await mat.materialize_messages(image_msg(ref), "prov", "m")
+        assert out[0]["content"][0]["type"] == "text"
+        assert "https://cdn/x.svg" in out[0]["content"][0]["text"]
+
+    @pytest.mark.asyncio
+    async def test_svg_mime_with_charset_param_downgraded(self):
+        mat = MediaMaterializer(make_config())
+        ref = encode_media_ref(
+            {"kind": "local", "path": "/tmp/s.svg", "url": "/x.svg",
+             "sha256": "a", "mime": "image/svg+xml; charset=utf-8", "size": 100}
+        )
+        out = await mat.materialize_messages(image_msg(ref), "prov", "m")
+        assert out[0]["content"][0]["type"] == "text"
+
+    @pytest.mark.asyncio
+    async def test_svg_ref_is_not_read_from_disk(self):
+        """降级发生在取字节之前：路径不存在也不应抛错/读盘。"""
+        mat = MediaMaterializer(make_config())
+        ref = encode_media_ref(
+            {"kind": "local", "path": "/definitely/not/here.svg", "url": "/x.svg",
+             "sha256": "a", "mime": "image/svg+xml", "size": 10}
+        )
+        out = await mat.materialize_messages(image_msg(ref), "prov", "m")
+        assert out[0]["content"][0]["type"] == "text"
+
+    @pytest.mark.asyncio
+    async def test_raster_image_still_inlined(self, tmp_path):
+        """白名单内的格式（png/jpeg/webp/gif/bmp）不受影响。"""
+        import base64
+
+        data = b"\x89PNG\r\n\x1a\nbody"
+        for mime, ext in [
+            ("image/png", "png"),
+            ("image/jpeg", "jpg"),
+            ("image/webp", "webp"),
+            ("image/gif", "gif"),
+            ("image/bmp", "bmp"),
+        ]:
+            p = tmp_path / f"a.{ext}"
+            p.write_bytes(data)
+            mat = MediaMaterializer(make_config())
+            ref = local_ref(str(p), mime=mime, sha=mime)
+            out = await mat.materialize_messages(image_msg(ref), "prov", "m")
+            url = out[0]["content"][0]["image_url"]["url"]
+            assert url.startswith(f"data:{mime};base64,")
+            assert base64.b64decode(url.split(",", 1)[1]) == data

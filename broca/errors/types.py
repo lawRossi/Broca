@@ -40,6 +40,12 @@ class ErrorCode(str, Enum):
         "LLM 模型不可用或不存在",
         "请检查 configs/llm_config.json 中的模型配置是否正确",
     )
+    LLM_MEDIA_REJECTED = (
+        "LLM_MEDIA_REJECTED",
+        "error",
+        "LLM 拒绝了请求中的图片（格式或内容不受支持）",
+        "请改用 PNG/JPEG/WebP/GIF 等受支持的图片格式，SVG 需先转换为 PNG",
+    )
     LLM_CONTEXT_WINDOW_EXCEEDED = (
         "LLM_CONTEXT_WINDOW_EXCEEDED", "error",
         "对话超出模型上下文长度限制",

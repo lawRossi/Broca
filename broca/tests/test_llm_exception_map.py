@@ -157,6 +157,59 @@ class TestExceptionClassification:
         err = client._classify_request_error(exc, "openai", "gpt-4", "LLM error")
         assert err.info.code == ErrorCode.LLM_AUTH_ERROR
 
+    # ── Regression: session_04f12050980a4c8b ──────────────────────────────
+    # DeepSeek 系对不受支持的图片格式返回 400 "Invalid base64 image_url"
+    # （真实错误码 UnsupportedImageFormat）。旧实现只要消息含 "invalid" 就判成
+    # LLM_AUTH_ERROR，于是用户被引导去检查 api_key —— 完全指错方向，而且这个
+    # 确定性 400 还被重试了 3 次。
+
+    def test_classify_request_error_media_rejected_is_not_auth(self):
+        client = _make_client()
+        exc = BadRequestError(
+            message=(
+                "Invalid base64 image_url Request id: 021797083965126c89caaa662fa74e2de66eb6b6ef67214d7ec40"
+            ),
+            model="deepseek-v4-flash",
+            llm_provider="openai",
+        )
+        err = client._classify_request_error(exc, "zhichuan", "deepseek-v4-flash", "test")
+        assert err.info.code == ErrorCode.LLM_MEDIA_REJECTED
+        assert "认证" not in err.info.message
+
+    def test_classify_request_error_media_rejected_with_error_code(self):
+        """服务商返回结构化错误码时同样归为媒体被拒。"""
+        client = _make_client()
+        exc = BadRequestError(
+            message="InvalidParameter.UnsupportedImageFormat: unsupported image format",
+            model="m",
+            llm_provider="openai",
+        )
+        err = client._classify_request_error(exc, "p", "m", "test")
+        assert err.info.code == ErrorCode.LLM_MEDIA_REJECTED
+
+    def test_classify_request_error_unauthorized_still_auth(self):
+        """真正的认证失败措辞不能被媒体分支吞掉。"""
+        client = _make_client()
+        for message in (
+            "Authentication failed",
+            "Unauthorized: invalid token",
+            "Incorrect API key provided",
+        ):
+            exc = BadRequestError(message=message, model="m", llm_provider="openai")
+            err = client._classify_request_error(exc, "p", "m", "test")
+            assert err.info.code == ErrorCode.LLM_AUTH_ERROR, message
+
+    def test_classify_request_error_bare_invalid_is_not_auth(self):
+        """裸 "invalid" 不再触发认证判定（旧的误判来源）。"""
+        client = _make_client()
+        exc = BadRequestError(
+            message="invalid parameter: temperature",
+            model="m",
+            llm_provider="openai",
+        )
+        err = client._classify_request_error(exc, "p", "m", "LLM 请求参数错误")
+        assert err.info.code == ErrorCode.LLM_ERROR
+
 
 @pytest.mark.asyncio
 class TestGetStreamResponseIntegration:

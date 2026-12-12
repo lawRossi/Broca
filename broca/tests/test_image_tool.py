@@ -853,3 +853,102 @@ class TestFullToolExecution:
         d = result.to_dict()
         assert "extra_context_messages" not in d
         assert d["status"] == ToolStatus.SUCCESS
+
+
+# ── Non-wire image formats (regression: session_04f12050980a4c8b) ──
+
+
+class TestNonWireImageFormat:
+    """SVG（及任何服务商不接受的 mime）必须在注入前被拒绝。
+
+    回归背景：``read_image`` 曾把 ``/tmp/header_120.svg`` 注入为 image_url，物化后
+    发送 ``data:image/svg+xml;base64,...``，DeepSeek 系直接返回
+    ``400 InvalidParameter.UnsupportedImageFormat``。由于 ref 会持久化进历史，该
+    session 之后每个 turn 都在重发这张图 → 会话完全卡死（连续多个 turn 失败，
+    undo 也救不回来）。
+    """
+
+    @pytest.fixture
+    def dummy_svg(self, tmp_path):
+        svg = tmp_path / "shot.svg"
+        svg.write_text('<svg xmlns="http://www.w3.org/2000/svg"><rect/></svg>')
+        return str(svg)
+
+    @pytest.mark.asyncio
+    async def test_svg_returns_actionable_error(
+        self, tool, context, mock_agent, dummy_svg
+    ):
+        ctx = ToolCallContext()
+        ctx.workspace = context.workspace
+        ctx.agent = mock_agent
+
+        result = await tool._execute({"file_path": dummy_svg}, ctx)
+
+        assert result.status == ToolStatus.ERROR
+        assert "image/svg+xml" in result.content
+        assert "PNG" in result.content
+        # 关键：绝不能注入 image_url 上下文（那是会话被毒化的来源）
+        assert result.extra_context_messages == []
+
+    @pytest.mark.asyncio
+    async def test_svg_rejected_before_any_upload(
+        self, tool, context, mock_agent, dummy_svg, mock_storage_cloudflare
+    ):
+        """降级发生在存储分支之前：配置了云存储也不应触发上传。"""
+        ctx = ToolCallContext()
+        ctx.workspace = context.workspace
+        ctx.agent = mock_agent
+
+        mock_cfg = MagicMock()
+        mock_cfg.storage = mock_storage_cloudflare
+        with patch("broca.tools.image.get_configs", return_value=mock_cfg), patch.object(
+            ReadImage, "_create_s3_client"
+        ) as mock_create:
+            result = await tool._execute({"file_path": dummy_svg}, ctx)
+
+        assert result.status == ToolStatus.ERROR
+        mock_create.assert_not_called()
+        assert result.extra_context_messages == []
+
+    @pytest.mark.asyncio
+    async def test_raster_image_still_injected(
+        self, tool, context, mock_agent, dummy_image
+    ):
+        """PNG 等受支持格式行为不变。"""
+        ctx = ToolCallContext()
+        ctx.workspace = context.workspace
+        ctx.agent = mock_agent
+
+        mock_cfg = MagicMock()
+        mock_cfg.storage = MagicMock()
+        mock_cfg.storage.backend = ""
+        with patch("broca.tools.image.get_configs", return_value=mock_cfg):
+            result = await tool._execute({"file_path": dummy_image}, ctx)
+
+        assert result.status == ToolStatus.SUCCESS
+        assert len(result.extra_context_messages) == 1
+        part = result.extra_context_messages[0]["llm_message"]["content"][0]
+        assert part["type"] == "image_url"
+
+    @pytest.mark.asyncio
+    async def test_description_warns_about_svg(self, tool):
+        """工具描述必须显式警告 SVG 不可用（避免模型再踩同一个坑）。"""
+        desc = tool.description.lower()
+        assert "svg" in desc
+        assert "png" in desc
+        param_desc = tool.parameters["properties"]["file_path"]["description"].lower()
+        assert "svg" in param_desc
+
+    @pytest.mark.asyncio
+    async def test_known_but_non_wire_format_gets_conversion_hint(
+        self, tool, context, tmp_path
+    ):
+        """比如 .tiff：是图片但不能作为视觉输入，报错应给出转换建议而非"不是图片文件"。"""
+        f = tmp_path / "scan.tiff"
+        f.write_bytes(b"II*\x00fake-tiff")
+        result = await tool._execute({"file_path": str(f)}, context)
+        assert result.status == ToolStatus.ERROR
+        assert ".tiff" in result.content
+        assert "不是图片文件" not in result.content
+        assert "PNG" in result.content
+        assert result.extra_context_messages == []

@@ -8,6 +8,9 @@
 单 part 决策树（二选一 + 压缩兜底 + 报错，无 url 兜底）：
 
 1. 读该 provider/model 的 ``meta.modality``，不支持该模态 → 降级为文本链接。
+1.5. 图片 mime 不在 ``WIRE_SUPPORTED_IMAGE_MIMES``（典型 ``image/svg+xml``）→ 降级为
+   文本链接。这类 mime 会被服务商拒绝，而 ref 持久化在历史里会反复重发，报错会让
+   整个会话此后每轮都失败，故只能降级（详见常量注释）。
 2. 支持时按「该 provider 是否配置 ``files_api``」二选一（files_api 是 **provider 级**
    能力——同一 provider 共享同一上传端点/认证/配额，故配置在 ``{provider}.files_api``，
    与 ``base_url``/``api_key``/``models`` 平级，不再放在 model 的 meta 里）：
@@ -37,6 +40,20 @@ logger = get_logger(__name__)
 # 默认阈值（MB）
 DEFAULT_MAX_INLINE_MB = 4
 DEFAULT_FILES_API_MAX_MB = 64
+
+# 可作为 wire 图片输入发给 LLM 的 mime 白名单（主流 OpenAI 兼容服务商的支持面）。
+# 不在白名单里的图片类型（典型：``image/svg+xml``）无论 base64 还是 files_api 上传
+# 都会被服务商拒绝（DeepSeek 系返回 400 ``InvalidParameter.UnsupportedImageFormat``，
+# 但文案误导为 "Invalid base64 image_url"）。这类 part 直接降级为文本链接，避免
+# 一张不可用的图片把整段历史"毒化"（每次请求重发 → 每个 turn 都失败）。
+WIRE_SUPPORTED_IMAGE_MIMES = frozenset({
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/bmp",
+})
 
 # part 类型 → modality key
 _MODALITY_KEY = {"image_url": "image", "video_url": "video"}
@@ -170,6 +187,25 @@ class MediaMaterializer:
         size = int(ref.get("size") or 0)
         file_name = self._ref_display_name(ref)
         mime = ref.get("mime") or ""
+
+        # 1.5 图片 mime 不在 wire 白名单（典型：``image/svg+xml``）→ 降级为文本链接。
+        # 服务商必然拒绝这类 mime（DeepSeek 系报 400 UnsupportedImageFormat），而 ref 会
+        # 持久化进历史、每个 turn 重新物化重发，故必须在此降级而不是报错——否则一条
+        # 不可用的图片会让该会话此后每一轮都失败（"毒化"历史上无法自愈）。
+        if part_type == "image_url" and not self.is_wire_image_mime(mime):
+            link = ref.get("url") or ""
+            logger.warning(
+                f"media part mime {mime!r} cannot be sent as image input "
+                f"({file_name}), downgraded to text link"
+            )
+            return {
+                "type": "text",
+                "text": (
+                    f"文件链接：{link}（{mime or '未知格式'} 无法作为图片输入给模型，"
+                    f"请转换为 PNG/JPEG 后重新提供）"
+                ),
+            }
+
         # 仅图片可压缩；视频/音频等不可压缩，超阈值直接报错（不尝试压缩）
         can_compress = mime.startswith("image/")
 
@@ -482,6 +518,12 @@ class MediaMaterializer:
         return f"data:{mime};base64,{encoded}"
 
     @staticmethod
+    def is_wire_image_mime(mime: str) -> bool:
+        """mime 是否可安全地作为 wire 图片输入（见 ``WIRE_SUPPORTED_IMAGE_MIMES``）。"""
+        base = (mime or "").split(";", 1)[0].strip().lower()
+        return base in WIRE_SUPPORTED_IMAGE_MIMES
+
+    @staticmethod
     def _ref_display_name(ref: dict) -> str:
         return (
             ref.get("url")
@@ -491,4 +533,4 @@ class MediaMaterializer:
         )
 
 
-__all__ = ["MediaMaterializer"]
+__all__ = ["MediaMaterializer", "WIRE_SUPPORTED_IMAGE_MIMES"]

@@ -14,6 +14,13 @@ The injected ``image_url`` uses a lightweight ``ref://`` reference (see
 
 The actual wire representation (base64 / files_api file_id) is produced later,
 only right before the request is sent to the LLM.
+
+Only **raster** formats the providers actually accept (PNG/JPEG/GIF/WebP/BMP) are
+injected as ``image_url``. Vector/other formats (notably ``.svg``) are rejected
+here with an actionable error: providers return 400 (DeepSeek:
+``UnsupportedImageFormat``, worded as the misleading "Invalid base64 image_url")
+and — worse — an injected-but-unusable ref persists in history, so every later
+turn would fail. See ``MediaMaterializer.is_wire_image_mime``.
 """
 
 import asyncio
@@ -26,11 +33,14 @@ from urllib.parse import quote
 
 from broca.configs import get_configs
 from broca.logging_config import get_logger
+from broca.media.materializer import MediaMaterializer
 from broca.media.ref import encode_media_ref
 from broca.tools.tool import Tool, ToolCallContext, ToolResult, ToolStatus
 
 logger = get_logger(__name__)
 
+# 工具层面允许"读取"的扩展名（含 .svg：虽然不能作为视觉输入给模型，
+# 但仍需要给出针对性的错误提示，而不是通用的"不是图片文件"）。
 SUPPORTED_IMAGE_EXTENSIONS = {
     ".png",
     ".jpg",
@@ -39,6 +49,18 @@ SUPPORTED_IMAGE_EXTENSIONS = {
     ".webp",
     ".bmp",
     ".svg",
+}
+
+# 确实是图片、但无法作为视觉输入发给模型的格式（读了也没用，必须转换）。
+# 用于把报错从"不是图片文件"纠正为可执行的转换建议。
+NON_WIRE_IMAGE_EXTENSIONS = {
+    ".svg",
+    ".tiff",
+    ".tif",
+    ".heic",
+    ".heif",
+    ".ico",
+    ".avif",
 }
 
 
@@ -90,9 +112,10 @@ class ReadImage(Tool):
     @property
     def description(self) -> str:
         return (
-            "Reads a local image file (PNG, JPG, JPEG, GIF, WebP, BMP, SVG) "
-            "and injects the image into the conversation so the LLM can see it. "
-            "Use this when you need to visually inspect a local image file."
+            "Reads a local raster image file (PNG, JPG, JPEG, GIF, WebP, BMP) "
+            "and injects the image into the conversation so you can see it. "
+            "Use this when you need to visually inspect a local image file. "
+            "IMPORTANT: SVG (and PDF/TIFF/AVIF etc.) is not supported."
         )
 
     @property
@@ -103,7 +126,10 @@ class ReadImage(Tool):
                 "file_path": {
                     "type": "string",
                     "description": (
-                        "The absolute or workspace-relative path to the image file"
+                        "The absolute or workspace-relative path to a raster image "
+                        "file (PNG/JPG/JPEG/GIF/WebP/BMP). SVG must be converted to "
+                        "PNG first — vector/unsupported formats are rejected by the "
+                        "model provider and cannot be read."
                     ),
                 },
             },
@@ -178,6 +204,14 @@ class ReadImage(Tool):
 
         ext = file_path.suffix.lower()
         if ext not in SUPPORTED_IMAGE_EXTENSIONS:
+            if ext in NON_WIRE_IMAGE_EXTENSIONS:
+                return ToolResult(
+                    status=ToolStatus.ERROR,
+                    content=(
+                        f"{ext} 格式无法作为图片输入给模型（{file_path.name}）。"
+                        "请先转换为 PNG/JPEG/WebP/GIF 后重新读取。"
+                    ),
+                )
             return ToolResult(
                 status=ToolStatus.ERROR,
                 content=f"文件不是图片文件（不支持的格式: {ext}）。"
@@ -188,6 +222,20 @@ class ReadImage(Tool):
         mime_type, _ = mimetypes.guess_type(str(file_path))
         if not mime_type:
             mime_type = "image/png"  # fallback
+
+        # 2.5 非 wire 可用的图片格式（典型 .svg）在注入前就拒绝：
+        # 服务商一律拒绝这类 mime（DeepSeek 系返回 400 UnsupportedImageFormat），
+        # 若仍注入 image_url，这张图会随历史在每个 turn 重发，把整个会话卡死。
+        # 这里直接给出可执行的提示，而不是让模型去撞一个必然失败的请求。
+        if not MediaMaterializer.is_wire_image_mime(mime_type):
+            return ToolResult(
+                status=ToolStatus.ERROR,
+                content=(
+                    f"当前模型无法接收 {mime_type} 格式的图片（{file_path.name}）。"
+                    "请先将其转换为 PNG/JPEG/WebP/GIF 后重新读取"
+                    "（例如用 screenshot 工具导出 PNG，或 `magick input.svg output.png`）。"
+                ),
+            )
 
         # 3. Compute file metadata (sha256 + size) for the ref / data.files
         abs_path = file_path.resolve()
