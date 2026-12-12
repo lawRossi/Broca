@@ -211,3 +211,96 @@ Searches for tasks by name or description.
     "query": "authentication"
 }
 ```
+---
+
+## Field Conventions for the Plan → Task Pipeline (v3)
+
+This section is the canonical place for *how fields are filled*, not for what the API accepts.
+The boundary between the four planning skills lives in `docs/skill-workflow-boundary.md`.
+
+### Subtask hierarchy
+
+| Plan unit | Task Management | `parent_id` |
+|---|---|---|
+| Plan document | Master Task | — |
+| `Phase N` | Phase Task | master `task_id` |
+| `Task N.M` (coarse, from the plan) | Plan Task | phase `task_id` |
+| `Task N.M.k` (subtask, created by `create-tasks`) | Subtask | plan task `task_id` |
+
+- A subtask that needed no plan task wrapper is created directly under the phase task and named
+  `Task {N.M}`.
+- Name format: `{PlanName} / Task {N.M}.{k}: {Subtask Name}`. `get_children` on the phase task
+  returns all of its plan tasks and, transitively, the subtasks.
+
+### `acceptance_criteria` entry format
+
+One string per AC, four parts in fixed order, separated by ` — `:
+
+```
+{可观测结果} — 验证: {command | named case | numbered steps} — 基线: today {…} → after {…} → 不做的后果 {…} — → G{#} [/ F{#}] — L{0–4}
+```
+
+Example:
+
+```
+Saving the settings form without edits submits a key set equal to the reference implementation's — 验证: pnpm vitest run packages/ui/src/settings/__tests__/field-set.spec.ts -t "field set matches reference" — 基线: today ❌ (the test does not exist; two groups are missing) → after ✅ → 不做的后果: a missing group ships unnoticed — → G2 / F1 — L1
+```
+
+Rules that the API cannot enforce, so they are enforced by review:
+
+- `验证` must be exactly one of the three forms — never empty, never a banned word.
+- `基线` must have all three parts; `today ✅ → after ✅` is a dormant AC and may not be counted as a
+  guard (mark the AC `[enabling]` instead).
+- `→ G#` must be copied from the plan; never invent a goal id.
+- `L 级` defaults to `L2`; `L4` requires a plan-level mandate.
+
+**Banned `验证` values** (any of these alone ⇒ no task may be created from that AC):
+`全量通过`, `lint 通过`, `覆盖率 X%`, `正常工作`, "check whether the page works", "the suite passes".
+
+### `details` skeleton (subtask)
+
+```markdown
+## Goal
+{the behaviour this subtask unlocks}
+
+## Key decisions (already made in the plan — do not re-decide)
+{1–3 choices the executor must respect}
+
+## Output
+{artefact: module / endpoint / screen / migration}
+
+## Contract it may rely on
+{API shape / data schema / shared type / config key}  ← the only allowed coupling to siblings
+
+## Parallel group
+{P1 / P2 …}
+
+## Plan reference
+- Task {N.M} in plans/{plan-name}.md (section …)
+- Materials: {…}
+```
+
+### `notes` vs `details`
+
+- `details` — the execution context above (multi-paragraph, stable).
+- `notes` — short, operational hints the executor needs at a glance (parallel group, "the migration
+  must run before the API test", "do not touch file X, another subtask owns it").
+
+### Phase task `details` extras
+
+The phase task carries the scheduling decisions that have no per-task home:
+
+```markdown
+## Demonstrable state at phase end
+{phase ACs from the plan}
+
+## Parallel groups
+P1: Task {N}.1, Task {N}.2
+P2: Task {N}.3 (after P1)
+
+## Critical path
+{Task N.1 → Task N.3}
+
+## Not parallelisable
+{reason, or 'n/a — ≥2 subtasks can overlap'}
+```

@@ -1,134 +1,200 @@
 ---
 name: create-tasks
-version: "2.2.0"
-description: "Parses a plan document and creates the task hierarchy in the Task Management Tool. Use AFTER `create-plan`, in a loop with `execute-tasks`."
+version: "3.0.0"
+description: "Turn a plan document into an executable task tree: refine coarse tasks into subtasks, add the verification method and baseline triple to every acceptance criterion, derive the DAG, parallel groups and critical path, and enforce regression coverage. Use AFTER `create-plan`, in a loop with `execute-tasks`."
 ---
 
-# Create Tasks from Plan Document
+# Create Tasks from a Plan Document
 
-This skill reads the plan document and creates tasks in the Task Management Tool **one phase at a time** — not all at once. Each phase's tasks are created, executed, and reviewed before moving to the next.
+Read a plan document and create the executable task hierarchy in the Task Management Tool, **one
+phase at a time**. This skill is where "how do I check it" and "what can run in parallel" are
+decided — the plan deliberately leaves them open.
+
+## Boundary (read this first)
+
+- **I own the only decision of**: **granularity, verifiability and parallelisability** — how the work
+  splits into executable units, how each acceptance criterion is actually checked and what its
+  baseline is, who must run before whom, and what runs concurrently.
+- **My input**: a `create-plan` **v3** plan document (IC-1) + a `review-plan` report if one exists
+  (IC-2, especially ③ 待补验证方法清单).
+- **My output**: a task tree (IC-3) — subtasks, per-AC `验证` + `基线` + `L 级范围`, DAG / parallel
+  groups / critical path, regression checklist.
+- **I do NOT**: rewrite the goal or the approach; add entities the plan does not contain; weaken an
+  AC; implement anything; build a compatibility path for historical plans.
+- **Standards I reference (not redefine)**: AC shape and `→ G#` come from `create-plan`; the L0–L4
+  test budget belongs to `execute-tasks`; the closure enumeration belongs to `review-plan`. Canonical
+  source of every boundary: `docs/skill-workflow-boundary.md`.
+
 
 ## The Complete Workflow
 
 ```
-create-plan (skill)          → plans/*.md              (plan document)
+create-plan (skill)          → plans/*.md              
+review-plan (skill)          → reports/review/*.md
                                │
 create-tasks (skill)         → create Master Task      (once)
                                │
              ┌──────────────────┴──────────────────┐
              ▼  per phase, in a loop              │
-create-tasks │  → create Phase N tasks             │
-execute-tasks│  → implement Phase N (impl. only)   │
-             │    wait for user approval                    │
+create-tasks │  → refine + create Phase N tasks     │
+execute-tasks│  → implement Phase N                 │
+             │    ⏸️ user review & approval          │
              └──────────────────┬──────────────────┘
-                                │
                                 ▼  next phase (after approval)...
 ```
 
 ## ⚠️ Core Rule: One Phase at a Time
 
-**Never create tasks for all phases at once.** The workflow is incremental per phase:
-
-```
-Phase 1:  create-tasks → execute-tasks → ⏸️ review → (user approves) → 
-Phase 2:  create-tasks → execute-tasks → ⏸️ review → (user approves) → 
-Phase 3:  ...
-```
-
-Each phase ends with a **review pause** — after the review report is presented, you must wait for the user to review and approve before proceeding. Unless the user explicitly says "continue without pausing" or "complete all phases."
-
-Each invocation of `create-tasks` only handles **one phase**. After creating that phase's tasks, hand off to `execute-tasks`. When that phase is complete and approved, come back to `create-tasks` for the next phase.
-
-## Quick Start
-
-1. **Read + evaluate the plan** (global, once)
-2. **Create Master Task** (global, once)
-3. **Loop over phases**, for each phase:
-   - Create the Phase parent task
-   - Create each Task under this Phase
-   - Verify this phase's task completeness
-   - → Hand off to `execute-tasks` for this phase
-   - → Return for the next phase
+**Never create tasks for all phases at once.** Per phase: create-tasks → execute-tasks →
+⏸️ review → (user approves) → next phase. After presenting a phase's review report you must wait for
+approval, unless the user explicitly said "continue without pausing" / "complete all phases".
 
 ## Core Principles
 
-### 1. Plan ⇔ Task Bijection
+### 1. Traceable decomposition (replaces one-to-one copying)
 
-**Every Task in the plan document must have exactly one corresponding task in the Task Management Tool.** No more, no less.
+Plan tasks are **coarse on purpose**. Your job is to cut them, not to transcribe them.
 
-| Plan Document | Task Management |
-|---------------|-----------------|
-| Entire Plan | Master Task |
-| Phase N | Parent Task (under Master) |
-| Task N.M | Child Task (under Phase parent) |
+- `Task N.M` in the plan may be split into `Task N.M.1`, `Task N.M.2`, … (field: parent = the plan
+  task's task). A coarse task that genuinely needs no split stays one task.
+- **Every AC of the plan task must be carried by at least one subtask** (usually by narrowing an AC
+  into several concrete assertions spread across subtasks). Carry the observable result **in its own
+  words** — never paraphrase it into something weaker.
+- **Never invent an entity the plan does not contain.** If a subtask needs a capability the plan does
+  not mention, that is a plan defect → see §6, do not build it.
+- **Cross-task dependencies from the plan may not be overturned**; you may only reorder *inside* a
+  coarse task. A conflict between the plan's phase order and your DAG → write back to `create-plan`.
 
-### 2. Acceptance Criteria Must be Preserved
+### 2. Refinement rules (what makes a good subtask)
 
-The plan document defines acceptance criteria (AC) for each task. These must be copied verbatim into the task's `acceptance_criteria` field. They are the contract for `execute-tasks` to verify against.
+- **Criterion**: one subtask = **one verifiable output** ("the endpoint rejects a duplicate email with
+  409", "the migration backfills `owner_id`"). If you cannot state the output in one sentence, split
+  again; if two subtasks have the same output, merge them.
+- **Granularity**: roughly **0.5–2 hours** of work. Under 0.5h → merge upward; over 2h → split.
+- **High cohesion**: a subtask touches **one concern**. Changing a schema and changing the UI that
+  consumes it are different subtasks even if one file is touched twice.
+- **Low coupling**: subtasks interact **only through the contract the plan names** (API shape, data
+  schema, shared type, config key, file path convention). A subtask may never rely on a sibling's
+  internal implementation or on "the function Task 1.2.3 happened to write".
 
-### 3. Context Must be Preserved
+### 3. AC two-part form（两段式）+ the verification gate（验证方法门，硬门）
 
-The plan document defines context for each task (steps, expected output, related materials). These must be recorded in the task's `details`, `files`, `links`, and `notes` fields.
+Two layers own the two halves: the plan gave `可观测结果 + → G#`, this layer adds `验证` and `基线`.
+In the task tree each AC becomes **one line with four parts**, in this fixed order and with these fixed
+field names:
+
+```
+{可观测结果（照抄计划的表述，不放宽）} — 验证: {方法} — 基线: today {…} → after {…} → 不做的后果 {…} — → G{#} [/ F{#}] — L{0–4}
+```
+
+- **`验证` — exactly one of three forms**:
+  1. a **copy-pasteable command** (`pytest path::Class::test_x -q`, `curl -s … | jq .status`)
+  2. a **named test case**, down to `::test_name` (a directory-level "the suite passes" is rejected)
+  3. **numbered manual steps** with concrete inputs and the expected screen state
+- **`基线` triple（基线三元组）**: today's actual state → the state required after the change → what
+  happens if the change is not made. `today ✅ → after ✅` is a **dormant AC** (no discriminating
+  power): change the assertion, name a test case, or downgrade the AC to `[enabling]` and stop counting
+  it as a guard.
+- **Banned words（禁用词表）** — if `验证` contains only these, the AC is not verifiable and **no task may
+  be created from it**: `全量通过` / `lint 通过` / `覆盖率 X%` / `正常工作` (full suite passes / lint
+  passes / coverage X% / works normally). Same for "check whether the page works".
+- **The gate**: a plan AC that cannot be made verifiable means **stop and write back** (§6). Never
+  create a task whose AC's `验证` is empty or a banned word.
+- **`L 级范围`** is a scope hint for the executor: `L0` static only · `L1` single case · `L2` the
+  changed module's test file(s) · `L3` direct dependents · `L4` full suite (needs user approval). Default
+  `L2`; use `L1` for a single-AC probe; only a plan-level mandate justifies `L4`. The meaning of the
+  levels is owned by `execute-tasks`.
+
+### 4. DAG, parallel groups, critical path
+
+Derive the graph from **artefact read/write conflicts**, not from intuition:
+
+1. List every subtask's **outputs** (files/modules/schema/config keys/interfaces it creates or
+   changes) and its **inputs** (what it must read or consume).
+2. Draw an edge `A → B` whenever B reads/consumes anything A writes, or both write the same artefact,
+   or B's AC needs A's output to be observable.
+3. Group subtasks with no path between them into **parallel groups** (`P1`, `P2`, … by topological
+   order). Record the group in each subtask's `notes`/`details` and the group list in the phase parent
+   task's `details`.
+4. Compute the **critical path** (longest chain).
+5. **Rules**:
+   - A phase with **3+ subtasks must have ≥2 that can run in parallel**; if not, write the concrete
+     reason into the phase task's `details` ("single schema migration rewrites every table; nothing to
+     overlap"). No silent serial chains.
+   - If the **critical path covers >70% of the subtasks**, the split is wrong — go back to step 1 and
+     cut along different artefact seams before creating tasks.
+   - Dependencies are recorded as real `task_id`s, never as "the previous task".
+
+### 5. Regression checklist (bug fixes and refactors)
+
+Plans of type `bugfix` or `refactor` must produce, as tasks:
+
+- a subtask whose output is a **specifically named regression test** for the behaviour being fixed or
+  preserved, and
+- that AC's `基线` must state **red before, green after** (`today ❌ (fails) → after ✅`, plus what
+  happens if not fixed: the original defect returns silently).
+
+A plan without such an AC → plan defect, write back (§6). "The full suite still passes" is not a
+regression guard.
+
+### 6. Plan-defect write-back (do not create tasks)
+
+If any of the following is found, **create nothing for that item** and report back:
+
+| Defect | Where it goes back | What you must say |
+|---|---|---|
+| An AC is undecidable (subjective, or unobservable from outside) | `create-plan` via the review list | which `Task N.M` / AC, and the observable rephrasing you suggest |
+| An entity is mentioned in the plan but has no task | `create-plan` (IC-2 ①) | the entity, its source (goal clause / defect / material), and the task you suggest |
+| The approach is infeasible as written | `create-plan` | the blocker, and whether it is a scope or a design problem |
+| A missing verification point (review list ③ not actionable) | `review-plan` / user | which AC, and what kind of verification point is needed |
+
+**Forbidden**: rewriting a goal, adding a scope item, relaxing an AC threshold, or deciding a design
+question yourself. You may propose — the user disposes.
 
 ## Task Naming Convention
 
-Tasks must be named so it's clear which plan and which phase/task they correspond to:
-
 ```
-{PlanName} / Phase {N}: {Phase Name}          (for Phase parent tasks)
-{PlanName} / Task {N.M}: {Task Name}          (for individual task items)
+{PlanName} / Phase {N}: {Phase Name}
+{PlanName} / Task {N.M}: {Plan Task Name}
+{PlanName} / Task {N.M}.{k}: {Subtask Name}
 ```
 
-**Examples:**
-- `blog-platform / Phase 1: Requirements & Design`
-- `blog-platform / Task 1.1: Database Schema Design`
-
-This makes it trivial to search and filter tasks by plan name.
+Examples: `blog-platform / Phase 1: Data Layer`, `blog-platform / Task 1.2: Schema & Migration`,
+`blog-platform / Task 1.2.1: Write the posts table migration`.
 
 ## Workflow
 
-### Phase 0: Read and Critically Evaluate the Plan (Once)
+### Phase 0: Read and Evaluate the Plan (once)
 
-This step happens only once, at the very beginning, before any phase tasks are created.
+Locate the plan (`plans/{plan-name}.md` unless the user says otherwise) and read it **in full**.
 
-Locate and read the plan document. The plan is usually at `plans/{plan-name}.md` unless the user specifies otherwise.
+**Required blocks (IC-1)** — if one is missing, do not improvise: report the missing block and ask
+whether to continue with a reconstruction:
 
-```json
-{
-    "action": "read_file",
-    "path": "plans/{plan-name}.md"
-}
-```
+| Block | What you take from it |
+|---|---|
+| 概述 | goal, non-goals (each needs a task or an explicit inheritance note) |
+| 目标契约 | `G1..Gn` + the end-to-end acceptance script |
+| 风险与失效模式 | each break path's intercept point and destination |
+| 执行计划 | phases, phase demonstrable states, coarse tasks with 5 fields, `→ G#` ACs |
+| 相关材料 / 总体方案 | context for `details` |
 
-**If the plan is split** (an index that links to `plans/{plan-name}/phase-*.md`, plus possibly `contracts.md`), read it in this order:
+**Split plans**: read the index **and the current phase's sub-plan in full** **and** `contracts.md`
+when the phase touches a shared type/schema. Task fields live in the sub-plan — creating tasks from
+the index alone means creating tasks from one-line summaries.
 
-1. **Index** (`plans/{plan-name}.md`) — 概述 / 目标契约 `G#` / 覆盖矩阵 / 任务索引表 / 阶段地图。The `G#` definitions and the matrix exist **only** here.
-2. **The current phase's sub-plan** (`plans/{plan-name}/phase-{N}-{slug}.md`) — task fields (steps / expected output / dependencies / ACs) live here, not in the index.
-3. **`contracts.md`** if present — cross-phase shared types / schemas / interfaces.
+#### Critical evaluation (before creating anything)
 
-> Never create tasks from the index alone: the index deliberately keeps only one line per task, so its absence of detail is not a missing detail. Before creating Phase N's tasks, you must have read Phase N's sub-plan in full.
+- **Feasibility**: technically possible with the stated constraints?
+- **Completeness**: does every `G#` clause and every non-goal have a carrier? (The reviewer's IC-2 ①
+  list is the fastest source.)
+- **Verifiability**: can every AC be given a `验证` + `基线` without changing its meaning?
+- **Dependency honesty**: does any coarse task's dependency line contradict the phase order?
 
-Extract the following from the plan:
-- **Plan title and goal** (for master task)
-- **All phases** (name, goal, phase acceptance criteria for each)
-- **All tasks** (name, target, steps, expected output, acceptance criteria for each)
-- **Related materials** (files, links, references)
-- **Dependencies** between tasks and phases
+> Any issue that could lead to wrong tasks → resolve with the user (`ask_user`) or write back. Never
+> create tasks from a plan you believe is broken.
 
-#### Critical Evaluation
-
-Before creating any tasks, assess the plan's quality and flag issues:
-
-- **Feasibility**: Is the plan technically feasible? If not, stop and explain why.
-- **Completeness**: Are any important phases or tasks missing? If so, report to the user.
-- **Clarity**: Are there ambiguities or unclear decisions that need user confirmation? **Must use `ask_user` to clarify before proceeding.**
-- **Dependency consistency**: If the plan includes a parallelism diagram, cross-check it against each task's dependencies field. If the diagram shows two tasks as parallel but a task's field declares a dependency between them, flag the inconsistency and resolve it.
-
-> ⚠️ If any issue is found that could lead to incorrect task creation, resolve it with the user first. Do not create tasks from a flawed plan.
-
-### Step 1: Create Master Task (Once)
-
-Create a master task representing the entire plan. This is done once and holds all phases as children.
+### Step 1: Create the Master Task (once)
 
 ```json
 {
@@ -136,34 +202,29 @@ Create a master task representing the entire plan. This is done once and holds a
     "name": "{PlanName}: {Plan Goal}",
     "description": "Master task for plan: plans/{plan-name}.md",
     "priority": "high",
-    "details": "Full plan context: {brief summary of the plan}",
+    "details": "Plan: plans/{plan-name}.md\nGoals: {G1..Gn in one line each}\nPhases: {list}\nReview report: {path or none}",
     "files": ["plans/{plan-name}.md"],
     "acceptance_criteria": [
-        "All phases completed and verified",
-        "All Phase acceptance criteria satisfied",
-        "All Task acceptance criteria satisfied"
+        "Every G# is carried by at least one task AC and observable in the end-to-end acceptance task",
+        "Every phase's demonstrable state was shown and approved",
+        "No task was closed with an unmet, relaxed or empty verification method"
     ]
 }
 ```
 
-> **Save the returned `task_id`** — you'll need it as `parent_id` for all Phase tasks.
+Save the returned `task_id` — it is the `parent_id` of all phase tasks.
 
-### Step 2: Determine Current Phase
-
-Identify which phase to work on next. The user may tell you directly, or you can infer from existing tasks:
+### Step 2: Determine the Current Phase
 
 ```json
-// Check what phases already exist under the master task
 { "action": "get_children", "task_id": "MASTER_TASK_ID" }
 ```
 
-- If no phases exist yet → start with **Phase 1**
-- If Phase N exists and its status is `completed` → proceed to **Phase N+1**
-- If the user specifies a phase → use that one
+No phase tasks yet → Phase 1. Phase N `completed` → Phase N+1. User named a phase → that one.
 
 ### Step 3: Create This Phase's Parent Task
 
-Create **one** parent task for the current phase only. Do not create other phases' tasks.
+One parent per phase, carrying the phase's demonstrable state and the parallel-group plan:
 
 ```json
 {
@@ -173,90 +234,81 @@ Create **one** parent task for the current phase only. Do not create other phase
     "priority": "high",
     "parent_id": "MASTER_TASK_ID",
     "dependencies": ["PREVIOUS_PHASE_TASK_ID"],
-    "details": "{Phase goal and any additional context from the plan}",
+    "details": "## Phase goal\n{…}\n\n## Demonstrable state at phase end\n{phase ACs from the plan}\n\n## Parallel groups\nP1: Task {N}.1, Task {N}.2\nP2: Task {N}.3 (after P1)\n\n## Critical path\n{chain}\n\n## Not parallelisable\n{reason, or 'n/a — ≥2 subtasks can overlap'}",
     "files": ["plans/{plan-name}.md"],
-    "acceptance_criteria": [
-        "{Phase AC #1 from plan}",
-        "{Phase AC #2 from plan}",
-        "..."
-    ]
+    "acceptance_criteria": ["{phase AC #1 from the plan}", "{phase AC #2}"]
 }
 ```
 
-> **Dependencies**: Phase N depends on Phase N-1 being completed. Set this explicitly.
-> **Save the returned `task_id`** — you'll use it as `parent_id` for this phase's child tasks.
+### Step 4: Refine and Create This Phase's Subtasks
 
-### Step 4: Create This Phase's Individual Tasks
-
-For each Task item inside the **current phase only**, create a child task:
-
-**Dependencies**: Read each task's **`依赖`** field from the plan document:
-- `依赖: 无` or `依赖: []` → set `"dependencies": []` (task can run in parallel with others)
-- `依赖: Task 1.1, Task 1.2` → set `"dependencies": ["TASK_ID_1.1", "TASK_ID_1.2"]` (using the actual task IDs created earlier in this step)
-
-> If a task has no explicit `依赖` field (plan predates v1.1), infer dependencies from the `并行执行图` or mark as `[]` and flag for the user.
-
-For split plans, use the **sub-plan path** in `files` (or both index and sub-plan) so the executor re-reads the right file at execution time.
+For each coarse `Task N.M` of the current phase: apply **§1–§3**, decide the subtask cut, then create
+one task per subtask **in dependency order** (so real ids exist for `dependencies`).
 
 ```json
 {
     "action": "create",
-    "name": "{PlanName} / Task {N.M}: {Task Name}",
-    "description": "Task {N.M} in Phase {N} of plan: plans/{plan-name}.md",
+    "name": "{PlanName} / Task {N.M}.{k}: {Subtask Name}",
+    "description": "Subtask {N.M}.{k} of Task {N.M} in Phase {N}; plan: plans/{plan-name}.md",
     "priority": "high",
-    "parent_id": "PHASE_TASK_ID",
-    "dependencies": ["TASK_DEPENDENCY_IDS"],
-    "details": "## Steps\n{steps from plan}\n\n## Expected Output\n{expected output from plan}\n\n## Dependencies\n{task's 依赖 field from plan}\n\n## Plan Reference\n- Plan: plans/{plan-name}.md\n- Phase: {Phase Name}\n- Related Materials: {related materials from plan}",
+    "parent_id": "PLAN_TASK_ID",
+    "dependencies": ["SUBTASK_IDS_IT_MUST_WAIT_FOR"],
+    "details": "## Goal\n{behaviour unlocked}\n\n## Key decisions (already made in the plan — do not re-decide)\n{…}\n\n## Output\n{artefact}\n\n## Contract it may rely on\n{API / schema / type / config key}\n\n## Parallel group\n{P{n}}\n\n## Plan reference\n- Task {N.M} in plans/{plan-name}.md (section: …)\n- Materials: {…}",
+    "files": ["plans/{plan-name}.md", "{files it will touch, from the plan}"],
     "acceptance_criteria": [
-        "{Task AC #1 from plan}",
-        "{Task AC #2 from plan}",
-        "..."
+        "{可观测结果} — 验证: {command / named case / numbered steps} — 基线: today {…} → after {…} → 不做的后果 {…} — → G1 / F1 — L2",
+        "{可观测结果} — 验证: {…} — 基线: today {…} → after {…} → 不做的后果 {…} — → G2 — L1"
     ]
 }
 ```
 
-### Step 5: Verify This Phase's Completeness
+If the plan's coarse task needed no split, create it as `Task {N.M}` with the same field set and
+`parent_id` = phase task.
 
-Run a completeness check for the **current phase only**:
+### Step 5: Verify This Phase's Completeness
 
 ```json
 { "action": "get_children", "task_id": "PHASE_TASK_ID" }
 ```
 
-Cross-reference the returned children against this phase's task list in the plan:
-- Every Task for this phase → has a child task? ✅
-- Acceptance criteria for each task → preserved? ✅
-- Dependencies within this phase → set correctly? ✅
-- **Parallelism match**: If the plan has a `并行执行图`, verify that tasks marked as parallel in the diagram have empty `dependencies` arrays, and tasks shown as sequential have the correct dependency IDs. If mismatch found, correct before proceeding.
+Cross-check against the plan, and fix before proceeding:
 
-**Do not proceed to create the next phase's tasks.** The user (or `execute-plan` orchestration) will call this skill again when the current phase is finished.
+| Check | Pass condition |
+|---|---|
+| Traceability | every plan AC of this phase is carried by ≥1 subtask; no plan AC lost, none silently weakened |
+| No new entities | every subtask traces back to a plan task/AC — nothing invented |
+| Verification gate | **no** AC has an empty `验证`, a banned word, or `today ✅ → after ✅` |
+| Baseline triple | all three parts present on every AC |
+| Dependencies | every dependency is a real `task_id`; no declared-but-unused dependency |
+| Parallel groups | the phase's group list is in the phase `details`; a 3+ subtask phase has ≥2 parallel or a written reason |
+| Critical path | recorded; ≤70% of subtasks |
+| Regression | for `bugfix` / `refactor`: a named regression test subtask with red→green baseline |
+| Naming | `{PlanName} / Task {N.M}.{k}` and correct `parent_id` |
 
+Report the counts (subtasks created, plan ACs carried, parallel groups, critical-path length). Then
+hand off to `execute-tasks` for this phase. **Do not create the next phase's tasks.**
 
 ## Handle Special Cases
 
-### Case: Single-phase plan
-
-If the plan has only one phase, Step 2 → 6 runs once and the plan is fully set up.
-
-### Case: Parallel tasks within a phase (no dependency between them)
-
-Set `"dependencies": []` for tasks that can run in parallel. This tells `execute-tasks` they can be worked on concurrently.
-
-### Case: Re-creating tasks for a phase from an updated plan
-
-If tasks already exist for this phase from a previous plan version:
-1. Get existing tasks under this phase
-2. Compare with the updated plan
-3. Ask user how to handle: overwrite, merge, or skip?
+- **Single-phase plan**: Steps 2–5 run once.
+- **Coarse task that must not be split** (one atomic change): create it as one task; say in the phase
+  details why its granularity is already minimal.
+- **Parallel tasks with no dependency**: `"dependencies": []` plus the same parallel group label.
+- **Re-creating a phase's tasks after the plan changed**: get the existing children, diff against the
+  new plan, then ask the user — rebuild, merge, or skip. Never silently orphan subtasks.
+- **Phase whose plan ACs cannot be verified**: write back (§6) and create nothing for that AC.
 
 ## Anti-Patterns
 
-| Don't                                       | Do Instead                                                               |
-| ---------------------------------------------| --------------------------------------------------------------------------|
-| Create all phases' tasks at once            | Create **one phase at a time** — let execution complete before next      |
-| Skip reading the plan document              | Always read the plan first before creating tasks                         |
-| Lose acceptance criteria in translation     | Copy ACs verbatim into the task's `acceptance_criteria` field            |
-| Set vague descriptions                      | Use `details` to record the full task context (steps, output, materials) |
-| Forget dependencies                         | Set explicit dependencies based on plan's dependency relationships       |
-| Create orphaned tasks                       | Always set `parent_id` to maintain the hierarchy                         |
-| Skip the verification step                  | Always get_children to double-check completeness for the current phase   |
+| Don't | Do instead |
+|---|---|
+| Copy plan ACs verbatim and call it done | Add `验证` + `基线` + `L 级`; narrow into subtasks that each produce one verifiable output |
+| Create all phases at once | One phase, then execute, then come back |
+| Write `验证: 全量通过` / `正常工作` | Name a command, a `::test`, or numbered steps — or write back |
+| Invent subtasks the plan never implied | Trace every subtask to a plan task/AC, or write back |
+| Re-decide the design while splitting | Splitting, verifying and sequencing are yours; design is not |
+| Serialise a phase because it is easier | Derive edges from artefact conflicts; a 3+ subtask phase needs ≥2 parallel or a stated reason |
+| Declare dependencies as "the previous task" | Real `task_id`s, checked with `get_children` / `get` |
+| Skip the verification pass because it looks right | `get_children` + the Step 5 table, every phase |
+
+Tool parameters (all actions and fields): `references/task_management_reference.md`.

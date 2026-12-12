@@ -1,6 +1,6 @@
 ---
 name: review-plan
-description: 在执⾏前评审计划文档的完整性、清晰度、可行性、AC 质量和整体稳健性
+description: 在执⾏前评审计划文档——用失效模式复算与交付闭环枚举两项方法，判定执行完计划能否真正解决问题
 short_description: 预执行计划评审
 type: prompt
 use_sub_agent: true
@@ -20,19 +20,12 @@ argument_hint: "<计划文件路径> [--phases=1,2]"
 直接使用 **`review-plan` skill** 来完成评审工作：
 
 1. **加载 skill**: `load_skill("review-plan")`
-2. **读取计划文件**: 全面解析计划文档的结构和内容
-3. **按照 skill 中的 8 维度评估框架执行评审**:
-   - 📋 完整性（Completeness）
-   - 🔍 清晰度（Clarity）
-   - 🎯 AC质量（AC Quality）
-   - 🏗️ 可行性（Feasibility）
-   - 🔗 结构与依赖（Structure & Dependencies）
-   - ⚠️ 风险识别（Risk Identification）
-   - ⚖️ 比例适当性（Proportionality）
-   - ✅ 内部一致性（Internal Consistency）
-4. **生成评审报告**到 `reports/review/{plan-name}-review.md`
+2. **读取计划文件**: 完整解析计划文档
+3. **严格按 skill 正文规定的评审方法与判定项执行** —— 本命令不复述清单、不硬编码任何数量：
+   - 先跑两项机械方法：**M1 失效模式复算**、**M2 交付闭环枚举**
+   - 再按 skill 列出的判定项逐项判定计划工艺，并在报告中给出各项评分
+4. **生成评审报告**到 `reports/review/{plan-name}-review.md`，报告必须包含 skill 规定的三块交接清单（漏项 / 缺守卫的失效模式 / 待补验证方法）
 5. **向用户报告评审结果**
 
 > ⚠️ 如果用户没有指定计划文件路径，需要先搜索 `plans/` 目录找到可用的计划文件，并询问用户要评审哪一个。
 > 如果用户指定了 `--phases=1,2` 只评审特定阶段，则在报告中注明 "部分评审"。
-> 详细的操作步骤和规范见 `review-plan` skill 文档。
