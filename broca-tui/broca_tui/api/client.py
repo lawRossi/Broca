@@ -12,6 +12,27 @@ import aiohttp
 from broca_tui.config import get_config
 
 
+def _encode_query(params: Dict[str, Any]) -> Dict[str, Any]:
+    """把 query 参数收敛成 aiohttp 接受的类型（``str`` / ``int`` / ``float``）。
+
+    aiohttp 的 ``params`` 不收 ``bool``：传 ``True`` 会在发请求**之前**抛
+    ``Invalid variable type: value should be str, int or float, got True``，
+    调用方只能看到「请求失败」，很难联想到是 query 里一个布尔值。
+    布尔统一按 HTTP 惯例写成 ``"true"`` / ``"false"``，其余非数值类型转 ``str``。
+    """
+    encoded: Dict[str, Any] = {}
+    for key, value in params.items():
+        if isinstance(value, bool):
+            encoded[key] = "true" if value else "false"
+        elif isinstance(value, (str, int, float)):
+            encoded[key] = value
+        elif value is None:
+            continue
+        else:
+            encoded[key] = str(value)
+    return encoded
+
+
 class APIClient:
     """Generic async HTTP client for the Broca REST API."""
 
@@ -65,7 +86,7 @@ class APIClient:
 
         kwargs: Dict[str, Any] = {}
         if params:
-            kwargs["params"] = params
+            kwargs["params"] = _encode_query(params)
         if data is not None:
             kwargs["json"] = data
 

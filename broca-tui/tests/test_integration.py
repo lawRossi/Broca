@@ -16,13 +16,12 @@ from unittest.mock import AsyncMock
 import pytest
 
 from broca_tui.app import BrocaTUIApp
-from broca_tui.screens.session_list import CreateSessionDialog, DeleteConfirmDialog
 from broca_tui.screens.chat import ChatScreen
-from broca_tui.screens.crew_executions import CrewExecutionsScreen, ConfirmDialog
-from broca_tui.stores.session_store import SessionStore
+from broca_tui.screens.crew_executions import ConfirmDialog, CrewExecutionsScreen
+from broca_tui.screens.session_list import CreateSessionDialog, DeleteConfirmDialog
 from broca_tui.stores.chat_store import TurnSummary
 from broca_tui.stores.crew_store import CrewStore
-
+from broca_tui.stores.session_store import SessionStore
 
 # ============================================================================
 # Integration: App → Screen flow
@@ -179,10 +178,10 @@ class TestTurnCardPipeline:
 
     def test_turn_summary_real_time_creation(self):
         """Test TurnSummary creation from real-time events."""
-        from broca_tui.stores.chat_store import TurnSummary
-
         # Simulate what create_turn_summary does in ChatStore
         import time
+
+        from broca_tui.stores.chat_store import TurnSummary
         summary = TurnSummary(
             turn_id="live-turn-1",
             sequence_number=1,
@@ -201,7 +200,7 @@ class TestTurnCardPipeline:
     def test_turn_card_status_mapping_for_completed_turn(self):
         """Completed turn maps to 'completed' status in TurnCard."""
         from broca_tui.stores.chat_store import TurnSummary
-        from broca_tui.widgets.turn_card import TurnCard
+        from broca_tui.widgets.message.turn_card import TurnCard
 
         summary = TurnSummary(
             turn_id="completed-turn",

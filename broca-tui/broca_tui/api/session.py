@@ -117,10 +117,6 @@ class SessionAPI:
             f"/session/{session_id}/messages", params=params
         )
 
-    async def get_session_stats(self, session_id: str) -> Dict[str, Any]:
-        """Get session statistics."""
-        return await self._client.get(f"/session/{session_id}/stats")
-
     async def get_job_count(self, session_id: str) -> int:
         """Get job count for a session."""
         try:

@@ -1,97 +1,38 @@
 /* ============================================================
-   Broca TUI - Theme System + App Level Styles
-   (Merged: Textual does not support @import or cross-file variables)
+   Broca TUI - App Level Styles
+
+   规则（G7 / F1，由 tests/test_theme_gates.py 机械守卫）：
+
+   1. 本文件与任何 widget 的 DEFAULT_CSS 只引用变量，不声明变量：
+      不写「$name: value;」。TCSS 的声明会压过 register_theme 注入的运行期值，
+      曾导致 13 个与 Textual 撞名的颜色（$error / $success / $warning /
+      $error-darken-1..3 / $scrollbar 系列）在切主题时不动。
+   2. 颜色与尺寸的唯一来源是 theme/tokens.py；TUI 私有变量一律 $broca- 前缀。
+   3. 这里不允许出现 hex 或 rgb() 颜色字面量（会被门禁拦下），加新颜色请先加 token。
+   4. Textual 不支持 @import 与跨文件变量，样式仍集中在本文件 + 各 widget 的
+      DEFAULT_CSS；「零声明」不等于「拆文件」。
+   5. 「看起来像 hover 的焦点高亮」必须挂在键盘门禁 `App.-kbd-nav` 下：
+      Textual 只有 `:focus`，而**鼠标点击也会给按钮焦点**（`focus_on_click`），
+      所以 `:hover` 与 `:focus` 同款填充色 = 点击后永久留色（用户报的「hover 沾粘」）。
+      门禁类由 `BrocaTUIApp.on_event` 维护（见 widgets/common/focus_origin.py）：
+      键盘输入挂上、指针按下摘掉，等价于 CSS 的 `:focus-visible`。
+      输入类控件（Input / Select）不受此限——点进输入框本来就该看得见焦点。
    ============================================================ */
 
-/* ===== Color System ===== */
-
-/* Primary - Light blue */
-$primary-50: #f0f9ff;
-$primary-100: #e0f2fe;
-$primary-200: #bae6fd;
-$primary-300: #7dd3fc;
-$primary-400: #38bdf8;
-$primary-500: #0ea5e9;
-$primary-600: #0284c7;
-$primary-700: #0369a1;
-$primary-800: #075985;
-$primary-900: #0c4a6e;
-
-/* Neutral - Gray */
-$gray-50: #f8fafc;
-$gray-100: #f1f5f9;
-$gray-200: #e2e8f0;
-$gray-300: #cbd5e1;
-$gray-400: #94a3b8;
-$gray-500: #64748b;
-$gray-600: #475569;
-$gray-700: #334155;
-$gray-800: #1e293b;
-$gray-900: #0f172a;
 
 /* Functional colors */
-$success: #10b981;
-$warning: #f59e0b;
-$error: #ef4444;
-$error-darken-1: #dc2626;
-$error-darken-2: #b91c1c;
-$error-darken-3: #991b1b;
-$info: $primary-500;
 
 /* Scrollbar colors - 覆盖默认黑色，使用灰色系 */
-$scrollbar: $gray-300;
-$scrollbar-hover: $gray-400;
-$scrollbar-active: $gray-500;
-$scrollbar-background: $gray-100;
-$scrollbar-background-hover: $gray-200;
-$scrollbar-background-active: $gray-300;
-$scrollbar-corner-color: $gray-200;
 
 /* ===== Message Type Colors ===== */
-$msg-user-bg: #eff6ff;
-$msg-user-border: #3b82f6;
-$msg-user-text: #1e40af;
-
-$msg-agent-bg: #f0fdf4;
-$msg-agent-border: #22c55e;
-$msg-agent-text: #166534;
-
-$msg-tool-bg: #faf5ff;
-$msg-tool-border: #a855f7;
-$msg-tool-text: #6b21a8;
-
-$msg-system-bg: $gray-100;
-$msg-system-border: $gray-300;
-$msg-system-text: $gray-500;
-
-$msg-error-bg: #fef2f2;
-$msg-error-border: #ef4444;
-$msg-error-text: #991b1b;
 
 /* ===== Layout ===== */
-$header-height: 3;
-$sidebar-width: 20%;
-$input-height: 3;
 
 /* ===== Spacing ===== */
-$space-1: 1;
-$space-2: 2;
-$space-3: 3;
-$space-4: 4;
 
 /* ===== Typography ===== */
-$text-xs: 10;
-$text-sm: 12;
-$text-base: 14;
-$text-lg: 16;
-$text-xl: 20;
-$text-2xl: 24;
 
 /* ===== Borders ===== */
-$border-radius-sm: 1;
-$border-radius: 2;
-$border-radius-md: 3;
-$border-radius-lg: 4;
 
 /* ============================================================
    App Level Styles
@@ -99,13 +40,23 @@ $border-radius-lg: 4;
 
 /* ===== Screen defaults ===== */
 Screen {
-    background: $gray-50;
-    color: $gray-800;
+    background: $broca-gray-50;
+    color: $broca-gray-800;
 }
 
 /* ===== App-level defaults ===== */
 * {
     scrollbar-size-vertical: 1;
+    /* 滚动条 6 个颜色必须显式绑定到主题变量：Textual 的默认值不随 register_theme
+       变化（实测未绑定时解析成 ANSI 13 洋红）。这几个名字正是历史被 app.tcss
+       遮蔽的 13 个变量之一——只有显式引用 $scrollbar*，切主题时滚动条才会变。 */
+    scrollbar-color: $scrollbar;
+    scrollbar-color-hover: $scrollbar-hover;
+    scrollbar-color-active: $scrollbar-active;
+    scrollbar-background: $scrollbar-background;
+    scrollbar-background-hover: $scrollbar-background-hover;
+    scrollbar-background-active: $scrollbar-background-active;
+    scrollbar-corner-color: $scrollbar-corner-color;
 }
 
 /* ===== Buttons ===== */
@@ -118,18 +69,44 @@ Button:hover {
     text-style: bold;
 }
 
-Button:focus {
-    border: solid $primary-500;
+/* 键盘焦点环：只在键盘操作时出现（规则 5）。鼠标点击不留边框，也不挤动布局。 */
+App.-kbd-nav Button:focus {
+    border: solid $broca-primary-500;
+}
+
+/* 指针焦点：按各基类的**静止态**写回，清掉 Textual 内置的两样残留——
+   1. `text-style: $button-focus-text-style`（broca 主题下是 reverse，点一下按钮
+      就变成一块反色块，本质还是「hover 沾粘」）；
+   2. `background-tint: $foreground 5%`。
+   选择器与 Textual 的 `Button.-style-default:focus` 同特异性且写在后面，所以能覆盖。 */
+Button.-style-default:focus,
+Button.-style-flat:focus {
+    text-style: bold;
+    background-tint: transparent;
+}
+
+/* 静止态本来就不是 bold 的按钮，把 focus 的 text-style 也写回 none */
+Button.refresh-btn-header:focus {
+    text-style: none;
+}
+
+Button.crew-tab:focus {
+    text-style: none;
+}
+
+/* `.active` 页签静止态就是粗体，别被上面那条 reset 抹掉 */
+Button.crew-tab.active:focus {
+    text-style: bold;
 }
 
 /* ===== Input fields ===== */
 Input {
-    border: solid $gray-300;
+    border: solid $broca-gray-300;
     padding: 0 1;
 }
 
 Input:focus {
-    border: solid $primary-500;
+    border: solid $broca-primary-500;
 }
 
 /* ===== Labels ===== */
@@ -146,74 +123,105 @@ Label {
 
 .chat-header {
     height: 3;
-    background: $primary-600;
+    background: $broca-primary-600;
     padding: 0 2 0 2;
     align: center middle;
 }
 
+/* 三格：左（1fr，☰ · Broca · ⚙️）/ 中（auto，简洁·明细）/ 右（1fr，扩展槽 + 🔄）。
+   三格与 Web `ChatWorkspace` 顶栏逐项对齐：左右两列等宽，中格按钮因此落在页面中线上。
+   连接状态不再渲染（Web 顶栏同样没有），左格宽度因此足够放三个入口。 */
 .header-left {
     width: 1fr;
-    padding-top: 1;
+    height: 3;
+    align: left middle;
 }
 
-.header-brand {
-    color: $gray-700;
-    text-style: bold;
+.header-center {
+    width: auto;
+    height: 3;
+    align: center middle;
+    padding: 0 1;
 }
 
-.status-dot {
-    margin: 0 0 0 1;
-    text-style: bold;
-}
-
-.status-dot.connected {
-    color: $success;
-}
-
-.status-dot.connecting {
-    color: $warning;
-}
-
-.status-dot.disconnected {
-    color: $gray-400;
-}
-
-.status-text {
-    color: $gray-700;
-}
-
-.status-text.connected {
-    color: #bbf7d0;
-}
-
-.status-text.connecting {
-    color: #fde68a;
-}
-
-.status-text.disconnected {
-    color: $gray-400;
-}
-
-.header-right {
-    width: 40%;
+.header-actions {
+    width: auto;
+    height: 3;
     align: right middle;
 }
 
+/* 品牌名：紧跟 ☰ 之后，左右各留 1 列呼吸空间（对齐 Web 的 gap）。
+   height 3 + content-align middle：Label 默认只有 1 行高，在三行高的按钮行里
+   会贴顶渲染，与 ☰ / ⚙️ 的图标基线错开一行。 */
+.header-brand {
+    color: $broca-gray-700;
+    text-style: bold;
+    width: auto;
+    height: 3;
+    content-align: left middle;
+    padding: 0 1;
+}
+
+/* 紧凑形态（列数 < LAYOUT_BREAKPOINTS.medium）：收窄按钮内边距，
+   让 ☰ · Broca · ⚙️ ｜ 简洁 ｜ 🔄 在 80 列终端里都留在可视区内。
+   图标按钮的紧凑形态必须**带上 .header-left/.header-right 前缀**：
+   `.header-left .nav-button.icon-button` 的特异性是 (0,3,0)，只写
+   `ChatHeader.compact .nav-button`（(0,2,1)）压不过它，padding 会是空操作。 */
+ChatHeader.compact .nav-button {
+    padding: 0;
+}
+
+ChatHeader.compact .header-left .nav-button.icon-button,
+ChatHeader.compact .header-right .nav-button.icon-button {
+    min-width: 6;
+    padding: 0;
+}
+
+ChatHeader.compact #btn-display-mode {
+    min-width: 6;
+    padding: 0 1;
+}
+
+.header-right {
+    width: 1fr;
+    height: 3;
+    align: right middle;
+}
+
+/* 顶栏图标按钮（☰ / ⚙️ / 🔄）：无底色、无边框，三者等宽。
+   ☰ 是 1 列宽的单字形、⚙️ 与 🔄 是双宽 emoji，min-width 不够就会差出几列，
+   同一行的图标看起来没有对齐；这里统一钉成 7 列（图标 + 左右各 2 列留白），
+   并加粗描边 —— 顶栏是 3 行高的，字形本身占不满，靠留白与字重把图标「撑起来」，
+   否则旁边 bold 的 Broca 一压，两个图标显得又小又贴边。 */
 .nav-button {
     background: transparent;
-    color: $gray-700;
+    color: $broca-gray-700;
     border: none;
-    min-width: 12;
+    min-width: 8;
     min-height: 3;
 }
 
-.nav-button:hover {
-    background: $primary-700;
+.header-left .nav-button.icon-button,
+.header-right .nav-button.icon-button {
+    min-width: 7;
+    padding: 0 2;
     text-style: bold;
 }
 
-.nav-button:focus {
-    background: $primary-700;
+/* 中格「简洁 / 明细」：文案随模式变化，宽度 auto 但保持可点区域。 */
+.display-mode-button {
+    min-width: 8;
+}
+
+.nav-button:hover {
+    background: $broca-primary-700;
+    text-style: bold;
+}
+
+/* 这块填充与 `.nav-button:hover` 一模一样，所以必须由键盘门禁来画，
+   否则点一下 ☰ / ⚙️ / 🔄 / 简洁，那块高亮就再也消不掉（「hover 沾粘」）。 */
+App.-kbd-nav .nav-button:focus {
+    background: $broca-primary-700;
     text-style: bold;
     border: none;
 }
@@ -221,33 +229,49 @@ Label {
 /* ============================================================
    SIDEBARS
    ============================================================ */
+/* 两栏宽度 = 父容器列数的 20%（`$broca-sidebar-width`），并带一个列数下限
+   （`$broca-sidebar-min-width`）：窄终端 20% 会把 Agent 卡片挤到不可读。
+   Textual 的 `min-width` 在百分比之上裁剪，所以宽屏走 20%、窄屏走 22 列。 */
 .sidebar {
-    width: $sidebar-width;
-    background: $gray-100;
-    border-right: solid $gray-200;
+    width: $broca-sidebar-width;
+    min-width: $broca-sidebar-min-width;
+    background: $broca-gray-100;
+    border-right: solid $broca-gray-200;
 }
 
 .sidebar-right {
-    width: $sidebar-width;
-    background: $gray-100;
-    border-left: solid $gray-200;
+    width: $broca-sidebar-width;
+    min-width: $broca-sidebar-min-width;
+    background: $broca-gray-100;
+    border-left: solid $broca-gray-200;
     border-right: none;
 }
 
+/* 扩展 `right` 槽（Phase 3 的插件落点）。Phase 2 里是空容器：
+   不占高度、不渲染任何内建内容，但仍可被 query_one 定位（顺序契约的另一端）。 */
+.right-slot {
+    width: 1fr;
+    height: auto;
+}
 
-
-
+/* 扩展 `left` 槽（左栏底部）。**必须显式 height: auto**：Textual 的 Vertical
+   默认 height: 1fr，空槽会和 #agent-list 平分侧栏高度，导致 Agent 列表只剩一半
+   高度、只能看到 1~2 张卡片（其余"消失"在滚动区里）。 */
+.left-slot {
+    width: 1fr;
+    height: auto;
+}
 
 .sidebar-title-bar {
     padding: 0 1;
     height: 3;
     align: center middle;
-    background: $gray-200;
+    background: $broca-gray-200;
 }
 
 .sidebar-title {
     text-style: bold;
-    color: $gray-700;
+    color: $broca-gray-700;
     width: 1fr;
     text-wrap: nowrap;  /* 不换行 */
 }
@@ -256,26 +280,26 @@ Label {
     background: transparent;
     border: none;
     min-width: 3;
-    color: $gray-600;
+    color: $broca-gray-600;
 }
 
 .icon-button:hover {
-    color: $primary-500;
+    color: $broca-primary-500;
 }
 
 /* ============================================================
    AGENT SIDEBAR
    ============================================================ */
 .agent-card {
-    background: white;
-    border: solid $gray-200;
+    background: $surface;
+    border: solid $broca-gray-200;
     margin: 0 1 1 1;
     padding: 0;
     height: auto;   /* 切断 1fr 链路 — 否则 Vertical 默认 height: 1fr 撑满父容器 */
 }
 
 .agent-card:hover {
-    border: solid $primary-300;
+    border: solid $broca-primary-300;
 }
 
 .agent-card-header {
@@ -284,50 +308,120 @@ Label {
     margin-bottom: 1;  /* 与下方统计信息保持间隔 */
 }
 
+/* 名称 + 角色竖排（对齐 Web 卡片的 name-group）：状态靠右，名称组吃剩余宽度。 */
+.agent-name-group {
+    width: 1fr;
+    height: auto;
+}
+
 .agent-name {
     text-style: bold;
-    color: $gray-800;
+    color: $broca-gray-800;
+    /* 窄侧栏（22 列）时名称必须让位给右侧的状态药丸/停止按钮：
+       Web 用 `overflow: hidden; text-overflow: ellipsis; white-space: nowrap`，
+       这里等价。**必须锁死 height: 1**：Textual 的 Label 在 `text-wrap: nowrap`
+       下仍会按宽度折行（Content 按列切分），不锁高度时 22 列会把「Broca」折成
+       三行、把卡片头部撑高；锁死后只显示第一行，与 Web 的单行省略一致。 */
     width: 1fr;
+    height: 1;
+    text-wrap: nowrap;
+    overflow: hidden;
 }
 
 .agent-role {
-    color: $gray-500;
+    color: $broca-gray-500;
     text-style: italic;
+    width: 1fr;
+    height: 1;
+    text-wrap: nowrap;
+    overflow: hidden;
 }
 
-.agent-status {
+/* 状态药丸（对齐 Web `AgentSidebar` 的 `.status` pill）：
+   文案 + **同色系淡底**（Web 用 rgba(...,0.12) 的 tint）。
+   Textual 没有圆角，用左右 1 列 padding 撑出「胶囊」观感；宽度随文案自适应。
+   `.runner-pill`（右栏 Runner Status）**共用同一条声明**：两处必须长得一模一样，
+   所以基础形态只写一次，各自的配色用状态变体补。 */
+.agent-status,
+.runner-pill {
     text-style: bold;
+    width: auto;
+    height: 1;
+    padding: 0 1;
 }
 
 .agent-status.idle {
     color: $success;
+    background: $success 12%;
 }
 
 .agent-status.running {
-    color: $primary-500;
+    color: $broca-primary-500;
+    background: $broca-primary-500 12%;
+}
+
+/* Web 把 busy 与 running 同等对待（同一套配色 + 同一句「运行中」） */
+.agent-status.busy {
+    color: $broca-primary-500;
+    background: $broca-primary-500 12%;
 }
 
 .agent-status.connecting {
     color: $warning;
+    background: $warning 12%;
 }
 
 .agent-status.paused {
     color: $warning;
+    background: $warning 12%;
 }
 
 .agent-status.disconnected {
-    color: $gray-400;
+    color: $broca-gray-400;
+    background: $broca-gray-400 12%;
+}
+
+/* 右栏 Runner Status 药丸的配色（取值对齐 Web `.broca-chat-info__status.is-*`：
+   alive 绿 / starting·shutting_down 黄 / error 红 / dead·unknown 灰）。 */
+.runner-pill.alive {
+    color: $success;
+    background: $success 12%;
+}
+
+.runner-pill.starting {
+    color: $warning;
+    background: $warning 12%;
+}
+
+.runner-pill.error {
+    color: $error;
+    background: $error 12%;
+}
+
+.runner-pill.dead {
+    color: $broca-gray-400;
+    background: $broca-gray-400 12%;
+}
+
+/* 卡片头部右侧动作区：状态药丸 + 停止按钮同一行（对齐 Web `.actions`） */
+.agent-actions {
+    width: auto;
+    height: 1;
+    align: right middle;
 }
 
 .agent-description {
-    color: $gray-600;
+    color: $broca-gray-600;
+    /* 对齐 Web 的两行截断（`-webkit-line-clamp: 2`）：宽度锁进卡片，
+       否则长描述会把 Label 撑到卡片之外、压到统计网格上。 */
+    width: 1fr;
+    height: auto;
+    max-height: 2;
+    overflow: hidden;
 }
 
-.agent-stats {
-    height: 1;
-    margin: 0;
-}
-
+/* 2×2 统计网格：两行格子之间不留空隙，格子内部也紧贴（对齐 Web 的
+   `.stats` 面板 —— 标签一行、数字紧接下一行，无空行）。 */
 .agent-stats {
     height: auto;
     margin: 0 0 1 0;
@@ -341,34 +435,41 @@ Label {
 }
 
 .stat-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     text-style: dim;
     width: 1fr;
     text-align: center;
-    padding-bottom: 1;
 }
 
 .stat-value {
-    color: $gray-700;
+    color: $broca-gray-700;
     text-style: bold;
     width: 1fr;
     text-align: center;
 }
 
+/* 停止按钮（对齐 Web `.abort`）：状态药丸右侧、1 行高的小方块，
+   红色 tint 底 + 红色图标，而不是整行「停止」文字按钮。 */
 .abort-button {
-    background: $error;
-    color: $gray-600;
+    width: 3;
+    min-width: 3;
+    height: 1;
+    min-height: 1;
+    margin: 0 0 0 1;
+    padding: 0;
     border: none;
-    min-width: 8;
-    margin-top: 1;
+    background: $error 12%;
+    color: $error;
+    content-align: center middle;
 }
 
 .abort-button:hover {
-    background: #dc2626;
+    background: $error 25%;
 }
 
-.abort-button:focus {
+App.-kbd-nav .abort-button:focus {
     border: none;
+    background: $error 25%;
 }
 
 /* ============================================================
@@ -382,8 +483,8 @@ Label {
 }
 
 .loading-indicator {
-    background: $gray-100;
-    color: $gray-500;
+    background: $broca-gray-100;
+    color: $broca-gray-500;
     text-style: italic;
     text-align: center;
     padding: 1;
@@ -391,7 +492,7 @@ Label {
 
 /* Empty state message (aligned with Web's text-center text-gray-400) */
 .empty-message {
-    color: $gray-400;
+    color: $broca-gray-400;
     text-style: italic;
     text-align: center;
     content-align: center middle;
@@ -402,9 +503,11 @@ Label {
 .message-scroll {
     width: 1fr;
     height: 1fr;
+    /* 横向滚动条在终端里等于「消息区被挤进横向滚动」，属于不可读（G1 / F1）。
+       宽度收敛交给断点档位（theme/tokens.py 的 LAYOUT_BREAKPOINTS），
+       这里只保证任何残留溢出都不会变成横向滚动。 */
+    overflow-x: hidden;
 }
-
-
 
 .redo-container {
     align: center middle;
@@ -414,13 +517,13 @@ Label {
 
 .redo-button {
     background: $warning;
-    color: $gray-600;
+    color: $broca-gray-600;
     border: none;
     min-width: 10;
 }
 
 .redo-button:hover {
-    background: #d97706;
+    background: $warning-darken-1;
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -428,7 +531,7 @@ Label {
    TurnCard styles are now defined in turn_card.py DEFAULT_CSS
    ════════════════════════════════════════════════════════════ */
 .markdown-content {
-    color: $gray-800;
+    color: $broca-gray-800;
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -459,12 +562,12 @@ Label {
 }
 
 .chat-input-container {
-    border-top: solid $gray-200;
+    border-top: solid $broca-gray-200;
     height: auto;
 }
 
 .target-indicator {
-    color: $primary-500;
+    color: $broca-primary-500;
     padding: 0 1;
     margin-bottom: 0;
 }
@@ -484,23 +587,23 @@ Label {
 
 /* Autocomplete (above input) */
 .autocomplete {
-    background: white;
-    border: solid $primary-500;
+    background: $surface;
+    border: solid $broca-primary-500;
     margin-bottom: 0;
     height: auto;
     max-height: 10;
 }
 
 .autocomplete > ListItem {
-    color: $gray-800;
+    color: $broca-gray-800;
 }
 
 .autocomplete > ListItem:hover {
-    background: $primary-100;
+    background: $broca-primary-100;
 }
 
-.autocomplete > ListItem:focus {
-    background: $primary-100;
+App.-kbd-nav .autocomplete > ListItem:focus {
+    background: $broca-primary-100;
 }
 
 /* ============================================================
@@ -508,15 +611,15 @@ Label {
    ============================================================ */
 .info-section {
     height: auto;
-    background: white;
-    border: solid $gray-200;
+    background: $surface;
+    border: solid $broca-gray-200;
     margin: 0 1 1 1;
     padding: 0 1;
 }
 
 .section-title {
     text-style: bold;
-    color: $gray-700;
+    color: $broca-gray-700;
     margin-bottom: 1;
 }
 
@@ -543,6 +646,20 @@ Label {
     margin-bottom: 1;
 }
 
+/* 值不是纯文本而是「状态药丸」的行（Runner Status）：
+   标签靠左、药丸贴右边缘（药丸宽度随文案自适应，不能被拉伸成整条色带）。 */
+.info-row-status {
+    align: left middle;
+}
+
+/* 药丸的「占位 + 右对齐」容器：直接给药丸 `width: 1fr` 会把淡底拉满整行，
+   靠 fr 分配又会因取整在右侧留 1 列缝，所以让 holder 吃满剩余宽度。 */
+.runner-status-holder {
+    width: 1fr;
+    height: 1;
+    align: right middle;
+}
+
 .info-block {
     height: auto;
     padding: 0 1;
@@ -550,12 +667,12 @@ Label {
 }
 
 .info-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     width: auto;
 }
 
 .info-value {
-    color: $gray-800;
+    color: $broca-gray-800;
     width: 1fr;
     padding: 0 0 0 1;
     text-align: right;
@@ -563,29 +680,48 @@ Label {
 
 .runner-btns {
     height: auto;
-    margin: 0 1;
+    margin: 0 1 1 1;
 }
 
+/* 动作按钮（启动进程 / 停止进程 / 重启进程）：**同一套药丸形态**——
+   无边框 + 同色淡底 + 彩色文字，与 `.agent-status` 的状态药丸一致，
+   不再是原来「红底/黄底整块」的实心按钮。
+   基础规则就是「启动进程」的 primary 配色，危险动作用下面的变体覆盖。 */
 .runner-btn {
     width: auto;
-    height: auto;
+    height: 1;
     min-width: 8;
     border: none;
+    padding: 0 1;
+    text-style: bold;
+    color: $broca-primary-500;
+    background: $broca-primary-500 12%;
     display: none;  /* 默认隐藏，由 watch_runner_status 控制显示 */
 }
 
-.runner-btn:focus {
-    border: none;
-}
-
-.runner-btn.stop-btn {
-    background: $error;
-    color: $gray-600;
-}
-
+.runner-btn.stop-btn,
 .runner-btn.restart-btn {
-    background: $warning;
-    color: $gray-600;
+    color: $error;
+    background: $error 12%;
+}
+
+.runner-btn:disabled {
+    text-style: none;
+    color: $broca-gray-400;
+    background: $broca-gray-400 12%;
+}
+
+App.-kbd-nav .runner-btn:focus {
+    border: none;
+    /* 键盘导航时的焦点反馈用「同色加深」的淡底（与 `.abort-button:focus` 同一手法：
+       无边框可画，又不能像 `:hover` 那样点击后留色）。 */
+    background: $broca-primary-500 25%;
+}
+
+App.-kbd-nav .runner-btn.stop-btn:focus,
+App.-kbd-nav .runner-btn.restart-btn:focus {
+    border: none;
+    background: $error 25%;
 }
 
 .stat-row {
@@ -595,13 +731,13 @@ Label {
 }
 
 .info-section .stat-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     width: auto;
     padding-bottom: 0;
 }
 
 .info-section .stat-value {
-    color: $gray-800;
+    color: $broca-gray-800;
     width: 1fr;
     text-align: right;
 }
@@ -617,13 +753,14 @@ Label {
    DIALOGS
    ============================================================ */
 ModalScreen {
-    background: rgba(0, 0, 0, 0.5);
+    /* 遮罩层跟随主题背景（Textual 支持 `$var N%` 透明度），不用写死黑色半透明 */
+    background: $background 50%;
     align: center middle;
 }
 
 .dialog {
-    background: white;
-    border: solid $gray-300;
+    background: $surface;
+    border: solid $broca-gray-300;
     padding: 2;
     margin: 4 8;
     min-width: 40;
@@ -641,7 +778,7 @@ ModalScreen {
 .dialog-title {
     text-style: bold;
     margin-bottom: 1;
-    color: $gray-800;
+    color: $broca-gray-800;
 }
 
 .dialog-content {
@@ -655,7 +792,7 @@ ModalScreen {
 }
 
 .dialog-label {
-    color: $gray-700;
+    color: $broca-gray-700;
     text-style: bold;
     margin-top: 1;
 }
@@ -669,23 +806,22 @@ ModalScreen {
     margin: 0 1;
 }
 
-/* Agent 配置弹框 */
+/* Agent 配置弹框 —— 对齐 Web `AgentConfigDialog.vue` 的卡片/栅格/行内按钮布局 */
+/* 弹窗占满可用高度：7 张卡片整体滚动，不砍分区（DEFAULT_CSS 里的同名规则
+   与 `.dialog` 特异度相同且先于本文件生效，所以必须写在这里才能压住） */
+AgentConfigDialog .dialog {
+    width: 1fr;
+    height: 1fr;
+    max-width: 110;
+    max-height: 100%;
+    margin: 1 2;
+}
+
 AgentConfigDialog .dialog-textarea {
     height: 16;
 }
 
-AgentConfigDialog #provider-model-row {
-    height: auto;
-    margin: 0 1 0 1;
-    align: center middle;
-}
-
-AgentConfigDialog #provider-model-row > .dialog-select {
-    width: 1fr;
-    margin: 0 0 0 1;
-}
-
-/* Agent 配置弹框 — 底部按钮区，按钮小而紧凑 */
+/* 底部按钮区：左「关闭」右「保存」，与 Web 页脚同序 */
 AgentConfigDialog .dialog-actions-config {
     margin-top: 1;
     align: center middle;
@@ -699,6 +835,33 @@ AgentConfigDialog .dialog-actions-config > Button {
     margin: 0 1;
 }
 
+/* 下面这几条在 `widgets/dialogs/agent_config_css.py` 里也有同款声明，**必须**在这里重复：
+   `CSS_PATH` 样式层优先于任何 widget 的 `DEFAULT_CSS`（连 `!important` 都压不住，
+   与特异性无关），所以「标签去掉全局 `Label { padding: 0 1 }`」「批量按钮去掉全局
+   `Button { min-width: 8; padding: 0 2 }`」「栅格里的下拉去掉 `.dialog-select` 的右 margin」
+   只有写在 app.tcss 才会生效。DEFAULT_CSS 那份负责「没有 app.tcss 的 headless 测试」也能成形。 */
+AgentConfigDialog .config-section-title,
+AgentConfigDialog .config-field-label,
+AgentConfigDialog .config-row > Label,
+AgentConfigDialog .config-label-row > Label {
+    padding: 0;
+}
+
+AgentConfigDialog .config-link-btn {
+    min-width: 0;
+    padding: 0 1;
+}
+
+AgentConfigDialog .config-field > .dialog-select {
+    width: 1fr;
+    margin: 0;
+}
+
+AgentConfigDialog .config-row > .dialog-select {
+    width: 30;
+    margin: 0;
+}
+
 /* Permission dialog */
 .permission-dialog {
     min-width: 45;
@@ -706,10 +869,10 @@ AgentConfigDialog .dialog-actions-config > Button {
 }
 
 .permission-message {
-    color: $gray-800;
+    color: $broca-gray-800;
     padding: 1;
-    background: $gray-50;
-    border: solid $gray-200;
+    background: $broca-gray-50;
+    border: solid $broca-gray-200;
     margin: 0 1;
     max-width: 56;
 }
@@ -729,12 +892,12 @@ AgentConfigDialog .dialog-actions-config > Button {
     width: 30;
     height: 3;
     padding: 0 1;
-    border: solid $gray-300;
+    border: solid $broca-gray-300;
 }
 
 .permission-btn:hover {
-    background: $primary-100;
-    border: solid $primary-300;
+    background: $broca-primary-100;
+    border: solid $broca-primary-300;
 }
 
 /* Agent query dialog */
@@ -743,43 +906,43 @@ AgentConfigDialog .dialog-actions-config > Button {
 }
 
 .query-question {
-    color: $gray-800;
+    color: $broca-gray-800;
     text-style: bold;
     padding: 1;
-    background: $gray-50;
-    border: solid $gray-200;
+    background: $broca-gray-50;
+    border: solid $broca-gray-200;
     margin-bottom: 1;
 }
 
 .query-options-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     text-style: bold;
     margin: 1 0;
 }
 
 .option-card {
-    background: white;
-    border: solid $gray-200;
+    background: $surface;
+    border: solid $broca-gray-200;
     padding: 1;
     margin: 0 0 1 0;
 }
 
 .option-card:hover {
-    border: solid $primary-500;
-    background: $primary-50;
+    border: solid $broca-primary-500;
+    background: $broca-primary-50;
 }
 
 .option-name {
-    color: $primary-700;
+    color: $broca-primary-700;
     text-style: bold;
 }
 
 .option-desc {
-    color: $gray-500;
+    color: $broca-gray-500;
 }
 
 .query-input-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     text-style: bold;
     margin: 1 0;
 }
@@ -794,7 +957,7 @@ AgentConfigDialog .dialog-actions-config > Button {
 }
 
 .exec-running {
-    color: $primary-500;
+    color: $broca-primary-500;
 }
 
 .exec-completed {
@@ -806,7 +969,7 @@ AgentConfigDialog .dialog-actions-config > Button {
 }
 
 .exec-aborted {
-    color: $gray-500;
+    color: $broca-gray-500;
 }
 
 /* ===== Phase progress ===== */
@@ -815,11 +978,11 @@ AgentConfigDialog .dialog-actions-config > Button {
 }
 
 .phase-running {
-    color: $primary-500;
+    color: $broca-primary-500;
 }
 
 .phase-pending {
-    color: $gray-400;
+    color: $broca-gray-400;
 }
 
 .phase-error {
@@ -837,10 +1000,27 @@ AgentConfigDialog .dialog-actions-config > Button {
     overflow-x: auto;
 }
 
-/* ===== Toast / Notification ===== */
+/* ===== Toast / Notification =====
+ * 底色/文字必须成对取自**同一套语义**（对齐 Web ``UiToast.vue``：
+ * ``background: --broca-color-surface`` + ``color: --broca-color-fg``）。
+ * 严重度由 Textual 内置的 ``border-left: outer $success/$warning/$error`` 表达，
+ * 所以这里**不要**写 ``border`` 简写：DEFAULT_CSS 的优先级整体低于应用样式表
+ * （与选择器特异性无关），一条 ``border`` 会把那条严重度色条整条吞掉。
+ *
+ * 历史写法 ``background: $broca-gray-100`` + ``color: $broca-on-accent`` 是把
+ * 「浅灰底」和「主色底上的强调字」凑成一对，两套主题都撞色：
+ *   light  #f1f5f9 底 + #ffffff 字 → 对比度 1.10
+ *   dark   #1e293b 底 + #0f172a 字 → 对比度 1.22
+ * 也就是 toast 一弹出来文字就「看不清」（离 WCAG 4.5:1 差 4 倍）。
+ * ``$surface`` / ``$foreground`` 由主题派生、天然互相成对：light #ffffff/#1e293b，
+ * dark #1e293b/#f1f5f9，两边对比度都 > 13:1。
+ * ``.toast--title``（Textual 内置组件类）用的是 ``$text-*``，同样按背景派生，
+ * 不要在这里再覆盖，否则又会引入一组「浅底浅字」。
+ * 回归：tests/test_toast_readability.py
+ */
 Toast {
-    background: $gray-100;
-    color: white;
+    background: $surface;
+    color: $foreground;
     max-width: 60;
 }
 
@@ -857,12 +1037,12 @@ Toast {
     text-align: left;
     padding: 0 1;
     min-width: 20;
-    color: $gray-700;
+    color: $broca-gray-700;
 }
 
 .filter-item:hover {
-    background: $primary-100;
-    color: $primary-700;
+    background: $broca-primary-100;
+    color: $broca-primary-700;
 }
 
 .filter-actions {
@@ -879,12 +1059,12 @@ Toast {
    SESSION LIST SCREEN
    ============================================================ */
 .session-list-screen {
-    background: $gray-50;
+    background: $broca-gray-50;
 }
 
 .session-list-header {
     height: 5;
-    background: $gray-200;
+    background: $broca-gray-200;
     padding: 0 2;
     align: left middle;
     min-height: 5;
@@ -895,14 +1075,14 @@ Toast {
 }
 
 .session-count {
-    color: $gray-700;
+    color: $broca-gray-700;
     margin-top: 1;
 }
 
 .create-btn {
     min-width: 16;
-    background: $primary-500;
-    color: $gray-600;
+    background: $broca-primary-500;
+    color: $broca-gray-600;
     border: none;
     text-style: bold;
     padding: 0 1;
@@ -911,14 +1091,14 @@ Toast {
 }
 
 .create-btn:hover {
-    background: $primary-600;
+    background: $broca-primary-600;
 }
 
 .refresh-btn-header {
     min-width: 10;
     background: transparent;
-    color: $gray-700;
-    border: solid $gray-300;
+    color: $broca-gray-700;
+    border: solid $broca-gray-300;
     padding: 0 1;
     margin-left: 1;
     height: 3;
@@ -926,36 +1106,36 @@ Toast {
 }
 
 .refresh-btn-header:hover {
-    background: $gray-200;
-    border: solid $primary-400;
-    color: $primary-700;
+    background: $broca-gray-200;
+    border: solid $broca-primary-400;
+    color: $broca-primary-700;
     text-style: bold;
 }
 
-.refresh-btn-header:focus {
+App.-kbd-nav .refresh-btn-header:focus {
     background: transparent;
-    border: solid $primary-400;
-    color: $gray-700;
+    border: solid $broca-primary-400;
+    color: $broca-gray-700;
 }
 
 .edit-name-input {
     width: 1fr;
     height: 3;
-    border: solid $primary-400;
-    background: $gray-50;
-    color: $gray-800;
+    border: solid $broca-primary-400;
+    background: $broca-gray-50;
+    color: $broca-gray-800;
     padding: 0 1;
     min-height: 3;
 }
 
 .search-bar {
     margin: 1 2;
-    border: solid $gray-300;
-    background: $gray-100;
+    border: solid $broca-gray-300;
+    background: $broca-gray-100;
 }
 
 .search-bar:focus {
-    border: solid $primary-500;
+    border: solid $broca-primary-500;
 }
 
 .session-list {
@@ -964,15 +1144,15 @@ Toast {
 }
 
 .session-card {
-    background: white;
-    border: solid $gray-200;
+    background: $surface;
+    border: solid $broca-gray-200;
     margin: 0 2 1 2;
     padding: 1 2;
     height: auto;
 }
 
 .session-card:hover {
-    border: solid $primary-300;
+    border: solid $broca-primary-300;
 }
 
 .session-card-header {
@@ -983,12 +1163,12 @@ Toast {
 
 .session-name {
     text-style: bold;
-    color: $gray-800;
+    color: $broca-gray-800;
     width: auto;
 }
 
 .edit-hint {
-    color: $gray-400;
+    color: $broca-gray-400;
     width: auto;
     padding: 0;
     margin: 0;
@@ -1005,12 +1185,12 @@ Toast {
 }
 
 .session-category.category-orch {
-    background: #fef3c7;
-    color: #92400e;
+    background: $broca-warning-soft-bg;
+    color: $broca-warning-soft-text;
 }
 
 .session-meta {
-    color: $gray-500;
+    color: $broca-gray-500;
     width: 1fr;
 }
 
@@ -1026,14 +1206,14 @@ Toast {
     padding: 0 1;
 }
 
-.action-btn:focus {
+App.-kbd-nav .action-btn:focus {
     border: none;
     padding: 0 1;
 }
 
 .del-session-btn {
     background: $error-lighten-1;
-    color: $gray-700;
+    color: $broca-gray-700;
     border: none;
 }
 
@@ -1041,14 +1221,14 @@ Toast {
     background: $error-lighten-2;
 }
 
-.del-session-btn:focus {
+App.-kbd-nav .del-session-btn:focus {
     border: none;
     background: $error-lighten-1;
 }
 
 .del-session-btn:disabled {
     background: $error-lighten-3;
-    color: $gray-300;
+    color: $broca-gray-300;
 }
 
 /* Runner status */
@@ -1064,7 +1244,7 @@ Toast {
     color: $warning;
 }
 .runner-status.dead, .runner-status.none {
-    color: $gray-400;
+    color: $broca-gray-400;
 }
 .runner-status.error {
     color: $error;
@@ -1078,40 +1258,40 @@ Toast {
     padding: 0 1;
 }
 
-.runner-toggle-btn:focus {
+App.-kbd-nav .runner-toggle-btn:focus {
     border: none;
     padding: 0 1;
 }
 
 .runner-toggle-btn.stop {
     background: $warning-lighten-1;
-    color: $gray-700;
+    color: $broca-gray-700;
 }
 .runner-toggle-btn.start {
     background: $success-lighten-1;
-    color: $gray-700;
+    color: $broca-gray-700;
 }
 .runner-toggle-btn:disabled {
-    background: $gray-200;
-    color: $gray-400;
+    background: $broca-gray-200;
+    color: $broca-gray-400;
 }
 
 /* Dialog input */
 .dialog-input {
     margin: 0 1 1 1;
-    background: white;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $surface;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
 }
 
 .dialog-input:focus {
-    border: solid $primary-500;
+    border: solid $broca-primary-500;
 }
 
 .dialog-input.selected {
-    border: solid $primary-500;
-    background: $primary-50;
-    color: $primary-700;
+    border: solid $broca-primary-500;
+    background: $broca-primary-50;
+    color: $broca-primary-700;
 }
 
 /* Dialog type selection row */
@@ -1141,45 +1321,45 @@ Toast {
 }
 
 .dialog-select > SelectCurrent {
-    background: $gray-100;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $broca-gray-100;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
 }
 
 .dialog-select > SelectCurrent > Static#label {
-    background: $gray-100;
-    color: $gray-700;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
 }
 
 .dialog-select > SelectCurrent > .arrow {
-    background: $gray-100;
-    color: $gray-500;
+    background: $broca-gray-100;
+    color: $broca-gray-500;
 }
 
 .dialog-select:focus > SelectCurrent {
-    border: solid $primary-500;
-    background: $gray-100;
+    border: solid $broca-primary-500;
+    background: $broca-gray-100;
 }
 
 .dialog-select > SelectOverlay {
-    background: $gray-100;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $broca-gray-100;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
 }
 
 .dialog-select > SelectOverlay > .option-list--option {
-    background: $gray-100;
-    color: $gray-700;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
     padding: 0 1;
 }
 
 .dialog-select > SelectOverlay > .option-list--option-highlighted {
-    background: $primary-100;
-    color: $primary-700;
+    background: $broca-primary-100;
+    color: $broca-primary-700;
 }
 
 .dialog-select > SelectOverlay > .option-list--option:hover {
-    background: $gray-200;
+    background: $broca-gray-200;
 }
 
 .dialog-select:last-child {
@@ -1201,27 +1381,27 @@ Toast {
 /* Cancel button — higher specificity to override global Button:focus */
 .dialog-actions > Button.cancel-btn,
 .dialog-actions-delete > Button.cancel-btn {
-    background: $gray-200;
-    color: $gray-700;
-    border: solid $gray-300;
+    background: $broca-gray-200;
+    color: $broca-gray-700;
+    border: solid $broca-gray-300;
 }
 
 .dialog-actions > Button.cancel-btn:hover,
 .dialog-actions-delete > Button.cancel-btn:hover {
-    background: $gray-300;
-    border: solid $gray-400;
+    background: $broca-gray-300;
+    border: solid $broca-gray-400;
 }
 
-.dialog-actions > Button.cancel-btn:focus,
-.dialog-actions-delete > Button.cancel-btn:focus {
-    border: solid $gray-500;
-    background: $gray-300;
+App.-kbd-nav .dialog-actions > Button.cancel-btn:focus,
+App.-kbd-nav .dialog-actions-delete > Button.cancel-btn:focus {
+    border: solid $broca-gray-500;
+    background: $broca-gray-300;
 }
 
 /* Delete confirm button — higher specificity to override global Button:focus */
 .dialog-actions-delete > Button.delete-btn {
     background: $error;
-    color: $gray-600;
+    color: $broca-gray-600;
     border: solid $error-darken-1;
 }
 
@@ -1229,7 +1409,7 @@ Toast {
     background: $error-darken-2;
 }
 
-.dialog-actions-delete > Button.delete-btn:focus {
+App.-kbd-nav .dialog-actions-delete > Button.delete-btn:focus {
     border: solid $error-darken-2;
     background: $error-darken-1;
     text-style: bold;
@@ -1256,22 +1436,58 @@ Toast {
     height: 1fr;
 }
 
+/* ===== Chat 空态（裸启动 / --session 指向已删除会话） =====
+   不再把用户丢进会话列表，而是在 chat 页告诉他怎么开始。 */
+.chat-empty-state {
+    width: 1fr;
+    height: 1fr;
+    align: center middle;
+    padding: 2 4;
+}
+
+.chat-empty-title {
+    width: auto;
+    height: auto;
+    text-align: center;
+    text-style: bold;
+    color: $broca-gray-200;
+    margin-bottom: 1;
+}
+
+.chat-empty-hint {
+    width: auto;
+    height: auto;
+    text-align: center;
+    color: $broca-gray-400;
+    margin-bottom: 2;
+}
+
+.chat-empty-actions {
+    width: auto;
+    height: auto;
+    align: center middle;
+}
+
+.chat-empty-actions Button {
+    margin: 0 1;
+}
+
 /* ============================================================
    CREW EXECUTIONS SCREEN — 全面对齐 VS Code CrewApp.vue
    ============================================================ */
 .crew-screen {
-    background: $gray-50;
+    background: $broca-gray-50;
 }
 
 .crew-header {
     height: 3;
-    background: $primary-600;
+    background: $broca-primary-600;
     padding: 0 2 0 2;
     align: left middle;
 }
 
 .screen-title {
-    color: $gray-700;
+    color: $broca-gray-700;
     text-style: bold;
     width: 1fr;
     padding-top: 1;
@@ -1281,44 +1497,44 @@ Toast {
 
 .crew-tab-bar {
     height: auto;
-    background: $gray-200;
-    border-bottom: solid $gray-300;
+    background: $broca-gray-200;
+    border-bottom: solid $broca-gray-300;
 }
 
 .crew-tab {
     background: transparent;
     border: none;
     border-bottom: solid transparent;
-    color: $gray-500;
+    color: $broca-gray-500;
     min-width: 12;
     padding: 1 2 0 1;
     height: 3;
     text-style: none;
 }
 
-.crew-tab:focus {
+App.-kbd-nav .crew-tab:focus {
     background: transparent;
     border: none;
     border-bottom: solid transparent;
-    color: $gray-500;
+    color: $broca-gray-500;
     text-style: none;
 }
 
 .crew-tab.active {
-    color: $primary-600;
-    border-bottom: solid $primary-500;
+    color: $broca-primary-600;
+    border-bottom: solid $broca-primary-500;
     text-style: bold;
 }
 
-.crew-tab.active:focus {
-    color: $primary-600;
-    border-bottom: solid $primary-500;
+App.-kbd-nav .crew-tab.active:focus {
+    color: $broca-primary-600;
+    border-bottom: solid $broca-primary-500;
     text-style: bold;
 }
 
 .crew-tab:hover {
-    color: $primary-500;
-    background: $gray-100;
+    color: $broca-primary-500;
+    background: $broca-gray-100;
 }
 
 /* ── Filter Bar ── */
@@ -1334,78 +1550,78 @@ Toast {
     width: 30%;
     margin-right: 1;
     padding: 0 0;
-    background: $gray-100;
-    color: $gray-700;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
 }
 
 .status-filter > SelectCurrent {
-    background: $gray-100;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $broca-gray-100;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
     min-height: 1;
 }
 
 .status-filter > SelectCurrent > Static#label {
-    background: $gray-100;
-    color: $gray-700;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
 }
 
 .status-filter > SelectCurrent > .arrow {
-    background: $gray-100;
-    color: $gray-500;
+    background: $broca-gray-100;
+    color: $broca-gray-500;
 }
 
 .status-filter:focus > SelectCurrent {
-    border: solid $primary-500;
-    background: $gray-100;
+    border: solid $broca-primary-500;
+    background: $broca-gray-100;
 }
 
 .status-filter > Button {
-    background: $gray-100;
-    color: $gray-700;
-    border: solid $gray-300;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+    border: solid $broca-gray-300;
 }
 
 .status-filter > Button:hover {
-    background: $gray-200;
-    border: solid $gray-400;
+    background: $broca-gray-200;
+    border: solid $broca-gray-400;
 }
 
 .status-filter > SelectOverlay {
-    background: $gray-100;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $broca-gray-100;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
 }
 
 .status-filter > SelectOverlay > .option-list--option {
-    background: $gray-100;
-    color: $gray-700;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
     padding: 0 1;
 }
 
 .status-filter > SelectOverlay > .option-list--option-highlighted {
-    background: $primary-100;
-    color: $primary-700;
+    background: $broca-primary-100;
+    color: $broca-primary-700;
 }
 
 .status-filter > SelectOverlay > .option-list--option:hover {
-    background: $gray-200;
+    background: $broca-gray-200;
 }
 
 .refresh-btn {
     min-width: 8;
-    background: $gray-100;
-    color: $gray-700;
-    border: solid $gray-300;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+    border: solid $broca-gray-300;
 }
 
 .refresh-btn:hover {
-    background: $gray-200;
-    border: solid $gray-400;
+    background: $broca-gray-200;
+    border: solid $broca-gray-400;
 }
 
 .filter-count {
-    color: $gray-500;
+    color: $broca-gray-500;
     padding: 0 1;
 }
 
@@ -1430,15 +1646,15 @@ Toast {
 /* ── Execution Card ── */
 
 .crew-card {
-    background: white;
-    border: solid $gray-200;
+    background: $surface;
+    border: solid $broca-gray-200;
     margin: 0 2 1 2;
     padding: 1 2;
     height: auto;
 }
 
 .crew-card:hover {
-    border: solid $primary-300;
+    border: solid $broca-primary-300;
 }
 
 .crew-card-header {
@@ -1454,14 +1670,14 @@ Toast {
 
 .crew-card-name {
     text-style: bold;
-    color: $gray-800;
+    color: $broca-gray-800;
     margin-right: 1;
 }
 
 .crew-card-name-btn {
     background: transparent;
     border: none;
-    color: $gray-800;
+    color: $broca-gray-800;
     text-style: bold;
     min-width: 10;
     padding: 0;
@@ -1469,27 +1685,27 @@ Toast {
 }
 
 .crew-card-name-btn:hover {
-    color: $primary-500;
+    color: $broca-primary-500;
     background: transparent;
     text-style: bold underline;
 }
 
 .crew-card-type {
-    color: $gray-500;
+    color: $broca-gray-500;
     padding: 0 1;
-    border: none $gray-300;
+    border: none $broca-gray-300;
     text-style: italic;
 }
 
 .crew-card-filename {
-    color: $gray-400;
+    color: $broca-gray-400;
     text-style: dim;
     width: 1fr;
     text-align: right;
 }
 
 .crew-card-desc {
-    color: $gray-600;
+    color: $broca-gray-600;
     margin-bottom: 1;
     height: auto;
 }
@@ -1500,7 +1716,7 @@ Toast {
 }
 
 .crew-meta-item {
-    color: $gray-500;
+    color: $broca-gray-500;
     width: 1fr;
 }
 
@@ -1509,33 +1725,33 @@ Toast {
 .crew-status-badge {
     padding: 0 1;
     text-style: bold;
-    color: white;
+    color: $broca-on-accent;
     margin-right: 1;
 }
 
 .crew-status-badge.status-pending {
-    background: $gray-500;
-    color: white;
+    background: $broca-gray-500;
+    color: $broca-on-accent;
 }
 
 .crew-status-badge.status-running {
-    background: $primary-500;
-    color: white;
+    background: $broca-primary-500;
+    color: $broca-on-accent;
 }
 
 .crew-status-badge.status-completed {
     background: $success;
-    color: white;
+    color: $broca-on-accent;
 }
 
 .crew-status-badge.status-failed {
     background: $error;
-    color: white;
+    color: $broca-on-accent;
 }
 
 .crew-status-badge.status-aborted {
-    background: #d97706;
-    color: white;
+    background: $warning-darken-1;
+    color: $broca-on-accent;
 }
 
 /* ── Progress Bar ── */
@@ -1549,18 +1765,18 @@ Toast {
 .crew-progress-bar-container {
     width: 1fr;
     height: 1;
-    background: $gray-200;
+    background: $broca-gray-200;
     margin-right: 1;
 }
 
 .crew-progress-bar {
     width: 1fr;
     height: 100%;
-    background: $primary-500;
+    background: $broca-primary-500;
 }
 
 .crew-progress-bar.status-running {
-    background: $primary-500;
+    background: $broca-primary-500;
 }
 
 .crew-progress-bar.status-completed {
@@ -1572,15 +1788,15 @@ Toast {
 }
 
 .crew-progress-bar.status-pending {
-    background: $gray-400;
+    background: $broca-gray-400;
 }
 
 .crew-progress-bar.status-aborted {
-    background: #d97706;
+    background: $warning-darken-1;
 }
 
 .crew-progress-text {
-    color: $gray-600;
+    color: $broca-gray-600;
     min-width: 4;
 }
 
@@ -1591,20 +1807,19 @@ Toast {
     align: right middle;
 }
 
-
 .view-btn {
-    background: $primary-500;
-    color: white;
+    background: $broca-primary-500;
+    color: $broca-on-accent;
     border: none;
 }
 
 .view-btn:hover {
-    background: $primary-600;
+    background: $broca-primary-600;
 }
 
 .abort-btn {
     background: $error;
-    color: white;
+    color: $broca-on-accent;
     border: none;
 }
 
@@ -1624,29 +1839,29 @@ Toast {
 }
 
 .btn-primary {
-    background: $primary-500;
-    color: white;
+    background: $broca-primary-500;
+    color: $broca-on-accent;
     border: none;
 }
 
 .btn-primary:hover {
-    background: $primary-600;
+    background: $broca-primary-600;
 }
 
 .btn-secondary {
-    background: white;
-    border: solid $gray-300;
-    color: $gray-700;
+    background: $surface;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
 }
 
 .btn-secondary:hover {
-    border: solid $primary-500;
-    background: $primary-50;
+    border: solid $broca-primary-500;
+    background: $broca-primary-50;
 }
 
 .btn-danger {
     background: $error;
-    color: white;
+    color: $broca-on-accent;
     border: none;
 }
 
@@ -1657,7 +1872,7 @@ Toast {
 /* ── Loading & Empty States ── */
 
 .crew-loading {
-    color: $gray-500;
+    color: $broca-gray-500;
     text-style: italic;
     text-align: center;
     padding: 2;
@@ -1665,7 +1880,7 @@ Toast {
 }
 
 .crew-empty {
-    color: $gray-400;
+    color: $broca-gray-400;
     text-align: center;
     padding: 2;
     height: auto;
@@ -1681,21 +1896,21 @@ Toast {
 
 .detail-header {
     height: 3;
-    background: $primary-600;
+    background: $broca-primary-600;
     padding: 0 2;
     align: left middle;
 }
 
 .detail-title {
-    color: white;
+    color: $broca-on-accent;
     text-style: bold;
     width: 1fr;
     padding-top: 1;
 }
 
 .detail-summary {
-    background: $gray-100;
-    border-bottom: solid $gray-200;
+    background: $broca-gray-100;
+    border-bottom: solid $broca-gray-200;
     padding: 1 2;
     height: auto;
 }
@@ -1707,7 +1922,7 @@ Toast {
 }
 
 .detail-orch-label {
-    color: $gray-600;
+    color: $broca-gray-600;
     margin-left: 1;
 }
 
@@ -1717,12 +1932,12 @@ Toast {
 }
 
 .detail-progress {
-    color: $primary-500;
+    color: $broca-primary-500;
     text-style: bold;
 }
 
 .detail-duration {
-    color: $gray-500;
+    color: $broca-gray-500;
     height: auto;
 }
 
@@ -1768,7 +1983,7 @@ Toast {
 }
 
 .crew-dag-dot.phase-running {
-    color: $primary-500;
+    color: $broca-primary-500;
 }
 
 .crew-dag-dot.phase-failed {
@@ -1776,7 +1991,7 @@ Toast {
 }
 
 .crew-dag-dot.phase-pending {
-    color: $gray-400;
+    color: $broca-gray-400;
 }
 
 /* Card column */
@@ -1786,29 +2001,29 @@ Toast {
 }
 
 .crew-dag-card {
-    border: solid $gray-200;
+    border: solid $broca-gray-200;
     padding: 1;
     height: auto;
 }
 
 .crew-dag-card.phase-completed {
     border: solid $success;
-    background: #f0fdf4;
+    background: $broca-msg-agent-bg;
 }
 
 .crew-dag-card.phase-running {
-    border: solid $primary-400;
-    background: #f0f9ff;
+    border: solid $broca-primary-400;
+    background: $broca-primary-50;
 }
 
 .crew-dag-card.phase-failed {
     border: solid $error;
-    background: #fef2f2;
+    background: $broca-msg-error-bg;
 }
 
 .crew-dag-card.phase-pending {
-    border: solid $gray-300;
-    background: white;
+    border: solid $broca-gray-300;
+    background: $surface;
 }
 
 .crew-dag-card-header {
@@ -1818,7 +2033,7 @@ Toast {
 
 .crew-dag-phase-name {
     text-style: bold;
-    color: $gray-800;
+    color: $broca-gray-800;
     width: 1fr;
 }
 
@@ -1831,7 +2046,7 @@ Toast {
 }
 
 .crew-dag-phase-status.phase-running {
-    color: $primary-500;
+    color: $broca-primary-500;
 }
 
 .crew-dag-phase-status.phase-failed {
@@ -1839,7 +2054,7 @@ Toast {
 }
 
 .crew-dag-phase-status.phase-pending {
-    color: $gray-400;
+    color: $broca-gray-400;
 }
 
 .crew-dag-agents {
@@ -1848,29 +2063,29 @@ Toast {
 }
 
 .crew-dag-agent-tag {
-    color: $gray-600;
+    color: $broca-gray-600;
     padding: 0 1;
-    border: solid $gray-200;
+    border: solid $broca-gray-200;
     margin-right: 1;
 }
 
 .crew-dag-error {
-    background: #fef2f2;
-    color: #dc2626;
+    background: $broca-msg-error-bg;
+    color: $error-darken-1;
     padding: 0 1;
     margin-bottom: 1;
     height: auto;
 }
 
 .crew-dag-step-num {
-    color: $gray-500;
+    color: $broca-gray-500;
     height: auto;
 }
 
 /* ── Detail Result ── */
 
 .detail-result {
-    border-top: solid $gray-200;
+    border-top: solid $broca-gray-200;
     padding: 1 2;
     height: auto;
     display: none;
@@ -1878,21 +2093,21 @@ Toast {
 
 .detail-section-title {
     text-style: bold;
-    color: $gray-600;
+    color: $broca-gray-600;
     margin-bottom: 1;
 }
 
 .result-json {
-    color: $gray-700;
-    background: $gray-100;
+    color: $broca-gray-700;
+    background: $broca-gray-100;
     padding: 1;
     height: auto;
 }
 
 .btn-abort-exec {
-    background: white;
+    background: $surface;
     min-height: 3;
-    border: solid $gray-300;
+    border: solid $broca-gray-300;
     color: $warning;
 }
 
@@ -1901,12 +2116,957 @@ Toast {
 }
 
 .btn-del-exec {
-    background: white;
+    background: $surface;
     min-height: 3;
-    border: solid $gray-300;
+    border: solid $broca-gray-300;
     color: $error;
 }
 
 .btn-del-exec:hover {
     border: solid $error;
+}
+
+/* ============================================================
+   SETTINGS SCREEN (ctrl+,)
+
+   分区顺序即 Web 设置页顺序：客户端 → 服务端（Task 3.4）→ 扩展（Phase 3）。
+   Phase 1 只有「客户端」，所以左导航只有一个当前项；
+   但布局按「多分区」写，后续加分区不需要再调这里。
+   ============================================================ */
+#settings-screen {
+    background: $broca-gray-50;
+    color: $broca-gray-800;
+}
+
+#settings-header {
+    height: 3;
+    background: $broca-primary-600;
+    padding: 0 2;
+    align: center middle;
+}
+
+#settings-title {
+    width: 1fr;
+    text-style: bold;
+    color: $broca-on-accent;
+}
+
+/* header 上的按钮压在品牌色上，用 on-accent 保证两套主题都读得清 */
+#settings-header .nav-button,
+#settings-header .nav-button:focus {
+    color: $broca-on-accent;
+    border: none;
+}
+
+#settings-body {
+    height: 1fr;
+}
+
+#settings-nav {
+    width: $broca-sidebar-width;
+    min-width: $broca-sidebar-min-width;
+    background: $surface;
+    border-right: solid $broca-gray-200;
+    padding: 1;
+}
+
+/* 导航项是按钮（键盘可达），外观压平成「侧栏条目」：
+   去掉按钮默认的边框与背景，只在 hover/当前项上给底色。 */
+Button.settings-nav-item {
+    width: 1fr;
+    height: 1;
+    min-width: 0;
+    padding: 0 1;
+    margin: 0;
+    border: none;
+    background: transparent;
+    color: $broca-gray-600;
+    text-align: left;
+}
+
+Button.settings-nav-item:hover {
+    background: $primary 10%;
+    color: $text;
+}
+
+Button.settings-nav-item.is-current {
+    /* $primary 是主题字段（light/dark 取值不同），天然两套主题都合适；
+       私有 $broca-primary-* 是品牌常量，两套主题一样，会在这里显得突兀。 */
+    background: $primary 20%;
+    color: $text;
+    text-style: bold;
+}
+
+#settings-panel {
+    width: 1fr;
+    padding: 1 3;
+    background: $broca-gray-50;
+}
+
+/* 分区内容要按内容撑高（默认 Vertical 是 1fr，字段一多就会被裁掉）；
+   `#settings-panel` 本身是滚动容器，必须留在 1fr 上，因此只作用于它的子节点。 */
+#settings-panel > Vertical {
+    height: auto;
+}
+
+.settings-form Vertical,
+.settings-form Horizontal {
+    height: auto;
+}
+
+.settings-section-title {
+    text-style: bold;
+    color: $broca-gray-800;
+    margin: 0 0 1 0;
+}
+
+.settings-field-title {
+    text-style: bold;
+    color: $broca-gray-600;
+    margin: 1 0 0 0;
+}
+
+/* 服务端配置分区（Task 3.4）：一行一个字段 = 字段名 + 输入框 */
+.settings-row {
+    height: auto;
+    margin: 0 0 0 1;
+}
+
+.settings-row .settings-field-title {
+    width: 28;
+    margin: 0;
+    content-align: left middle;
+}
+
+.settings-input {
+    width: 1fr;
+    height: 1;
+    border: none;
+    background: $surface;
+    color: $text;
+}
+
+.settings-input:focus {
+    background: $primary 15%;
+}
+
+.settings-actions {
+    height: 1;
+    margin: 1 0 0 1;
+    align: left middle;
+}
+
+.settings-actions Button {
+    height: 1;
+    min-width: 8;
+    margin: 0 1 0 0;
+    border: none;
+    background: $broca-gray-100;
+    color: $text;
+}
+
+.settings-error {
+    color: $error;
+    margin: 1 0 0 1;
+    height: auto;
+}
+
+#theme-mode-set {
+    height: auto;
+    margin: 0 1;
+}
+
+.settings-hint {
+    color: $broca-gray-500;
+    margin: 0 1;
+    height: auto;
+}
+
+/* ---- 服务端分区（Phase 4：与 Web 设置页的区块/卡片/提示一一对应）---- */
+
+.settings-section-hint {
+    color: $broca-gray-500;
+    margin: 0 0 1 0;
+    height: auto;
+}
+
+.settings-block {
+    height: auto;
+}
+
+.settings-block-title {
+    text-style: bold;
+    color: $broca-gray-800;
+    margin: 1 0 0 0;
+    height: auto;
+}
+
+.settings-block-hint {
+    color: $broca-gray-500;
+    height: auto;
+    margin: 0 0 1 0;
+}
+
+.settings-divider {
+    height: 1;
+    margin: 1 0 0 0;
+    border-top: solid $broca-gray-200;
+}
+
+.settings-field {
+    height: auto;
+}
+
+.settings-field-hint {
+    color: $broca-gray-500;
+    margin: 0 0 0 1;
+    height: auto;
+}
+
+.settings-count {
+    color: $broca-gray-500;
+    height: auto;
+    margin: 0 1;
+}
+
+.settings-notice {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    background: $broca-gray-100;
+    border-left: thick $primary;
+}
+
+.settings-notice-line {
+    height: auto;
+    color: $broca-gray-700;
+}
+
+.settings-empty {
+    height: auto;
+    margin: 1 0;
+    color: $broca-gray-500;
+}
+
+/* 卡片 = Web 的 provider / MCP 服务器折叠卡 */
+.settings-card {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    background: $surface;
+    border: solid $broca-gray-200;
+}
+
+.settings-subcard {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 0 0 1;
+    border-left: solid $broca-gray-300;
+}
+
+.settings-card-head {
+    height: auto;
+    align: left middle;
+}
+
+/* 卡片头部：动作按钮被压成 1 行（`.settings-row-button`），因此标签也必须 1 行，
+   否则标签居中到第 2 行、按钮文字留在第 1 行，看起来像「按钮跑到标题上面」。 */
+.settings-card-head > Label,
+.settings-inline-toggles > Label {
+    height: 1;
+    margin: 0;
+    content-align: left middle;
+}
+
+.settings-card-title {
+    text-style: bold;
+    height: 1;
+    padding: 0 1 0 0;
+    content-align: left middle;
+}
+
+.settings-tag {
+    height: 1;
+    padding: 0 1;
+    margin: 0 1 0 0;
+    background: $primary 20%;
+    color: $text;
+    content-align: left middle;
+}
+
+.settings-row-name {
+    width: 28;
+    height: 1;
+    content-align: left middle;
+}
+
+.settings-inline-toggles {
+    height: auto;
+    align: left middle;
+}
+
+.settings-checkbox {
+    height: 1;
+    padding: 0 1 0 0;
+    border: none;
+    background: transparent;
+}
+
+.settings-row-button {
+    height: 1;
+    min-width: 6;
+    margin: 0 1 0 0;
+    border: none;
+    background: $broca-gray-100;
+    color: $text;
+}
+
+.settings-table-head {
+    text-style: bold;
+    color: $broca-gray-600;
+    height: 1;
+    width: 28;
+}
+
+.settings-table-head-row {
+    background: $broca-gray-100;
+}
+
+.settings-col-action {
+    width: 12;
+}
+
+.settings-tool-row {
+    height: auto;
+}
+
+.settings-tool-row Select {
+    width: 20;
+}
+
+.settings-select {
+    width: 44;
+}
+
+.settings-json,
+.settings-lines {
+    width: 1fr;
+    border: solid $broca-gray-200;
+    background: $surface;
+}
+
+.settings-switch {
+    height: 3;
+}
+
+
+/* 客户端分区：RadioSet 铺满整行太笨重，按最长选项收窄 */
+.settings-client {
+    height: auto;
+}
+
+.settings-client RadioSet {
+    width: 46;
+    height: auto;
+}
+
+
+/* ---- 扩展分区（Phase 3 / Task 3.3）：一行一个扩展 ---- */
+
+.extension-row {
+    height: auto;
+    margin: 0 0 1 0;
+    padding: 0 1;
+    border: solid $broca-gray-200;
+    background: $surface;
+}
+
+App.-kbd-nav .extension-row:focus-within {
+    /* 键盘走到哪一行要看得见（TUI 里没有鼠标悬停）；
+       鼠标点进去的焦点不画边框，避免点完按钮留一圈残影。 */
+    border: solid $primary;
+}
+
+.extension-meta {
+    color: $broca-gray-500;
+}
+
+.extension-status {
+    text-style: bold;
+    color: $broca-gray-700;
+}
+
+.extension-status.-hidden {
+    /* 没有徽标的状态（已启用/已停用由启停按钮表达）不占一行 */
+    display: none;
+}
+
+.extension-reason {
+    /* 失败/不适用的原因必须显眼：这是用户排查的唯一入口 */
+    color: $error;
+}
+
+.extension-action {
+    height: 1;
+    min-width: 8;
+    margin: 0 1 0 0;
+    border: none;
+    background: $broca-gray-100;
+    color: $text;
+}
+
+.extension-action:hover {
+    background: $primary 20%;
+}
+
+/* ============================================================
+   TASK / JOB MANAGEMENT SCREENS
+   ============================================================
+   两个管理屏（任务 / 定时任务）共用一层「工作台」样式：页头 + 筛选条 + 卡片列表
+   + 分页条，详情页复用同一套 .work-panel / .work-detail-* 命名。
+
+   对齐对象是 Web 共享版 `TaskListScreen.vue` / `JobListScreen.vue` / 两个详情屏：
+   同一套信息层级（状态点 · 名称 · 状态标签 · 优先级标签 · 元信息 · 操作按钮），
+   只是把「卡片圆角 / 阴影 / 抽屉」换成终端里能表达的边框与留白。
+
+   规则继承文件头：颜色只引用 $broca-* / 语义变量，不出现字面量；看起来像 hover
+   的焦点高亮一律挂在 `App.-kbd-nav` 下（规则 5）。
+   ============================================================ */
+
+.work-screen {
+    background: $broca-gray-50;
+    height: 1fr;
+}
+
+/* ── 页头 ── */
+
+.work-header {
+    height: 3;
+    background: $broca-gray-100;
+    border-bottom: solid $broca-gray-200;
+    padding: 0 2;
+    align: left middle;
+}
+
+.work-title {
+    width: auto;
+    text-style: bold;
+    color: $broca-gray-800;
+    padding-right: 2;
+}
+
+.work-count {
+    width: auto;
+    color: $broca-gray-500;
+    padding-right: 1;
+}
+
+/* ── 通用按钮（页头 / 卡片 / 详情共用） ── */
+
+.work-btn {
+    min-width: 10;
+    padding: 0 1;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+    border: none;
+    text-style: none;
+}
+
+.work-btn:hover {
+    background: $broca-gray-200;
+    color: $broca-gray-800;
+}
+
+.work-btn.primary {
+    background: $broca-primary-600;
+    color: $broca-on-accent;
+}
+
+.work-btn.primary:hover {
+    background: $broca-primary-700;
+}
+
+.work-btn.danger {
+    color: $error;
+}
+
+.work-btn.danger:hover {
+    background: $broca-error-soft-bg;
+}
+
+/* 指针焦点按静止态写回（规则 5）：点击不留 hover/反色残影。 */
+Button.work-btn:focus,
+Button.work-action-btn:focus,
+Button.work-card-name:focus,
+Button.page-btn:focus {
+    text-style: none;
+    background-tint: transparent;
+}
+
+/* ── 筛选条 ── */
+
+.work-filter-bar {
+    height: auto;
+    padding: 1 2 0 2;
+    align: left middle;
+}
+
+.work-search {
+    width: 30%;
+    margin-right: 1;
+}
+
+.work-select {
+    /* 「全部优先级」是 5 个汉字 + 下拉箭头，16 列会把最后一行折到第二行 */
+    width: 20;
+    margin-right: 1;
+}
+
+.work-select > SelectCurrent {
+    border: solid $broca-gray-300;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+}
+
+.work-select > SelectCurrent > Static#label {
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+}
+
+.work-select:focus > SelectCurrent {
+    border: solid $broca-primary-500;
+}
+
+.work-select > SelectOverlay {
+    background: $broca-gray-100;
+    border: solid $broca-gray-300;
+    color: $broca-gray-700;
+}
+
+.work-select > SelectOverlay > .option-list--option-highlighted {
+    background: $broca-primary-100;
+    color: $broca-primary-700;
+}
+
+.work-assignee {
+    width: 20;
+    margin-right: 1;
+}
+
+.work-session-tag {
+    width: auto;
+    color: $broca-primary-700;
+    background: $broca-primary-100;
+    padding: 0 1;
+    margin-right: 1;
+}
+
+/* ── 列表与卡片 ── */
+
+.work-list {
+    width: 1fr;
+    height: 1fr;
+    padding: 1 2;
+}
+
+.work-loading,
+.work-empty {
+    width: 1fr;
+    height: auto;
+    padding: 2 2;
+    color: $broca-gray-500;
+    text-align: center;
+}
+
+.work-card {
+    height: auto;
+    width: 1fr;
+    background: $surface;
+    border: solid $broca-gray-200;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+.work-card:hover {
+    border: solid $broca-primary-300;
+}
+
+.work-card-header {
+    height: auto;
+    align: left middle;
+}
+
+.work-card-name {
+    background: transparent;
+    border: none;
+    color: $broca-gray-800;
+    text-style: bold;
+    height: 1;
+    min-width: 12;
+    padding: 0 1 0 0;
+}
+
+.work-card-name:hover {
+    background: transparent;
+    color: $broca-primary-600;
+    text-style: bold underline;
+}
+
+.work-card-desc {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-500;
+    padding: 0 1;
+}
+
+.work-card-footer {
+    height: auto;
+    align: left middle;
+    border-top: solid $broca-gray-200;
+    padding-top: 0;
+}
+
+.work-card-time {
+    width: auto;
+    color: $broca-gray-400;
+    padding: 0 1;
+}
+
+.work-meta-row {
+    height: auto;
+    align: left middle;
+}
+
+.work-meta-item {
+    width: auto;
+    color: $broca-gray-500;
+    padding: 0 1 0 0;
+}
+
+.work-meta-item.mono {
+    color: $broca-gray-600;
+}
+
+.work-meta-item.upcoming {
+    color: $warning;
+}
+
+.work-type-icon {
+    width: auto;
+    padding: 0 1 0 0;
+}
+
+/* 状态点：颜色区分状态（与 Web 的 taskStatusDot 一一对应）。 */
+.work-dot {
+    width: auto;
+    padding: 0 1 0 0;
+    color: $broca-gray-400;
+}
+
+.work-dot.pending {
+    color: $broca-info;
+}
+
+.work-dot.in-progress {
+    color: $broca-primary-500;
+}
+
+.work-dot.blocked {
+    color: $warning;
+}
+
+.work-dot.completed {
+    color: $success;
+}
+
+/* 状态 / 优先级 / 类型标签 */
+.work-badge {
+    width: auto;
+    padding: 0 1;
+    margin-right: 1;
+    background: $broca-gray-200;
+    color: $broca-gray-700;
+}
+
+.work-badge.pending,
+.work-badge.unknown {
+    background: $broca-gray-200;
+    color: $broca-gray-700;
+}
+
+.work-badge.in-progress {
+    background: $broca-primary-100;
+    color: $broca-primary-700;
+}
+
+.work-badge.blocked,
+.work-badge.paused {
+    background: $broca-warning-soft-bg;
+    color: $broca-warning-soft-text;
+}
+
+.work-badge.completed,
+.work-badge.active {
+    background: $broca-success-soft-bg;
+    color: $success;
+}
+
+.work-badge.cancelled {
+    background: $broca-error-soft-bg;
+    color: $error;
+}
+
+.work-badge.priority-low {
+    background: $broca-gray-100;
+    color: $broca-gray-500;
+}
+
+.work-badge.priority-medium {
+    background: $broca-warning-soft-bg;
+    color: $broca-warning-soft-text;
+}
+
+.work-badge.priority-high {
+    background: $broca-error-soft-bg;
+    color: $error;
+}
+
+.work-urgent {
+    width: auto;
+    color: $error;
+    padding: 0 1;
+}
+
+/* 卡片内的小动作按钮 */
+.work-action-btn {
+    min-width: 8;
+    height: 1;
+    padding: 0 1;
+    margin-left: 1;
+    background: transparent;
+    border: none;
+    color: $broca-gray-500;
+    text-style: none;
+}
+
+.work-action-btn:hover {
+    background: $broca-gray-200;
+    color: $broca-gray-800;
+}
+
+.work-action-btn.danger {
+    color: $error;
+}
+
+.work-action-btn.danger:hover {
+    background: $broca-error-soft-bg;
+}
+
+/* ── 分页条 ── */
+
+.work-pagination {
+    height: auto;
+    background: $broca-gray-100;
+    border-top: solid $broca-gray-200;
+    padding: 0 2;
+}
+
+.page-btn {
+    background: transparent;
+    border: none;
+    color: $broca-gray-600;
+    text-style: none;
+}
+
+.page-btn:hover {
+    background: $broca-gray-200;
+    color: $broca-gray-800;
+}
+
+.page-info {
+    width: auto;
+    color: $broca-gray-500;
+    padding: 0 2;
+}
+
+/* ── 详情屏（整屏，不是抽屉） ── */
+
+.work-detail {
+    width: 1fr;
+    height: 1fr;
+    padding: 1 2;
+}
+
+.work-detail-body {
+    width: 1fr;
+    height: auto;
+}
+
+.work-panel {
+    width: 1fr;
+    height: auto;
+    background: $surface;
+    border: solid $broca-gray-200;
+    padding: 1 2;
+    margin-bottom: 1;
+}
+
+.work-panel-title {
+    width: auto;
+    text-style: bold;
+    color: $broca-gray-700;
+    padding: 0 0 1 0;
+}
+
+.work-section-head {
+    height: auto;
+    align: left middle;
+}
+
+.work-detail-head {
+    height: auto;
+    align: left middle;
+    padding-bottom: 1;
+}
+
+.work-detail-name {
+    width: auto;
+    text-style: bold;
+    color: $broca-gray-800;
+    padding-right: 1;
+}
+
+.work-detail-desc {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-600;
+    padding-top: 1;
+}
+
+.work-detail-controls {
+    height: auto;
+    align: left middle;
+    padding-bottom: 1;
+}
+
+.work-detail-actions {
+    height: auto;
+    align: left middle;
+    padding-bottom: 1;
+}
+
+.work-field-label {
+    width: auto;
+    color: $broca-gray-500;
+    padding: 0 1 0 0;
+}
+
+.work-field-block {
+    width: 1fr;
+    height: auto;
+    padding-bottom: 1;
+}
+
+.work-text-block {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-700;
+}
+
+.work-code-block {
+    width: 1fr;
+    height: auto;
+    background: $broca-gray-100;
+    color: $broca-gray-700;
+    padding: 0 1;
+}
+
+.work-criteria-item {
+    width: 1fr;
+    height: auto;
+    color: $success;
+}
+
+.work-link-item {
+    width: 1fr;
+    height: auto;
+    color: $broca-primary-600;
+}
+
+.work-children-row,
+.work-child-row {
+    height: auto;
+    align: left middle;
+}
+
+.work-comment {
+    width: 1fr;
+    height: auto;
+    border-bottom: solid $broca-gray-200;
+    padding: 0 0 1 0;
+    margin-bottom: 1;
+}
+
+.work-comment-head {
+    width: auto;
+    color: $broca-gray-500;
+}
+
+.work-comment-body {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-700;
+}
+
+.work-comment-form {
+    height: auto;
+    align: left middle;
+    padding-top: 1;
+}
+
+.work-comment-input {
+    width: 1fr;
+    margin-right: 1;
+}
+
+.work-empty-inline {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-500;
+    padding: 1 0;
+}
+
+.work-edit-textarea {
+    height: 8;
+    margin-bottom: 1;
+}
+
+.work-exec-row {
+    height: auto;
+    align: left middle;
+    border-bottom: solid $broca-gray-200;
+    padding: 0 0;
+}
+
+.work-exec-result {
+    width: 1fr;
+    height: auto;
+    color: $broca-gray-500;
+}
+
+/* ── 右栏「Agent Task / 后台Job」可点击行（对齐 Web 的两个 nav 按钮） ── */
+
+/* 右侧栏的两个「管理页」入口：整行可点，形态对齐 Web 的 nav 按钮
+   （标签靠左、计数贴右；`.info-value` 已是 1fr + 右对齐）。
+   高度压到 3 行（边框 + 1 行内容），避免两个入口把 Session Info 撑高。 */
+.info-row-nav {
+    height: 3;
+    background: $broca-gray-100;
+    border: solid $broca-gray-200;
+    margin: 1 0 0 0;
+}
+
+.info-row-nav:hover {
+    background: $broca-primary-100;
+    border: solid $broca-primary-300;
 }

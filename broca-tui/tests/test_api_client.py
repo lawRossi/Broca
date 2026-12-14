@@ -284,3 +284,97 @@ class TestAPIClientEnvelope:
                 await client.get("/test")
             assert "API error 400" in str(exc_info.value.message)
 
+
+
+# ============================================================================
+# Query 参数类型契约（aiohttp 只接受 str / int / float）
+# ============================================================================
+
+
+class TestQueryParamEncoding:
+    """回归：query 参数里带 ``bool`` 会让 aiohttp 在发请求前抛错。
+
+    真实故障现场：任务详情用 ``params={"include_comments": True}`` —— 列表页没有
+    布尔 query 所以一切正常，一旦点开详情就报
+    ``Invalid variable type: value should be str, int or float, got True``，
+    用户只能看到「进详情页失败」。FakeBackend 不看 params，所以只跑假后端测不出来。
+    """
+
+    @pytest.fixture
+    def client(self):
+        return APIClient(base_url="http://test:9001")
+
+    @pytest.mark.asyncio
+    async def test_bool_params_encoded_as_true_false(self, client):
+        mock_session = _make_mock_session()
+        _make_request_mock(mock_session, MockResponse())
+
+        with patch.object(client, "_get_session", return_value=mock_session):
+            await client.get("/task/x", params={"include_comments": True, "quiet": False})
+
+        sent = mock_session.request.call_args[1]["params"]
+        assert sent == {"include_comments": "true", "quiet": "false"}
+
+    @pytest.mark.asyncio
+    async def test_int_params_kept_and_none_dropped(self, client):
+        mock_session = _make_mock_session()
+        _make_request_mock(mock_session, MockResponse())
+
+        with patch.object(client, "_get_session", return_value=mock_session):
+            await client.get("/test", params={"skip": 0, "limit": 20, "empty": None})
+
+        sent = mock_session.request.call_args[1]["params"]
+        assert sent == {"skip": 0, "limit": 20}
+
+    def test_every_encoded_value_is_aiohttp_legal(self):
+        """编码结果只含 aiohttp 接受的类型（这正是不变量本身）。"""
+        from broca_tui.api.client import _encode_query
+
+        encoded = _encode_query(
+            {"a": True, "b": False, "c": 1, "d": 1.5, "e": "s", "f": None, "g": ["x"]}
+        )
+        assert encoded == {"a": "true", "b": "false", "c": 1, "d": 1.5, "e": "s", "g": "['x']"}
+        for value in encoded.values():
+            assert isinstance(value, (str, int, float)) and not isinstance(value, bool)
+
+
+class _RecordingClient:
+    """记录调用参数的假 APIClient（只覆盖 ``get``）。"""
+
+    def __init__(self):
+        self.calls = []
+
+    async def get(self, path, params=None):
+        self.calls.append((path, params))
+        return {}
+
+
+class TestTaskApiQueryContract:
+    """TaskAPI / JobAPI 发出的 query 参数必须能真的交给 aiohttp。"""
+
+    @pytest.mark.asyncio
+    async def test_task_detail_include_comments_is_string(self):
+        from broca_tui.api.task import TaskAPI
+
+        recorder = _RecordingClient()
+        api = TaskAPI(client=recorder)
+        await api.get_task_detail("task-1")
+        path, params = recorder.calls[0]
+        assert path == "/task/task-1"
+        assert params["include_comments"] == "true"
+        assert isinstance(params["include_comments"], str)
+
+        await api.get_task_detail("task-1", include_comments=False)
+        assert recorder.calls[1][1]["include_comments"] == "false"
+
+    @pytest.mark.asyncio
+    async def test_job_executions_success_filter_is_string(self):
+        from broca_tui.api.job import JobAPI
+
+        recorder = _RecordingClient()
+        api = JobAPI(client=recorder)
+        await api.get_executions("job-1", success=False)
+        path, params = recorder.calls[0]
+        assert path == "/job/job-1/executions"
+        assert params["success"] == "false"
+

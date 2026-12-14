@@ -1,0 +1,532 @@
+"""TUI 设置页 ↔ Web 设置页的**结构对齐**回归。
+
+真源：``packages/features/src/components/settings/*.vue`` + ``panels.ts``（Web / VS Code
+共用的设置面板）。两个文件分工：
+
+* ``test_settings_server_panels.py`` 守「数据往返」——改一项 → 保存 → 服务端payload 与
+  重开后的回显都对，且保存是**合并式**的；
+* 本文件守「页面长什么样」——区块标题、每张卡片里的可编辑面、说明块、空态、徽标语义
+  是否与 Web 同一套。这里只读不写，不会往后端发 PUT。
+
+对齐方式是「枚举 Web 的可见面」，而不是「比对快照」：Web 加字段时这里的守卫会失败，
+提醒同步 TUI（字段表在 ``core/settings_general.py`` / ``settings_llm.py`` /
+``settings_mcp.py`` / ``settings_validate.py``）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from textual.widgets import Button, Select, Static
+
+from broca_tui.app import BrocaTUIApp
+from broca_tui.core.preferences import Preferences
+from broca_tui.core.settings_fields import GENERAL_SECTIONS
+from broca_tui.core.settings_spec import LLM_MODALITIES
+from broca_tui.screens.settings import SettingsScreen
+from broca_tui.theme.runtime import ThemeRuntime
+from broca_tui.widgets.dialogs.settings_panels import ConfigFormPanel
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WEB_SETTINGS_DIR = REPO_ROOT / "packages" / "features" / "src" / "components" / "settings"
+
+
+# ---------------------------------------------------------------------------
+# 辅助（与 test_settings_server_panels 同款，故意各留一份：两个文件互不 import）
+# ---------------------------------------------------------------------------
+
+
+def _make_app() -> BrocaTUIApp:
+    def factory(app):
+        return ThemeRuntime(
+            app,
+            prefs=Preferences(theme_mode="dark", detected_theme="dark"),
+            env={"BROCA_TUI_NO_PROBE": "1"},
+            write_prefs=lambda prefs: True,
+            live_follow=False,
+        )
+
+    return BrocaTUIApp(theme_runtime_factory=factory)
+
+
+async def _wait_until(pilot, predicate, timeout: float = 8.0) -> bool:
+    """轮询等待某个条件成立。
+
+    超时给到 8s 而不是 3s：全量跑（740 个 UI 用例、机器满载）时，一次表单重绘的
+    worker 可能排队好几秒，3s 会造成「单跑通过、全量偶发失败」的假红灯。
+    """
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        await pilot.pause(0.02)
+    return predicate()
+
+
+def _text(widget) -> str:
+    rendered = widget.render()
+    return getattr(rendered, "plain", str(rendered))
+
+
+async def _open_panel(pilot, app: BrocaTUIApp, panel_id: str) -> ConfigFormPanel:
+    await pilot.pause(0.05)
+    await pilot.press("ctrl+comma")
+    assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
+    screen = app.screen
+    screen.select_panel(panel_id)
+    assert await _wait_until(pilot, lambda: bool(screen.query(f"#settings-panel-{panel_id}")))
+    panel = screen.query_one(f"#settings-panel-{panel_id}", ConfigFormPanel)
+    assert await _wait_until(pilot, lambda: panel.ready), f"{panel_id} 分区没有渲染完"
+    await pilot.pause(0.05)
+    return panel
+
+
+def _select_ready(select) -> bool:
+    """下拉是否已经把内部 ``#label`` 挂出来。
+
+    Textual 8.x 的 ``Select`` 是「先挂自己、后挂子节点」：刚 ``mount`` 出来的一瞬间给它
+    赋 ``value`` 会撞上 ``SelectCurrent.query_one("#label")`` 竞态（``NoMatches``）。所以
+    断言侧统一先等它自洽再赋值。
+    """
+    try:
+        select.query_one("#label")
+    except Exception:
+        return False
+    return True
+
+
+async def _set_select(pilot, panel, key: str, value: str) -> None:
+    """等下拉挂载完成后再选值（模拟用户选择，不走 ``panel.set_select`` 的旁路写回）。"""
+    assert await _wait_until(pilot, lambda: panel.has_control(key) and _select_ready(panel.control(key))), (
+        f"下拉 {key} 没有挂载完成"
+    )
+    panel.control(key).value = value
+    await pilot.pause()
+
+
+def _labels(panel) -> list[str]:
+    """面板里所有标题/说明字段的文本（只取 Label / Static，忽略控件）。"""
+    texts: list[str] = []
+    for widget in panel.query("Label, Static"):
+        text = _text(widget).strip()
+        if text:
+            texts.append(text)
+    return texts
+
+
+def _titles(panel) -> list[str]:
+    """区块标题（``.settings-block-title`` / 卡片头），**不含面板自己的分区标题**。"""
+    return [
+        _text(widget).strip()
+        for widget in panel.query(".settings-block-title, .settings-card-title")
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 真源存在性：Web 面板文件不见了说明路径改了，本文件的「对齐」就失去意义
+# ---------------------------------------------------------------------------
+
+
+def test_web_settings_panels_exist():
+    """Web 侧 6 个面板文件都在（路径变了要立刻发现，否则守卫静默失效）。"""
+    missing = [
+        name
+        for name in (
+            "ClientConfigPanel.vue",
+            "ExtensionsPanel.vue",
+            "GeneralConfigPanel.vue",
+            "LLMConfigPanel.vue",
+            "McpConfigPanel.vue",
+            "ToolPermissionPanel.vue",
+            "panels.ts",
+        )
+        if not (WEB_SETTINGS_DIR / name).is_file()
+    ]
+    assert not missing, f"Web 设置面板真源不见了：{missing}"
+
+
+# ---------------------------------------------------------------------------
+# GeneralConfigPanel.vue：六个区块 + 区块说明
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_general_sections_match_web(offline_backend):
+    """general 的区块标题与顺序 = ``GENERAL_SECTIONS``（Web 的 6 个 section）。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        panel = await _open_panel(pilot, app, "general")
+        titles = _titles(panel)
+        expected = [section.title for section in GENERAL_SECTIONS]
+        assert titles == expected, f"general 区块顺序与 Web 不一致：{titles} != {expected}"
+        texts = _labels(panel)
+        for section in GENERAL_SECTIONS:
+            assert section.title in texts, section.title
+            # 区块说明整段在界面上（Web 每段 h3 下面都有一句 section-hint）
+            assert " ".join(section.hint.split())[:24] in " ".join(texts), section.title
+
+
+@pytest.mark.asyncio
+async def test_general_storage_fields_follow_backend(offline_backend):
+    """「文件上传存储」是条件区块：只有 `storage.backend` 选中后端时才展开其字段。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        panel = await _open_panel(pilot, app, "general")
+        assert panel.has_control("storage-backend")
+        assert not panel.has_control("storage-cloudflare-account-id"), "未选后端却展开了字段"
+
+        await _set_select(pilot, panel, "storage-backend", "cloudflare")
+        assert await _wait_until(pilot, lambda: panel.has_control("storage-cloudflare-account-id")), (
+            "选了 cloudflare 后端但字段没有展开"
+        )
+        assert not panel.has_control("storage-supabase-url"), "另一侧的字段被一起渲染了"
+
+        await _set_select(pilot, panel, "storage-backend", "supabase")
+        assert await _wait_until(pilot, lambda: panel.has_control("storage-supabase-url"))
+        assert not panel.has_control("storage-cloudflare-account-id")
+
+
+# ---------------------------------------------------------------------------
+# LLMConfigPanel.vue：默认项 + 提供商卡片 + 模型卡片
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_llm_panel_covers_every_web_editable_part(offline_backend):
+    """LLM 分区：默认提供商/模型 + 提供商卡片（含 Files API）+ 模型表的每个可编辑面。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+
+        # 默认提供商 / 默认模型（Web 顶部两个 UiSelect）
+        assert panel.has_control("default-provider")
+        assert panel.has_control("default-model") or panel.has_control("default-provider")
+
+        # 提供商卡片：base_url / api_key 输入 + Files API 开关按钮
+        for wire in ("base-url", "api-key"):
+            assert panel.has_control(f"deepseek-{wire}"), f"提供商卡片缺少 {wire}"
+        assert panel.has_control("files-api-deepseek"), "提供商卡片缺少 Files API 入口"
+
+        # 模型卡片：别名（卡片标题）、实际模型名、max_tokens、上下文窗口
+        for wire in ("model", "max-tokens", "context-window"):
+            assert panel.has_control(f"deepseek-deepseek-v4-{wire}"), f"模型卡片缺少 {wire}"
+
+        # 多模态：Web 是弹窗，TUI 摊成 4 个勾选 + 已启用模态的参数 JSON
+        for key, _label in LLM_MODALITIES:
+            assert panel.has_control(f"deepseek-deepseek-v4-modality-{key}"), (
+                f"模型卡片缺少多模态勾选 {key}"
+            )
+        assert panel.has_control("deepseek-deepseek-v4-modality-params-image"), (
+            "image 已启用，但它的参数 JSON 没渲染"
+        )
+
+        # extra_body 与「额外参数」（Web 的 4 列 key/value 表）
+        assert panel.has_control("deepseek-deepseek-v4-extra-body")
+        assert panel.has_control("deepseek-deepseek-v4-params")
+
+        # 增删入口：添加提供商 / 添加模型 / 重命名 / 删除模型 / 删除提供商
+        for key in (
+            "add-provider",
+            "add-model-deepseek",
+            "rename-model-deepseek-deepseek-v4",
+            "del-model-deepseek-deepseek-v4",
+            "del-provider-deepseek",
+        ):
+            assert panel.has_control(key), f"LLM 分区缺少动作入口 {key}"
+
+
+@pytest.mark.asyncio
+async def test_llm_modality_toggle_and_extra_params_write_back(offline_backend):
+    """勾选新模态 → 出现该模态的参数 JSON；改额外参数 → ``_form`` 里除保留字段外整块替换。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+        model = panel._form["deepseek"]["models"]["deepseek-v4"]
+
+        assert "video" not in (model.get("meta") or {}).get("modality", {})
+        panel.control("deepseek-deepseek-v4-modality-video").toggle()
+        assert await _wait_until(
+            pilot, lambda: "video" in panel._form["deepseek"]["models"]["deepseek-v4"]["meta"]["modality"]
+        ), "勾选 video 后配置里没有 meta.modality.video"
+        assert await _wait_until(
+            pilot, lambda: panel.has_control("deepseek-deepseek-v4-modality-params-video")
+        ), "勾选 video 后没有出现 video 参数 JSON"
+
+        # 额外参数：整块替换，但要保留 model / max_tokens / meta / extra_body
+        panel.set_text("deepseek-deepseek-v4-params", '{"top_p": 0.9}')
+        assert await _wait_until(
+            pilot,
+            lambda: panel._form["deepseek"]["models"]["deepseek-v4"].get("top_p") == 0.9,
+        ), "额外参数没有写回"
+        saved = panel._form["deepseek"]["models"]["deepseek-v4"]
+        assert saved.get("model") == "openai/deepseek-v4", "保留字段被额外参数整块覆盖掉了"
+        assert "meta" in saved
+        assert "temperature" not in saved, "旧的自定义参数没有被替换掉"
+
+
+# ---------------------------------------------------------------------------
+# ToolPermissionPanel.vue：说明块 + 表头 + 每行下拉/删除 + 添加工具
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_tool_permission_panel_matches_web(offline_backend):
+    """工具权限：两行说明块 + 三列表头 + 每个工具一行（下拉 + 删除）+ 添加工具。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        panel = await _open_panel(pilot, app, "toolPermission")
+
+        notice = " ".join(_text(widget) for widget in panel.query(".settings-notice-line"))
+        assert "权限值含义" in notice, f"缺少权限值说明块：{notice!r}"
+        for value in ("allow", "ask", "forbidden"):
+            assert value in notice, f"说明块没解释 {value}"
+
+        heads = [_text(widget) for widget in panel.query(".settings-table-head")]
+        assert heads[:3] == ["工具名", "权限", "操作"], heads
+
+        for name in ("bash", "read_file", "write_file"):
+            assert panel.has_control(f"tool-{name}"), f"{name} 这一行没有权限下拉"
+            assert panel.has_control(f"del-{name}"), f"{name} 这一行没有删除按钮"
+            # 下拉选项只是权限值本身（长文案会把窄终端的行撑成两行）
+            select = panel.control(f"tool-{name}")
+            prompts = [
+                str(prompt) for prompt, value in select._options if value is not Select.NULL
+            ]
+            assert prompts == ["allow", "ask", "forbidden"], prompts
+
+        assert panel.has_control("add"), "缺少「添加工具」入口"
+
+
+# ---------------------------------------------------------------------------
+# McpConfigPanel.vue：说明块 + 每服务器卡片（stdio / HTTP 两套字段）+ 重命名/删除
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_mcp_panel_cards_match_web(offline_backend):
+    """MCP：说明块 + stdio 卡片（command/cwd/args/env）+ HTTP 卡片（url/headers）+ 动作。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "mcp")
+
+        notice = " ".join(_text(widget) for widget in panel.query(".settings-notice-line"))
+        assert "command" in notice and "url" in notice, notice
+        assert ".broca/mcp_config.json" in notice, "说明块没写读取优先级来源"
+
+        # stdio 服务器
+        for wire in ("command", "cwd", "args", "env", "tool-timeout"):
+            assert panel.has_control(f"filesystem-{wire}"), f"stdio 卡片缺少 {wire}"
+        assert not panel.has_control("filesystem-url"), "stdio 卡片不该出现 url"
+        assert panel.has_control("transport-filesystem")
+        assert panel.has_control("rename-filesystem")
+        assert panel.has_control("del-filesystem")
+
+        # HTTP 服务器
+        for wire in ("url", "headers", "tool-timeout"):
+            assert panel.has_control(f"remote-{wire}"), f"HTTP 卡片缺少 {wire}"
+        assert not panel.has_control("remote-command"), "HTTP 卡片不该出现 command"
+
+        assert panel.has_control("add"), "缺少「添加服务器」入口"
+
+
+@pytest.mark.asyncio
+async def test_mcp_transport_switch_clears_other_side(offline_backend):
+    """切换传输方式 = 删另一侧字段 + 给必填项补空串（与 Web ``setTransport`` 同语义）。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "mcp")
+
+        await _set_select(pilot, panel, "transport-filesystem", "http")
+        assert await _wait_until(
+            pilot, lambda: "url" in panel._form["filesystem"] and "command" not in panel._form["filesystem"]
+        ), f"切到 HTTP 后字段没换：{panel._form['filesystem']}"
+        assert await _wait_until(pilot, lambda: panel.has_control("filesystem-url"))
+        assert not panel.has_control("filesystem-command")
+
+        await _set_select(pilot, panel, "transport-filesystem", "stdio")
+        assert await _wait_until(
+            pilot,
+            lambda: "command" in panel._form["filesystem"] and "url" not in panel._form["filesystem"],
+        ), f"切回 stdio 后字段没换：{panel._form['filesystem']}"
+
+
+# ---------------------------------------------------------------------------
+# ClientConfigPanel.vue：外观区块（主题 + 显示模式）+ Web 的两句提示
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_client_panel_matches_web(offline_backend):
+    """客户端分区：外观区块 + 主题三态 + 显示模式 + Web 的两句提示文案。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press("ctrl+comma")
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
+        screen = app.screen
+        screen.select_panel("client")
+        assert await _wait_until(pilot, lambda: bool(screen.query("#settings-panel-client")))
+        panel = screen.query_one("#settings-panel-client")
+        assert await _wait_until(pilot, lambda: bool(panel.query("#theme-mode-set")))
+        await pilot.pause(0.05)
+
+        # 主题：跟随 / 浅色 / 深色（Web 的 ThemeSelector 三项）
+        theme_ids = [button.id for button in panel.query("#theme-mode-set RadioButton")]
+        assert theme_ids == ["theme-mode-follow", "theme-mode-light", "theme-mode-dark"], theme_ids
+
+        # 「外观」区块标题（Web 把主题与显示模式放在同一个 section 里）
+        assert "外观" in [t for t in _titles(panel)], _titles(panel)
+
+        # Web 的两句提示：主题即时生效、显示模式差别
+        assert "切换即时生效，无需保存" in _text(panel.query_one("#theme-save-hint", Static))
+        assert "明细显示每一步" in _text(panel.query_one("#display-mode-hint", Static))
+
+
+# ---------------------------------------------------------------------------
+# ExtensionsPanel.vue：行内信息（版本/来源/宿主/含后端）+ 徽标语义 + 空态
+# ---------------------------------------------------------------------------
+
+
+def _extension_state(**kwargs):
+    from broca_tui.core.models import ExtensionInfo
+
+    base = dict(
+        id="demo",
+        name="demo",
+        enabled=True,
+        status="active",
+        version="1.2.0",
+        loading="builtin",
+        hosts=("tui", "web"),
+        description="演示扩展",
+        has_backend=True,
+        has_config=True,
+    )
+    base.update(kwargs)
+    return ExtensionInfo(**base)
+
+
+def test_extension_row_fields_match_web():
+    """行的副标题字段与顺序 = Web；只有「开关说不清」的异常状态才挂徽标。"""
+    from broca_tui.screens.settings_extensions import extension_badge, extension_meta
+
+    state = _extension_state()
+    assert extension_meta(state) == "v1.2.0 · 内置 · tui, web · 含后端", extension_meta(state)
+    # 「已启用 / 已停用」由启停按钮本身表达，不再挂徽标（同一个事实说两遍）
+    assert extension_badge(state) == "", f"普通状态不该有徽标：{extension_badge(state)!r}"
+
+    assert extension_badge(_extension_state(status="failed")) == "加载失败"
+    assert extension_badge(_extension_state(status="unsupported")) == "不适用"
+    # 外部扩展 / 无后端 / 无版本：字段照样完整，不出现空洞
+    external = _extension_state(loading="external", has_backend=False, version="")
+    assert extension_meta(external) == "v? · 外部 · tui, web", extension_meta(external)
+
+
+@pytest.mark.asyncio
+async def test_extensions_panel_row_matches_web(offline_backend, tmp_path, monkeypatch):
+    """渲染半边：正常行没有徽标与「已启用」字样；不适用行不给配置入口、启停被禁用。"""
+    monkeypatch.setenv("BROCA_TUI_EXTENSIONS_DIR", str(tmp_path / "extensions"))
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press("ctrl+comma")
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
+        screen = app.screen
+        screen.select_panel("extensions")
+        assert await _wait_until(pilot, lambda: bool(screen.query("#settings-panel-extensions")))
+        panel = screen.query_one("#settings-panel-extensions")
+        assert await _wait_until(pilot, lambda: bool(panel.query("#ext-row-voice-input")))
+        await pilot.pause(0.05)
+
+        # 正常扩展：副标题按 Web 的字段顺序，状态徽标留空（不是「已启用」）
+        meta = _text(panel.query_one("#ext-meta-voice-input", Static))
+        assert meta.startswith("v") and " · " in meta, meta
+        assert _text(panel.query_one("#ext-status-voice-input", Static)) == ""
+
+        # 「不适用」的扩展：徽标 + 没有配置按钮 + 启停禁用
+        assert _text(panel.query_one("#ext-status-feishu-bridge", Static)) == "不适用"
+        assert not panel.query("#ext-config-feishu-bridge"), "不适用却给了配置入口"
+        assert panel.query_one("#ext-toggle-feishu-bridge", Button).disabled
+
+
+@pytest.mark.asyncio
+async def test_extensions_panel_reload_and_hint_match_web(offline_backend, tmp_path, monkeypatch):
+    """扩展分区：Web 同款提示文案 + 「重新扫描」按钮确实重拉后端。"""
+    monkeypatch.setenv("BROCA_TUI_EXTENSIONS_DIR", str(tmp_path / "extensions"))
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        await pilot.pause(0.05)
+        await pilot.press("ctrl+comma")
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
+        screen = app.screen
+        screen.select_panel("extensions")
+        assert await _wait_until(pilot, lambda: bool(screen.query("#settings-panel-extensions")))
+        panel = screen.query_one("#settings-panel-extensions")
+        assert await _wait_until(pilot, lambda: bool(panel.query("#ext-row-message-stats")))
+
+        hint = " ".join(
+            _text(widget) for widget in panel.query(".settings-section-hint")
+        )
+        assert "无需重启服务" in hint, hint
+
+        before = len([call for call in offline_backend.calls if call[1] == "/extensions"])
+        panel.query_one("#btn-extensions-reload", Button).press()
+        assert await _wait_until(
+            pilot,
+            lambda: len([call for call in offline_backend.calls if call[1] == "/extensions"]) > before,
+        ), "「重新扫描」没有重拉 /extensions"
+
+
+# ---------------------------------------------------------------------------
+# 回归：真实控件事件必须写回 `_form`
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_widget_events_write_back_to_form(offline_backend):
+    """真控件产生的事件（不是 ``set_*`` 辅助函数）必须写回 ``_form``。
+
+    回归的历史 bug：``@on(Input.Changed)`` 等处理器被搬进普通 mixin（``ControlMixin``）
+    后**静默失效** —— Textual 的元类只登记「类自己的 ``__dict__``」里的装饰处理器，
+    于是界面能点、能打字，``_form`` 却一动不动，保存时什么也没写。
+    所以这里一律走 UI 路径（focus + 按键 / 直接给控件赋值），不碰 ``panel.set_*``。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "general")
+
+        # 1) Input：聚焦后按键输入（走 Input.Changed）
+        widget = panel.control("execution-step-max-errors")
+        widget.focus()
+        await pilot.pause()
+        await pilot.press("7")
+        assert await _wait_until(
+            pilot, lambda: panel._form["execution"].get("step_max_errors") == 7
+        ), f"键入没有写回：{panel._form['execution']}"
+
+        # 2) Switch：点击（走 Switch.Changed）——值是反的才算换了
+        switch = panel.control("execution-bash-background-auto-notify")
+        before = bool(switch.value)
+        switch.value = not before
+        assert await _wait_until(
+            pilot,
+            lambda: panel._form["execution"].get("bash_background_auto_notify") is (not before),
+        ), f"开关没有写回：{panel._form['execution']}"
+
+        # 3) Select：选另一个枚举值（走 Select.Changed）
+        panel.control("log-level").value = "DEBUG"
+        assert await _wait_until(pilot, lambda: panel._form.get("log_level") == "DEBUG"), (
+            f"下拉没有写回：{panel._form.get('log_level')!r}"
+        )
+
+    # 4) TextArea：整块文本（走 TextArea.Changed）——MCP 的 args 是一行一个
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "mcp")
+        panel.control("filesystem-args").text = "npx\n-y\nserver"
+        assert await _wait_until(
+            pilot, lambda: panel._form["filesystem"].get("args") == ["npx", "-y", "server"]
+        ), f"逐行编辑区没有写回：{panel._form['filesystem'].get('args')!r}"

@@ -22,17 +22,16 @@ import ast
 from pathlib import Path
 
 import pytest
-
-from textual.widgets import Button, Input, Label, Select, TextArea
+from textual.widgets import Input, Label, Select
 
 from broca_tui.app import BrocaTUIApp
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.screens.crew_executions import CrewExecutionsScreen
 from broca_tui.screens.session_list import CreateSessionDialog, SessionListScreen
-from broca_tui.select_utils import is_null, select_value_or_none
-from broca_tui.widgets.diff_viewer import DiffViewer
-from broca_tui.widgets.permission_dialog import PermissionDialog
-from broca_tui.widgets.turn_card import TurnCard
+from broca_tui.widgets.common.select_utils import is_null, select_value_or_none
+from broca_tui.widgets.dialogs.permission_dialog import PermissionDialog
+from broca_tui.widgets.message.diff_viewer import DiffViewer
+from broca_tui.widgets.message.turn_card import TurnCard
 
 pytestmark = pytest.mark.asyncio
 
@@ -62,6 +61,22 @@ async def _wait_widget(pilot, selector: str, scope=None, attempts: int = 60):
     raise AssertionError(f"等待超时：{selector} 未出现（scope={type(scope).__name__}）")
 
 
+async def _wait_top_screen(pilot, screen, attempts: int = 60):
+    """等待**指定实例**成为栈顶（且已挂载）。
+
+    为什么需要它：Task 1.3 之后落地本身就会 push 一个 ``ChatScreen``，
+    只按类型等（``_wait_screen``）可能返回落地那一层，随后对它的 store 打桩
+    就落到了错误的实例上——断言会以「没有回传」的形式静默失败。
+    """
+    for _ in range(attempts):
+        if pilot.app.screen is screen and len(screen.children) > 0:
+            return screen
+        await pilot.pause(0.05)
+    raise AssertionError(
+        f"等待超时：栈顶是 {type(pilot.app.screen).__name__}，期望指定实例 {type(screen).__name__}"
+    )
+
+
 async def _wait_screen(pilot, screen_type, attempts: int = 60):
     """等待顶层 screen 变成指定类型（且其 DOM 至少有一个子节点）。"""
     for _ in range(attempts):
@@ -75,15 +90,36 @@ async def _wait_screen(pilot, screen_type, attempts: int = 60):
 
 
 # ============================================================================
-# 1. App 启动 → 会话列表
+# 1. App 启动落点（chat）+ 显式导航到会话列表
+#
+# Task 1.3 之后 ``broca tui`` 裸启动落在 **chat 页**（G1），会话列表不再是入口。
+# 所以本文件里所有「会话列表」断言都改成**显式导航**（两次 push 都要断言），
+# 断言本身一条不删——只把「裸启动即列表」这个前提换掉。
 # ============================================================================
 
 
 class TestAppBoot:
-    async def test_app_boots_to_session_list(self, offline_backend):
-        """App 启动后默认进入会话列表，并渲染出后端返回的会话卡片。"""
+    async def test_bare_launch_lands_on_chat(self, offline_backend):
+        """裸启动（无参数）直接落在 chat 页，不再是会话列表（G1）。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            chat = await _wait_screen(pilot, ChatScreen)
+            # 三栏与输入框都在（Phase 2 再改布局，这里先钉住「不是会话列表」）
+            for selector in ("#chat-header", "#message-list", "#chat-input"):
+                await _wait_widget(pilot, selector, chat)
+            assert not isinstance(app.screen, SessionListScreen)
+            # 落点来自会话列表的第一个会话（无 --session、无上次会话记录时）
+            assert await _wait_for(
+                pilot, lambda: chat._chat_store.session_id == "sess-alpha"
+            ), f"落点会话异常: {chat._chat_store.session_id!r}"
+
+    async def test_app_boots_to_session_list(self, offline_backend):
+        """显式导航到会话列表后，卡片与计数按后端数据渲染。"""
+        app = BrocaTUIApp()
+        async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             screen = await _wait_screen(pilot, SessionListScreen)
             await _wait_widget(pilot, "#session-sess-alpha", screen)
             await _wait_widget(pilot, "#session-sess-beta", screen)
@@ -96,6 +132,9 @@ class TestAppBoot:
         """卡片包含名称、ID、工作空间、时间、Runner 状态与操作按钮。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             screen = await _wait_screen(pilot, SessionListScreen)
             await _wait_widget(pilot, "#session-sess-alpha", screen)
             await pilot.pause()
@@ -114,6 +153,9 @@ class TestAppBoot:
         """搜索框输入关键词 → 只保留匹配的会话。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             screen = await _wait_screen(pilot, SessionListScreen)
             await _wait_widget(pilot, "#session-sess-alpha", screen)
 
@@ -146,6 +188,9 @@ class TestCreateSessionDialog:
         """未选 provider/model（值仍是 Select.NULL）→ 请求体里不能出现哨兵。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
             dialog, provider_select = await self._open_dialog(pilot)
 
@@ -174,6 +219,9 @@ class TestCreateSessionDialog:
         """选择 provider → 自动加载 models → 创建请求带上 provider/model。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
             dialog, provider_select = await self._open_dialog(pilot)
             model_select = dialog.query_one("#input-model", Select)
@@ -210,6 +258,9 @@ class TestModalScreens:
         results: list[dict] = []
 
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
 
             dialog = PermissionDialog(
@@ -233,6 +284,9 @@ class TestModalScreens:
         """DiffViewer 渲染 diff 行并能用 Esc 关闭（切屏延迟后仍生效）。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
 
             diff = "--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-old\n+new"
@@ -257,6 +311,9 @@ class TestChatScreenFlows:
         """点击会话卡片 → 进入 ChatScreen → 三栏与 TurnCard 渲染完成。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             screen = await _wait_screen(pilot, SessionListScreen)
             await _wait_widget(pilot, "#session-sess-alpha", screen)
             await pilot.pause()
@@ -279,13 +336,16 @@ class TestChatScreenFlows:
         """编排类会话：中央区域是 OrchestrationBanner，而不是 ChatInput。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
-            app.push_screen(ChatScreen(session_id="sess-alpha", category="agent-orchestration"))
-            chat = await _wait_screen(pilot, ChatScreen)
+            # 先等落地 worker 完成（否则它稍后 push 的 ChatScreen 会压到我们上面）
+            await _wait_screen(pilot, ChatScreen)
+            chat = ChatScreen(session_id="sess-alpha", category="agent-orchestration")
+            app.push_screen(chat)
+            await _wait_top_screen(pilot, chat)
             await _wait_widget(pilot, "#orchestration-banner", chat)
             assert len(chat.query("#chat-input")) == 0
 
     async def test_send_message_round_trip(self, offline_backend):
-        """ChatInput 回车 → ChatStore 乐观建 turn → socket 收到用户消息。"""
+        """ChatInput 回车 → socket 收到用户消息；卡片只由 turn_start 创建（不做乐观建卡）。"""
         sent: list[dict] = []
 
         class _FakeSocket:
@@ -300,8 +360,11 @@ class TestChatScreenFlows:
 
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
-            app.push_screen(ChatScreen(session_id="sess-alpha"))
-            chat = await _wait_screen(pilot, ChatScreen)
+            # 先等落地 worker 完成（否则它稍后 push 的 ChatScreen 会压到我们上面）
+            await _wait_screen(pilot, ChatScreen)
+            chat = ChatScreen(session_id="sess-alpha")
+            app.push_screen(chat)
+            await _wait_top_screen(pilot, chat)
             area = await _wait_widget(pilot, "#turn-area", chat)
             assert await _wait_for(pilot, lambda: len(area.children) == 2)
 
@@ -320,9 +383,16 @@ class TestChatScreenFlows:
             assert sent[0]["content"] == "你好，Broca"
             assert sent[0]["subscription"] == "sess-alpha"
             assert field.text == "", "发送后输入框未清空"
-            # 乐观 turn 立刻出现（2 历史 + 1 pending = 3）
+            # 不做乐观建卡：发送本身不能凭空多出一张卡片（那会和中途输入共用同一
+            # turn_id 的真实卡片重复渲染同一条用户消息）
+            await pilot.pause()
+            assert len(area.children) == 2, (
+                f"发送后不应出现乐观卡片，children={len(area.children)}"
+            )
+            # 权威的 turn_start 到货才是建卡时机（与 socket handler 同一入口）
+            chat._chat_store.create_turn_summary("turn-3", "agent-main", "Broca")
             assert await _wait_for(pilot, lambda: len(area.children) == 3), (
-                f"乐观 turn 未渲染，children={len(area.children)}"
+                f"turn_start 后未出现卡片，children={len(area.children)}"
             )
 
     async def test_permission_request_opens_modal_and_responds(
@@ -333,8 +403,11 @@ class TestChatScreenFlows:
 
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
-            app.push_screen(ChatScreen(session_id="sess-alpha"))
-            chat = await _wait_screen(pilot, ChatScreen)
+            # 先等落地 worker 完成（否则它稍后 push 的 ChatScreen 会压到我们上面）
+            await _wait_screen(pilot, ChatScreen)
+            chat = ChatScreen(session_id="sess-alpha")
+            app.push_screen(chat)
+            await _wait_top_screen(pilot, chat)
             await _wait_widget(pilot, "#turn-area", chat)
 
             async def _fake_respond(granted, session_action=None):
@@ -357,8 +430,13 @@ class TestChatScreenFlows:
 
             dialog = await _wait_screen(pilot, PermissionDialog)
             await _wait_widget(pilot, "#btn-allow-session", dialog)
+            # 等弹窗完成布局再点：``_wait_widget`` 只保证 widget 进了 DOM，
+            # region 还没算出来时 pilot.click 会落在 (0,0) 上，点击**静默丢失**
+            # （表现为「弹窗还在、responded 为空」——本次排查出的 flake 根因）。
+            await pilot.pause()
+            await pilot.pause()
 
-            await pilot.click("#btn-allow-session")
+            assert await pilot.click("#btn-allow-session"), "点击没有落在按钮上"
             assert await _wait_for(pilot, lambda: bool(responded)), (
                 "权限响应没有回传给 store"
             )
@@ -376,6 +454,9 @@ class TestCrewExecutionsScreen:
         """编排页正常挂载，标签页切换与空态渲染正常。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
             screen = CrewExecutionsScreen(session_id="sess-alpha")
             app.push_screen(screen)
@@ -400,6 +481,9 @@ class TestCrewExecutionsScreen:
         """状态筛选（Select.Changed）触发按状态重新拉取。"""
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
+            # 裸启动落在 chat 页 → 显式导航到会话列表（断言语义不变）
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
             await _wait_screen(pilot, SessionListScreen)
             app.push_screen(CrewExecutionsScreen(session_id="sess-alpha"))
             screen = await _wait_screen(pilot, CrewExecutionsScreen)

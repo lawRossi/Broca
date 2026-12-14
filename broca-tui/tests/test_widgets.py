@@ -13,8 +13,8 @@ Covers:
 import pytest
 
 from broca_tui.stores.chat_store import TurnSummary
-from broca_tui.widgets.turn_card import TurnCard
-
+from broca_tui.widgets.message.turn_card import TurnCard
+from tests._themed_app import ThemedApp
 
 # ============================================================================
 # TurnSummary creation helper
@@ -235,30 +235,31 @@ class TestOrchestrationBanner:
 
     def test_banner_imports(self):
         """Test that OrchestrationBanner can be imported."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         assert OrchestrationBanner is not None
 
     def test_banner_has_navigate_message(self):
         """Test that OrchestrationBanner has NavigateToCrew message."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         assert hasattr(OrchestrationBanner, 'NavigateToCrew')
 
     def test_banner_has_css(self):
         """Test that OrchestrationBanner has DEFAULT_CSS defined."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         assert OrchestrationBanner.DEFAULT_CSS is not None
         assert len(OrchestrationBanner.DEFAULT_CSS) > 0
 
     def test_banner_accepts_session_id(self):
         """Test that OrchestrationBanner accepts session_id."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         banner = OrchestrationBanner(session_id="test-session")
         assert banner._session_id == "test-session"
 
     def test_banner_compose_structure(self):
         """Test that OrchestrationBanner compose method exists and yields widgets."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
         import inspect
+
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         # Verify compose is a generator (yields widgets)
         assert inspect.isgeneratorfunction(OrchestrationBanner.compose)
         # Verify it composes correctly by checking the source
@@ -269,7 +270,7 @@ class TestOrchestrationBanner:
 
     def test_banner_navigate_message(self):
         """Test that NavigateToCrew message carries session_id."""
-        from broca_tui.widgets.orchestration_banner import OrchestrationBanner
+        from broca_tui.widgets.layout.orchestration_banner import OrchestrationBanner
         msg = OrchestrationBanner.NavigateToCrew(session_id="test-session")
         assert msg.session_id == "test-session"
 
@@ -288,8 +289,9 @@ class TestAgentConfigDialog:
 
     def test_compose_no_legacy_hardcoded_values(self):
         """Dialog compose 中不应再包含旧的硬编码 provider/model 列表。"""
-        from broca_tui.widgets.agent_sidebar import AgentConfigDialog
         import inspect
+
+        from broca_tui.widgets.dialogs.agent_config import AgentConfigDialog
 
         src = inspect.getsource(AgentConfigDialog.compose)
         # 旧的硬编码 provider / model 不应再出现
@@ -301,8 +303,8 @@ class TestAgentConfigDialog:
     async def test_on_mount_loads_providers_from_api(self):
         """on_mount 应从 get_llm_providers 动态加载 provider 选项。"""
         from unittest.mock import AsyncMock, patch
-        from textual.app import App
-        from broca_tui.widgets.agent_sidebar import AgentConfigDialog
+
+        from broca_tui.widgets.dialogs.agent_config import AgentConfigDialog
 
         provider_data = [
             {"id": "deepseek", "name": "DeepSeek"},
@@ -314,7 +316,7 @@ class TestAgentConfigDialog:
             {"id": "deepseek-v4-pro", "name": "deepseek-v4-pro"},
         ]
 
-        class DialogApp(App):
+        class DialogApp(ThemedApp):
             def on_mount(self):
                 self.push_screen(
                     AgentConfigDialog({"name": "TestAgent", "agent_id": "ag-1"})
@@ -344,9 +346,10 @@ class TestAgentConfigDialog:
     async def test_provider_change_loads_models(self):
         """切换 provider 时应动态加载对应模型的列表。"""
         from unittest.mock import AsyncMock, patch
-        from textual.app import App
+
         from textual.widgets import Select
-        from broca_tui.widgets.agent_sidebar import AgentConfigDialog
+
+        from broca_tui.widgets.dialogs.agent_config import AgentConfigDialog
 
         provider_data = [
             {"id": "nvidia", "name": "NVIDIA"},
@@ -357,7 +360,7 @@ class TestAgentConfigDialog:
             {"id": "glm-4.7", "name": "glm-4.7"},
         ]
 
-        class DialogApp(App):
+        class DialogApp(ThemedApp):
             def on_mount(self):
                 self.push_screen(AgentConfigDialog({"name": "A", "agent_id": "a1"}))
 
@@ -413,10 +416,15 @@ class TestAgentCardPausedStatus:
     """
 
     def test_status_display_text(self):
-        """`_get_status_display("paused")` 返回「⏸ 已暂停」。"""
-        from broca_tui.widgets.agent_sidebar import AgentCard
+        """`_get_status_display("paused")` 返回「已暂停」（不带前缀符号）。"""
+        from broca_tui.widgets.layout.agent_card import AgentCard
 
-        assert AgentCard._get_status_display("paused") == "⏸ 已暂停"
+        assert AgentCard._get_status_display("paused") == "已暂停"
+        # 状态文案不再带 ●/▶/⏸ 之类的前缀符号（Web 的圆点是独立的 span，
+        # 终端里靠文字颜色 + tint 底色区分）。这条断言防止符号被悄悄加回来。
+        for status in ("idle", "running", "busy", "connecting", "paused", "disconnected"):
+            text = AgentCard._get_status_display(status)
+            assert text[0].isalnum() or "\u4e00" <= text[0] <= "\u9fff", (status, text)
 
     def test_theme_has_paused_rule(self):
         """主题里必须有 `.agent-status.paused` 的配色规则（配合上面的挂类断言）。"""
@@ -429,13 +437,12 @@ class TestAgentCardPausedStatus:
 
     @pytest.mark.asyncio
     async def test_paused_card_mounts_label_and_class(self):
-        """挂载 1 个 paused 卡片：Label 文案为「⏸ 已暂停」且带 `paused` 类。"""
-        from textual.app import App
+        """挂载 1 个 paused 卡片：Label 文案为「已暂停」且带 `paused` 类。"""
         from textual.widgets import Label
 
-        from broca_tui.widgets.agent_sidebar import AgentCard
+        from broca_tui.widgets.layout.agent_card import AgentCard
 
-        class CardApp(App):
+        class CardApp(ThemedApp):
             def compose(self):
                 yield AgentCard(make_agent_card())
 
@@ -444,7 +451,7 @@ class TestAgentCardPausedStatus:
             await pilot.pause()
             card = app.query_one(AgentCard)
             label = card.query_one(".agent-status", Label)
-            assert str(label.render()) == "⏸ 已暂停"
+            assert str(label.render()) == "已暂停"
             assert "paused" in label.classes
             # 旧状态类不能残留（classes 是整体替换的）
             assert "idle" not in label.classes
@@ -452,14 +459,13 @@ class TestAgentCardPausedStatus:
     @pytest.mark.asyncio
     async def test_status_update_switches_class_to_paused(self):
         """运行中 → 暂停时，in-place 更新也要切文案 + 换类。"""
-        from textual.app import App
         from textual.widgets import Label
 
-        from broca_tui.widgets.agent_sidebar import AgentCard
+        from broca_tui.widgets.layout.agent_card import AgentCard
 
         agent = make_agent_card(agent_status="running")
 
-        class CardApp(App):
+        class CardApp(ThemedApp):
             def compose(self):
                 yield AgentCard(agent)
 
@@ -474,6 +480,6 @@ class TestAgentCardPausedStatus:
             card._update_status_display()
             await pilot.pause()
 
-            assert str(label.render()) == "⏸ 已暂停"
+            assert str(label.render()) == "已暂停"
             assert "paused" in label.classes
             assert "running" not in label.classes

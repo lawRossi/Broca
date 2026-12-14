@@ -7,11 +7,18 @@ authors = [
 ]
 requires-python = ">=3.12,<4.0"
 dependencies = [
-    "textual>=8.2.8,<9.0.0",
+    "textual~=8.2.8",
     "aiohttp>=3.11.0",
     "broca>=0.1.0",
     "rich>=14.3.2",
 ]
+
+# 语音输入的可选依赖：默认安装**不引入** PortAudio 绑定。
+# 缺失时录音能力层按「不可用」安静降级（extensions/voice-input/tui/recording.py 的
+# probe_backend() 只做 lazy import，绝不 ImportError），需要麦克风的用户显式安装：
+#   pip install "broca-tui[voice]"   或  poetry install --extras voice
+[project.optional-dependencies]
+voice = ["sounddevice>=0.5,<0.6"]
 
 [project.scripts]
 broca-tui = "broca_tui.app:main"
@@ -25,3 +32,26 @@ include = ["broca_tui*"]
 
 [tool.setuptools.package-data]
 broca_tui = ["theme/*.tcss"]
+
+# ---------------------------------------------------------------------------
+# Ruff：TUI 包的静态检查门禁（`ruff check broca-tui` 必须 All checks passed）
+#
+# 只选「真能抓 bug / 真能防乱」的规则集，不做风格大改：
+#   E4/E7/E9 + F : pycodestyle 的导入/语法类 + pyflakes（未定义名、未用导入…）
+#   I            : import 排序（分层依赖方向一眼可见，重构期尤其重要）
+#   B            : flake8-bugbear（可变默认参数、裸 except、zip 不严格…）
+# E501（行宽）刻意不选：本项目已有大量中文注释，硬折行反而更难读，
+# 行宽约束交给 docs/tui-coding-standards.md 的约定来管。
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["broca_tui", "tests"]
+extend-exclude = [".venv", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "B"]
+
+[tool.ruff.lint.isort]
+# broca_tui 是「我方绝对导入」，与第三方包分开成一组，方便肉眼检查分层方向。
+known-first-party = ["broca_tui"]

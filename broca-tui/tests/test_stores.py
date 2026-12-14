@@ -13,11 +13,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from broca_tui.stores.session_store import SessionStore
-from broca_tui.stores.chat_store import ChatStore, TurnSummary
 from broca_tui.stores.agent_store import AgentStore
+from broca_tui.stores.chat_store import ChatStore, TurnSummary
 from broca_tui.stores.crew_store import CrewStore
-
+from broca_tui.stores.session_store import SessionStore
 
 # ============================================================================
 # SessionStore Tests
@@ -307,13 +306,20 @@ class TestChatStore:
         # Turn data cleanup
         assert len(store.turn_summaries) == 0
         assert store.turn_history_skip == 0
-        assert store.has_more_turns is True
+        # 对齐 Web `turns.reset()`：清空后不再显示「加载更多」
+        assert store.has_more_turns is False
         assert store.active_turn_index == -1
 
-    def test_send_user_message_does_not_add_message(self, store):
-        """In concise mode, send_user_message does not add an optimistic message to messages."""
-        # messages attribute no longer exists; turn_start event creates TurnSummary
-        assert not hasattr(store, 'messages') or len(getattr(store, 'messages', [])) == 0
+    @pytest.mark.asyncio
+    async def test_send_user_message_does_not_create_turn(self, store):
+        """In concise mode, send_user_message only sends; no optimistic turn card."""
+        store.session_id = "s1"
+        store._socket = AsyncMock()
+
+        await store.send_user_message("你好")
+
+        store._socket.send_user_message.assert_awaited_once()
+        assert store.turn_summaries == []
 
     def test_create_turn_summary(self, store):
         """Test creating a turn summary (简洁模式)."""
@@ -357,40 +363,65 @@ class TestChatStore:
         store.update_turn_on_agent_response("t1", self._response("调用二"), "m2")
         assert store.turn_summaries[0].final_response == "调用二"
 
+    def _history_page(self, final_response: str) -> dict:
+        """一页 turn 历史（单条已完成 turn）。"""
+        return {
+            "total": 1,
+            "next_skip": 1,
+            "turns": [
+                {
+                    "turn_id": "t1",
+                    "sequence_number": 1,
+                    "agent_id": "a1",
+                    "agent_name": "Agent",
+                    "started_at": None,
+                    "ended_at": None,
+                    "duration_seconds": 0,
+                    "created_at": "",
+                    "status": "active",
+                    "user_message": None,
+                    "total_steps": 0,
+                    "tool_call_stats": [],
+                    "current_todo_list": [],
+                    "final_response": final_response,
+                    "is_reverted": False,
+                    "last_message_id": None,
+                }
+            ],
+        }
+
     @pytest.mark.asyncio
-    async def test_turn_history_reload_drops_stale_stream_tracker(self, store):
-        """第一页重载会整体换成后端快照 → 旧 tracker 失效，同一调用的后续增量不能再拼上去。"""
+    async def test_turn_history_refresh_keeps_live_card_and_tracker(self, store):
+        """同会话刷新：本地实时卡片胜出、tracker 保留 → 同一调用的后续增量继续拼接。
+
+        对齐 Web `fetchTurnPage` 的合并规则：已渲染的列表是合并基准，同名 turn 以
+        本地实时状态为准（它带着流式内容，接口只返回落库后的快照）。
+        """
         store.session_id = "s1"
         store.create_turn_summary("t1", "a1", "Agent")
         store.update_turn_on_agent_response("t1", self._response("上一次调用"), "m1")
 
         store._api.get_session_turns = AsyncMock(
-            return_value={
-                "total": 1,
-                "next_skip": 1,
-                "turns": [
-                    {
-                        "turn_id": "t1",
-                        "sequence_number": 1,
-                        "agent_id": "a1",
-                        "agent_name": "Agent",
-                        "started_at": None,
-                        "ended_at": None,
-                        "duration_seconds": 0,
-                        "created_at": "",
-                        "status": "active",
-                        "user_message": None,
-                        "total_steps": 0,
-                        "tool_call_stats": [],
-                        "current_todo_list": [],
-                        "final_response": "已落库的答案",
-                        "is_reverted": False,
-                        "last_message_id": None,
-                    }
-                ],
-            }
+            return_value=self._history_page("已落库的答案")
         )
         await store.load_turn_history()
+
+        assert store.turn_summaries[0].final_response == "上一次调用"
+        # 同一 message_id 的后续增量仍然拼接（tracker 没有被误清）
+        store.update_turn_on_agent_response("t1", self._response("尾巴", 5), "m1")
+        assert store.turn_summaries[0].final_response == "上一次调用尾巴"
+
+    @pytest.mark.asyncio
+    async def test_turn_history_reset_reload_drops_stale_stream_tracker(self, store):
+        """reset_existing（撤销 / 清空历史后的重载）：快照是唯一权威，旧 tracker 必须丢弃。"""
+        store.session_id = "s1"
+        store.create_turn_summary("t1", "a1", "Agent")
+        store.update_turn_on_agent_response("t1", self._response("上一次调用"), "m1")
+
+        store._api.get_session_turns = AsyncMock(
+            return_value=self._history_page("已落库的答案")
+        )
+        await store.load_turn_history(reset_existing=True)
         assert store.turn_summaries[0].final_response == "已落库的答案"
 
         # 同一个 message_id 的后续增量：卡片正文已换成快照，只能覆盖。

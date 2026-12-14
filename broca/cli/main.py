@@ -773,17 +773,24 @@ examples:
     # ---- tui command ----
     tui_sub = sub.add_parser(
         "tui",
-        help="Launch the Terminal User Interface",
+        help="Launch the Terminal User Interface (opens the chat page)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 examples:
-  Broca tui                        Launch TUI with session list
-  Broca tui --session <id>         Open specific session directly
+  Broca tui                        Launch TUI and land on the chat page
+                                   (last session -> first session -> empty state)
+  Broca tui --session <id>         Open specific chat session directly
   Broca tui --server <url>         Connect to custom server
+
+The sessions view is still reachable from the chat page (press ctrl+s).
 """,
     )
     tui_sub.add_argument(
-        "--session", "-s", default=None, help="Session ID to open directly"
+        "--session",
+        "-s",
+        default=None,
+        help="Session ID to open directly (chat page; falls back to the empty state "
+        "with a 'create session' entry if the session no longer exists)",
     )
     tui_sub.add_argument(
         "--server", default=None, help="Socket.IO server URL"

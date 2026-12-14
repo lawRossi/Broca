@@ -12,7 +12,6 @@ Covers:
 
 from broca_tui.stores.chat_store import ChatStore, TurnSummary
 
-
 # ============================================================================
 # TurnSummary edge cases
 # ============================================================================

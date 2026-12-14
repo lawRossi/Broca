@@ -6,17 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from textual.app import App
 from broca_tui.screens.chat import ChatScreen
-from broca_tui.widgets.chat_header import ChatHeader
-from broca_tui.widgets.message_list import MessageList
-from broca_tui.widgets.chat_input import ChatInput
+from broca_tui.widgets.input.chat_input import ChatInput
+from broca_tui.widgets.layout.chat_header import ChatHeader
+from broca_tui.widgets.message.message_list import MessageList
+from tests._themed_app import ThemedApp
 
 pytestmark = pytest.mark.asyncio
 CSS_PATH = str(Path(__file__).parent.parent / "broca_tui" / "theme" / "app.tcss")
 
 
-class PushScreenApp(App):
+class PushScreenApp(ThemedApp):
     CSS_PATH = CSS_PATH  # Load the actual CSS
 
     def __init__(self, **kwargs):
@@ -52,7 +52,7 @@ async def test_chat_screen_layout_sizes():
             print(f"  header child: type={type(child).__name__}, size={child.size}, region={child.region}, classes={child.classes}")
 
         # Check agent sidebar
-        from broca_tui.widgets.agent_sidebar import AgentSidebar
+        from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
         agent_sidebar = screen.query_one("#agent-sidebar", AgentSidebar)
         print(f"agent-sidebar: size={agent_sidebar.size}, region={agent_sidebar.region}")
         for child in agent_sidebar.children:
@@ -77,7 +77,7 @@ async def test_chat_screen_layout_sizes():
         print(f"chat-input: size={ci.size}, region={ci.region}")
 
         # Check info sidebar
-        from broca_tui.widgets.info_sidebar import InfoSidebar
+        from broca_tui.widgets.layout.info_sidebar import InfoSidebar
         info_sidebar = screen.query_one("#info-sidebar", InfoSidebar)
         print(f"info-sidebar: size={info_sidebar.size}, region={info_sidebar.region}")
 

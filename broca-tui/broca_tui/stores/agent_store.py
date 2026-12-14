@@ -5,40 +5,11 @@ Manages agent list, status, visibility filtering, and selection state.
 Each chat page creates its own AgentStore instance.
 """
 
-import json
-import re
 from typing import Any, Callable, Dict, List, Optional
 
 from broca_tui.api.session import SessionAPI
-
-
-def _clean_error_message(raw: str) -> str:
-    """从 API 错误文本中提取用户可读的错误信息。"""
-    if not raw:
-        return raw
-    json_match = re.search(r'\{.*"detail"\s*:\s*"([^"]+)".*\}', raw, re.DOTALL)
-    if json_match:
-        return json_match.group(1)
-    api_msg_match = re.search(r'API error \d+: (.+)', raw)
-    if api_msg_match:
-        return api_msg_match.group(1).strip()
-    client_msg_match = re.search(r'Client error \d+ for [A-Z]+ [^:]+:\s*(.+)', raw)
-    if client_msg_match:
-        body = client_msg_match.group(1).strip()
-        if body.startswith("{"):
-            try:
-                parsed = json.loads(body)
-                if isinstance(parsed, dict):
-                    if "detail" in parsed:
-                        detail = parsed["detail"]
-                        return "; ".join(str(e) for e in detail) if isinstance(detail, list) else str(detail)
-                    for key in ("message", "error", "msg"):
-                        if key in parsed:
-                            return str(parsed[key])
-            except (json.JSONDecodeError, ValueError):
-                pass
-        return body
-    return raw
+from broca_tui.core.agent_roles import default_visible_agent_ids
+from broca_tui.core.errors import clean_error_message
 
 
 class AgentStore:
@@ -92,7 +63,7 @@ class AgentStore:
     def _notify_error(self, message: str):
         """Notify UI of error, with JSON cleaned from message."""
         if self._on_error:
-            self._on_error(_clean_error_message(message))
+            self._on_error(clean_error_message(message))
 
     def set_visible_agent_ids(self, ids: List[str]):
         """Set visible agent IDs and notify both change and visibility listeners.
@@ -159,10 +130,10 @@ class AgentStore:
 
             # Try to restore visibility from saved state first
             if not self._restore_visibility_state(session_id):
-                # No saved state: set all agents visible by default
-                self.visible_agent_ids = [
-                    str(a["agent_id"]) for a in agents if a.get("agent_id")
-                ]
+                # No saved state: 默认全选，但排除框架内部 agent
+                #（记忆提取 / 技能进化），对齐 Web `agentSlice.INTERNAL_ROLES`。
+                # 用户仍可在侧栏 🎛️ 下拉里手动勾上它们。
+                self.visible_agent_ids = default_visible_agent_ids(agents)
 
             # Set main agent as current (find agent with role "main-agent")
             if agents and not self.current_agent_id:

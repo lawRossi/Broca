@@ -7,14 +7,9 @@ Covers:
 - configs.json loading with fallback
 """
 
-import os
-import json
-import tempfile
-from pathlib import Path
 from unittest.mock import patch
 
-
-from broca_tui.config import load_config, TUIConfig, get_config
+from broca_tui.config import TUIConfig, get_config, load_config
 
 
 class TestTUIConfig:

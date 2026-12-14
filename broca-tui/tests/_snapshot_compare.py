@@ -27,8 +27,6 @@ import tempfile
 # 隔离 HOME（避免读取真实 ~/.broca 配置）
 os.environ["HOME"] = tempfile.mkdtemp(prefix="broca-snap-home-")
 
-from conftest import FakeBackend  # noqa: E402
-
 from broca_tui import config as config_module  # noqa: E402
 from broca_tui.api.client import APIClient  # noqa: E402
 from broca_tui.app import BrocaTUIApp  # noqa: E402
@@ -37,8 +35,9 @@ from broca_tui.screens.chat import ChatScreen  # noqa: E402
 from broca_tui.screens.crew_executions import CrewExecutionsScreen  # noqa: E402
 from broca_tui.screens.session_list import CreateSessionDialog, SessionListScreen  # noqa: E402
 from broca_tui.stores.chat_store import ChatStore  # noqa: E402
-from broca_tui.widgets.diff_viewer import DiffViewer  # noqa: E402
-from broca_tui.widgets.permission_dialog import PermissionDialog  # noqa: E402
+from broca_tui.widgets.dialogs.permission_dialog import PermissionDialog  # noqa: E402
+from broca_tui.widgets.message.diff_viewer import DiffViewer  # noqa: E402
+from conftest import FakeBackend  # noqa: E402
 
 config_module._config_instance = TUIConfig()
 

@@ -6,61 +6,10 @@ Each page creates its own SessionStore instance.
 """
 
 import asyncio
-import json
-import re
 from typing import Any, Callable, Dict, List, Optional
 
 from broca_tui.api.session import SessionAPI
-
-
-def _clean_error_message(raw: str) -> str:
-    """Extract a user-friendly error message from raw API error text.
-
-    Handles formats like:
-    - "Client error 400 for POST /session/sessions: {\"detail\":\"msg\"}"
-    - "API error 400: some message"
-    - "Connection refused"
-    - Raw JSON: {"detail": "msg"}
-
-    Returns:
-        Clean, human-readable error message.
-    """
-    # Try to extract JSON detail from the error message
-    # Pattern: ... :  {"detail":"actual message"}  or  {"detail": "actual message"}
-    json_match = re.search(r'\{.*"detail"\s*:\s*"([^"]+)".*\}', raw, re.DOTALL)
-    if json_match:
-        return json_match.group(1)
-
-    # Try to extract msg from "API error N: msg"
-    api_msg_match = re.search(r'API error \d+: (.+)', raw)
-    if api_msg_match:
-        return api_msg_match.group(1).strip()
-
-    # Try to extract from "Client error N for METHOD path: body"
-    client_msg_match = re.search(r'Client error \d+ for [A-Z]+ [^:]+:\s*(.+)', raw)
-    if client_msg_match:
-        body = client_msg_match.group(1).strip()
-        # If body is JSON, try to parse it
-        if body.startswith("{"):
-            try:
-                parsed = json.loads(body)
-                if isinstance(parsed, dict):
-                    # FastAPI style
-                    if "detail" in parsed:
-                        detail = parsed["detail"]
-                        if isinstance(detail, list):
-                            return "; ".join(str(e) for e in detail)
-                        return str(detail)
-                    # Other common fields
-                    for key in ("message", "error", "msg"):
-                        if key in parsed:
-                            return str(parsed[key])
-            except (json.JSONDecodeError, ValueError):
-                pass
-        return body
-
-    # Fallback: return original but trim common prefixes
-    return raw
+from broca_tui.core.errors import clean_error_message
 
 
 class SessionStore:
@@ -146,7 +95,7 @@ class SessionStore:
             raise
         except Exception as e:
             raw_msg = getattr(e, 'message', str(e))
-            self._set_error(f"加载会话列表失败: {_clean_error_message(raw_msg)}")
+            self._set_error(f"加载会话列表失败: {clean_error_message(raw_msg)}")
         finally:
             self.loading = False
             self._notify_change()
@@ -175,7 +124,7 @@ class SessionStore:
             raise
         except Exception as e:
             raw_msg = getattr(e, 'message', str(e))
-            self._set_error(f"加载更多会话失败: {_clean_error_message(raw_msg)}")
+            self._set_error(f"加载更多会话失败: {clean_error_message(raw_msg)}")
         finally:
             self.loading = False
             self._notify_change()
@@ -214,7 +163,7 @@ class SessionStore:
             return result
         except Exception as e:
             raw_msg = getattr(e, 'message', str(e))
-            self._set_error(f"创建会话失败: {_clean_error_message(raw_msg)}")
+            self._set_error(f"创建会话失败: {clean_error_message(raw_msg)}")
             return None
 
     async def delete_session(self, session_id: str) -> bool:
@@ -233,7 +182,7 @@ class SessionStore:
             return True
         except Exception as e:
             raw_msg = getattr(e, 'message', str(e))
-            self._set_error(f"删除会话失败: {_clean_error_message(raw_msg)}")
+            self._set_error(f"删除会话失败: {clean_error_message(raw_msg)}")
             return False
 
     def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:

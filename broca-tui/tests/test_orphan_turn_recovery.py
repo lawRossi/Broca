@@ -99,7 +99,7 @@ async def test_connect_reconciles_orphan_turn(store):
 
     assert fake.subscriptions == ["s-orphan-tui"]
     store._api.get_session_turns.assert_awaited_once_with(
-        "s-orphan-tui", skip=0, limit=3, execution_id="exec-orphan"
+        "s-orphan-tui", skip=0, limit=5, execution_id="exec-orphan"
     )
     assert orphan.is_active is False
     assert orphan.status == "error"
@@ -141,7 +141,7 @@ async def test_reconcile_keeps_live_and_history(store):
 
     assert fake.subscriptions == ["s-live-tui"]
     store._api.get_session_turns.assert_awaited_once_with(
-        "s-live-tui", skip=0, limit=3, execution_id="exec-live"
+        "s-live-tui", skip=0, limit=5, execution_id="exec-live"
     )
     assert live.is_active is True and live.status == "active"
     assert missing.is_active is True and missing.status == "active"
@@ -160,10 +160,11 @@ async def test_reconcile_keeps_live_and_history(store):
     assert missing.is_active is False and missing.status == "error"
     assert live.is_active is True and live.status == "active"
     assert history.status == "completed"
+    # 终态收敛后按时间线语义重排（进行中恒在最后，终态按结束时间）
     assert [t.turn_id for t in store.turn_summaries] == [
         "turn-old",
-        "turn-live",
         "turn-missing",
+        "turn-live",
     ]
     assert store.turn_history_skip == 9
     assert store.has_more_turns is True

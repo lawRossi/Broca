@@ -9,10 +9,41 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 `broca-tui/` — 基于 [Textual](https://textual.textualize.io/) 的终端用户界面
 
 - **特性**：轻量级，无需浏览器或图形界面，直接在终端运行
-- **组件**：会话列表、消息流、Agent 状态侧边栏、输入框、权限对话框
+- **启动方式**：直接运行 `broca`（落在最近一次会话的 chat 页）、`broca tui --session <id>` 直达某个会话
+- **布局**：三栏（左：会话/Agent，中：消息流，右：Agent 信息 + 插件槽位）。左右两栏宽 = 终端列数的
+  20%（`$broca-sidebar-width`），并以 22 列（`$broca-sidebar-min-width`）为下限，中栏吃剩余空间；
+  断点自动重排（宽屏三栏 → 中屏隐右栏 → 窄屏单栏），运行中拉宽/收窄即时重排并**停在新消息处**；
+  `Ctrl+L` / `Ctrl+R` 随时召唤两侧栏
+- **两种显示模式**：简洁（一轮一张 turn 卡片）/ 明细（逐条消息），header 按钮切换并**记住**选择；
+  撤销支持「撤销到轮次边界」与「撤销单条消息」两级；流式输出中来回切换不丢字、不重复
+- **Agent 可见性过滤**：左栏标题右侧 🎛️ 下拉勾选（与 Web 同一个交互：首行「全部」+ 每个 Agent
+  一行，勾选**即时生效**、无「确定/取消」，点菜单外或 `Esc` 收起），取消勾选后消息区只留其余
+  Agent 的轮次；空勾选等价于「不过滤 = 全部可见」，与 Web 的 `isVisible` 语义一致。
+  首次打开会话时默认勾选所有**用户可见** Agent，框架内部 Agent（会话/持久记忆提取、技能进化，
+  见 `broca_tui/core/agent_roles.py`）默认不勾选 —— 与 Web 的 `INTERNAL_ROLES` 和后端
+  `SUBAGENT_ROLES` 是同一份角色集合；用户手动勾上后该会话的勾选会被记住（再次刷新不还原）
+- **主题**：三态（跟随终端 / 亮 / 暗）。跟随模式解析终端报告（OSC 11 / mode 2031），
+  运行中改终端外观会自动跟随；所有颜色来自 `broca_tui/theme/tokens.py` 单一来源
+- **设置屏**（`Ctrl+,`）：6 个分区与 Web 一一对应（基础 / LLM / 工具权限 / MCP / 客户端 / 扩展），
+  4 个服务端分区支持「看到当前值 → 改一项 → 保存 → 重开仍是新值」，保存以服务端最新值为基底合并
+  （Web 里新增、TUI 未展示的字段不会被抹掉）；后端不可达时逐分区显示「无法加载<分区>」，不渲染伪默认值
+- **扩展插件**（与 Web 共用同一份启停状态 `configs/extensions.json`）：
+  - **消息统计**：右侧栏「Message Stats」卡片（用户/助手/工具调用/工具错误四个数字，错误数 >0 用危险色），
+    切会话立即重拉、runner 存活时轮询、点右栏刷新按钮触发重拉；插件自己取数
+    （`GET /api/session/{id}/stats`），核心不认识这个端点
+  - **语音输入**：能力探测（`sounddevice` → `ffmpeg`/`arecord`/`sox`，且帧不能全零——避免「权限被拒」被判可用）
+    通过才在输入框出现 🎤；识别结果**只把 final 追加到草稿末尾**，partial 仅在状态条回显；发送前先收尾识别；
+    离开页面同步释放设备。无能力时安静降级（无按钮 + 仅一次提示），细节见 [tui-voice-input.md](tui-voice-input.md)。
+    **首次运行**会弹系统麦克风授权框，弹窗期间抓到的帧全是静音 → 探测判「不可用」并缓存在本进程，
+    所以**授权后需要重启一次 TUI** 才会出现 🎤（提示文案里也写了这句）
+- **仓库开发要装成可编辑**：`pip install -e broca-tui`。`scripts/install.sh` 装的是**快照副本**
+  （`site-packages/broca_tui/`），而 `broca` 控制台脚本的 `sys.path[0]` 是 `venv/bin`，不含仓库根 ——
+  于是「在仓库里改完 TUI 代码直接跑 `broca`」会加载旧副本，症状是**新功能/新插件静默不出现**而不是报错。
+  生产安装不需要 `-e`（装完就不再改代码），开发时必须 `-e`
 - **实时通信**：Socket.IO 客户端订阅 Agent 消息流
-- **键盘快捷键**：`Ctrl+P` 切换会话、`Ctrl+N` 新建会话、`Ctrl+D` 删除会话
-- **启动方式**：直接运行 `broca` 命令即可启动 TUI
+- **键盘快捷键**：`Ctrl+P` 切换会话、`Ctrl+N` 新建会话、`Ctrl+D` 删除会话、`Ctrl+,` 设置
+- **验收**：`python scripts/tui-acceptance-check.py`（隔离 HOME 起真实后端，逐条核 `G1..G8`），
+  报告见 `reports/tui-refactor-acceptance-20261212.md`；编码规范见 [tui-coding-standards.md](tui-coding-standards.md)
 
 ## Web 前端
 
@@ -40,7 +71,30 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
   那张卡片的下方**：它们由 Agent 级事件产生、不带 `turn_id`，归属按「消息产生时正在跑的
   那一轮」推断（区间覆盖优先，其次刚结束的那一轮），因此不会出现「错误显示在本轮卡片上方」
   的错觉；归属不到任何卡片（早于所有轮次）才排到时间线最前面。
-- **明细模式**：逐条消息平铺（含工具调用与结果），turn 卡片不再重复渲染。
+  卡片内的**长文本一律折叠**：最终回复超 25 行、用户消息超 300 字符各自折到固定行数；
+  用户消息按作者分两个 pane（人类 / `from_agent` 的 agent·系统来源），**两个 pane 都要能
+  折** —— agent 发起的轮次（communicate / delegate / notify、编排提示、定时任务）正文常是
+  几千字，只折人类那一侧等于把整屏让给它（TUI 侧守卫 `tests/test_turn_card_agent_fold.py`）。
+- **明细模式**：逐条消息平铺（含工具调用与结果），turn 卡片不再重复渲染。逐条卡片的
+  渲染口径由 `messageModel.ts` 统一定义，**TUI 逐条对齐**（`broca_tui/core/message_view.py`
+  + `widgets/message/message_card.py`）：五类视觉家族（user / agent / tool / system / error）、
+  发送者标签（`You` / `You → @agent` / `Agent · 来源` / `@name - Tool` / `Error` / `System`）、
+  工具图标带调用状态、思考默认收起、工具「参数 / 结果 / diff」三段按 `DEFAULT_TOOL_DISPLAY`
+  决定显隐与默认展开（`read_file` 无参数段、结果折叠，与 Web 一致）；`edit_file` /
+  `write_file` / `todo_management` / `ask_user` 则走 Web 那四个 `tool-*` 专用槽的等价渲染 ——
+  行级 diff 直接铺开、写入的文件正文、✅/⏳/⬜️ 待办清单、问题 + 选项 + `用户回答：`，
+  **顶掉**通用的三段（`broca_tui/core/tool_payload.py`，没有专用内容时回落通用三段）；
+  diff / 文件正文超过 15 行**折叠**成前 15 行 + 「显示全部 N 行 / 收起」按钮
+  （Web 侧对应的是 `max-height: 24rem` 滚动框，TUI 卡片里没有嵌套滚动，用折叠等价）、
+  用户消息超 300 字符折叠 + 附件 chips、错误带严重度与 `💡` 恢复建议、
+  `system` 家族不显示头部。两端唯一的差异是 TUI 在注入消息（`data.tool_injected`）的发送者
+  标签上加了 `· 工具注入` 后缀，避免被误当成用户手输。
+  **哪些消息进列表**同样沿用 Web 的 `messagesSlice.processMessage` 判据（TUI 落点
+  `broca_tui/core/message_process.py`，实时与历史两条路径共用）：`step_start` / `step_end` /
+  `turn_start` / `turn_end` 骨架、`command` / `permission_*` / `task_*` 等协议消息、被撤销的行、
+  `from_agent` 且无 `task_id` 的 user_message，以及**正文与思考都空的 `agent_response`**
+  （模型决定调工具的那次回答）都不渲染 —— 服务端会把这些行一并返回，不过滤就会每步多出
+  两三张只有头部的空卡片。只带 `reasoning_content` 的回答保留（渲染思考折叠）。
 - **模式偏好的持久化（两端不同）**：都写 `broca_display_mode` + per-session 旧键
   `broca_display_mode_<sid>`（C14 双写）。Web 落在 `localStorage`，刷新/重开浏览器都还在；
   VS Code 落在 webview 的 `getState()` 快照，而**快照是 per-panel 的**（随面板销毁）。

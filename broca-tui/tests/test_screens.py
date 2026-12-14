@@ -10,11 +10,14 @@ Covers:
 
 
 
-from broca_tui.screens.session_list import SessionListScreen, CreateSessionDialog, DeleteConfirmDialog
-from broca_tui.screens.chat import ChatScreen
-from broca_tui.screens.crew_executions import CrewExecutionsScreen, ConfirmDialog
 from broca_tui.app import BrocaTUIApp
-
+from broca_tui.screens.chat import ChatScreen
+from broca_tui.screens.crew_executions import ConfirmDialog, CrewExecutionsScreen
+from broca_tui.screens.session_list import (
+    CreateSessionDialog,
+    DeleteConfirmDialog,
+    SessionListScreen,
+)
 
 # ============================================================================
 # SessionListScreen Tests

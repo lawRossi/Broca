@@ -16,16 +16,17 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.widgets import ListView
 
-from broca_tui.widgets.chat_input import ChatInput
+from broca_tui.widgets.input.chat_input import ChatInput
+from tests._themed_app import ThemedApp
 
 pytestmark = pytest.mark.asyncio
 CSS_PATH = str(Path(__file__).parent.parent / "broca_tui" / "theme" / "app.tcss")
 
 
-class ChatInputApp(App):
+class ChatInputApp(ThemedApp):
     """Test app hosting a single ChatInput."""
 
     CSS_PATH = CSS_PATH

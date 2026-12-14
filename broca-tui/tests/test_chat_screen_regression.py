@@ -13,22 +13,22 @@ Tests that:
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.containers import ScrollableContainer
 
 from broca_tui.screens.chat import ChatScreen
-from broca_tui.widgets.agent_sidebar import AgentSidebar
-from broca_tui.widgets.message_list import MessageList
-from broca_tui.widgets.chat_header import ChatHeader
-from broca_tui.widgets.chat_input import ChatInput
-from broca_tui.widgets.info_sidebar import InfoSidebar
 from broca_tui.stores.agent_store import AgentStore
+from broca_tui.widgets.input.chat_input import ChatInput
+from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
+from broca_tui.widgets.layout.chat_header import ChatHeader
+from broca_tui.widgets.layout.info_sidebar import InfoSidebar
+from broca_tui.widgets.message.message_list import MessageList
+from tests._themed_app import ThemedApp
 
 pytestmark = pytest.mark.asyncio
 
 
-class PushScreenApp(App):
+class PushScreenApp(ThemedApp):
     """App that pushes ChatScreen as a screen (like real app does)."""
 
     def __init__(self, session_id="test-session", **kwargs):
@@ -105,7 +105,7 @@ class TestDefensiveErrorHandling:
 
                 # Get the actual mounted screen from the app
                 actual_screen = app.screen
-                from broca_tui.widgets.agent_sidebar import AgentSidebar
+                from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
                 sidebar = actual_screen.query_one("#agent-sidebar", AgentSidebar)
 
                 # Force a failed fetch_agents on the screen's store
@@ -163,7 +163,7 @@ class TestWidgetQueryNoRegression:
             assert screen.query_one("#chat-input", ChatInput) is not None
             assert screen.query_one("#info-sidebar", InfoSidebar) is not None
 
-            from broca_tui.widgets.agent_sidebar import AgentSidebar
+            from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
             sidebar = screen.query_one("#agent-sidebar", AgentSidebar)
             assert sidebar is not None
             assert sidebar.query_one("#agent-list", ScrollableContainer) is not None
@@ -190,10 +190,10 @@ class TestMessageListNoRegression:
 
     @pytest.fixture
     def app(self):
-        from textual.app import App
-        from broca_tui.widgets.message_list import MessageList
 
-        class TestApp(App):
+        from broca_tui.widgets.message.message_list import MessageList
+
+        class TestApp(ThemedApp):
             def compose(self) -> ComposeResult:
                 yield MessageList(id="test-ml")
 
@@ -263,7 +263,7 @@ class TestMessageListNoRegression:
 
     async def test_scroll_to_bottom_safe(self, app):
         """scroll_to_bottom should not crash when not mounted."""
-        from broca_tui.widgets.message_list import MessageList
+        from broca_tui.widgets.message.message_list import MessageList
         ml = MessageList(id="unmounted")
         # Should not crash even though not mounted
         ml.scroll_to_bottom()

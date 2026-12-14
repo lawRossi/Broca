@@ -20,6 +20,7 @@
 - [9. 失败隔离与状态三态](#9-失败隔离与状态三态)
 - [10. 共享运行时与单实例约定](#10-共享运行时与单实例约定)
 - [11. 新增扩展 5 步流程与 CI 分档](#11-新增扩展-5-步流程与-ci-分档)
+- [12. 新增一个宿主（adding a host）](#12-新增一个宿主adding-a-host)
 
 ## 0. 三十秒速览
 
@@ -103,7 +104,7 @@ extensions/<id>/                 # 目录名必须 == extension.json 的 id
 | `entry` | 仅 external | 相对路径、以 `.js` 结尾、不得含 `..` 或协议头。iife 产物，注入方式是普通 `<script>`。 |
 | `style` | ❌ | 相对路径、以 `.css` 结尾；加载器在注入脚本**之前**插入 `<link rel=stylesheet>`。CSS 加载失败不算失败（只 `console.warn`）。**CSS 里只允许 `var(--broca-*)`**：裸 hex / 裸 px 会被 `node scripts/frontend/verify-style-contract.mjs`（也在 `pnpm verify:static` 里）判红 —— 约束与写法见 [`docs/frontend-extension-development.md` §4](./frontend-extension-development.md#4-新增组件--修改-token)。 |
 | `requires` | ❌ | 能力位数组，取值只能来自 `@broca/ui` 的 `CAPABILITIES`：`nativeAudio` / `nativeFilePicker` / `treeView` / `diffEditor` / `clipboard` / `screenCapture`。缺失的能力会让扩展进 `unsupported`（**不报错**，因为「这个宿主没有这个能力」是正常状态）：宿主**根本不会调用** `activate()`，所以不要用「激活时 `ctx.notify('warn', …)`」来报告能力不足 —— 那会在每次刷新时弹一条 toast（截图扩展踩过这个坑）。 |
-| `hosts` | ❌ | `["web"]` / `["vscode"]` / 两者，默认两者。当前宿主不在列表里 → `unsupported`。 |
+| `hosts` | ❌ | `["web"]` / `["vscode"]` / `["tui"]` 及其组合，默认 `["web","vscode"]`（**缺省不代表支持 `tui`**）。当前宿主不在列表里 → `unsupported`。加宿主见 §12。 |
 | `description` / `author` | ❌ | 纯展示。 |
 | `backend.entry` | ❌ | 相对路径、以 `.py` 结尾。**没有这个字段 = 纯前端扩展**，后端发现流程直接跳过它。 |
 | `backend.prefix` | ❌ | 以 `/` 开头、不含 `..`。**只作用于 `router`（REST）**：扩展 router 的额外挂载前缀（如 `/session`）。**`ws_router` 不吃它**（WS 永远挂 `/api`，见 §6）。 |
@@ -573,3 +574,34 @@ pnpm --filter @broca/ext-my-thing build && pnpm build:extensions
 | 测试 | `pytest.importorskip("<可选依赖>")` 放在测试文件顶部：没装时 skip 而不是 error。 |
 | 配置 | 用 `load_extension_config`（§6.2），不要往 `configs.json` 里加字段。 |
 
+
+## 12. 新增一个宿主（adding a host）
+
+「宿主」= 谁来激活扩展（当前：`web` / `vscode` / `tui`）。加一个宿主**只动这一根轴**，
+清单格式、贡献点、后端契约都不变。按下面清单逐条走，漏一条就会出现「清单写了但永远不生效」
+或者「测试永远绿着但语义已经错」。
+
+| # | 文件 | 改什么 | 不改会怎样 |
+|---|---|---|---|
+| 1 | `packages/features/src/extensions/contract.ts` | `export type ExtensionHostKind = 'web' \| 'vscode' \| '<new>'`（连同该行注释）。这是唯一的类型真源，`ExtensionManifest.hosts` 与 `ExtensionActivation.host` 都从它推。 | TS 拒绝任何声明了新宿主的清单（类型层就挡在编译期）。 |
+| 2 | `packages/features/src/extensions/manifest.ts` | `const HOST_KINDS: readonly ExtensionHostKind[] = [...]` 加新宿主。`HOST_KIND_SET` 由它派生，`parseExtensionManifest()` 的 `hosts` 白名单只认这里。 | 清单校验直接抛 `[broca/extensions] invalid manifest.hosts[i]: unknown host kind "<new>"`，扩展加载不进来。 |
+| 3 | `packages/features/src/extensions/manifest.test.ts` | 更新「拒绝用例」（当前断言 `hosts: ['web','ios']` 被拒且报错含 `manifest.hosts`），并补一条「新宿主被接受」的用例（如 `['web','tui']` 与 `['tui']`）。 | 白名单悄悄变宽/变窄都没人发现。 |
+| 4 | `packages/features/src/extensions/state.ts:88` | 兜底默认值 `hosts: summary?.hosts ?? ['web', 'vscode']`。**默认值语义保持不变**：`hosts` 缺省仍表示「Web + VS Code」，新宿主必须显式声明。 | 设置页会把「没写 hosts 的扩展」显示成支持新宿主，而它其实只想支持 Web。 |
+| 5 | `extensions/<id>/extension.json` | 真正支持该宿主的扩展在 `hosts` 里**显式**加新宿主（如 `["web","vscode","tui"]`）。**能力没实现的扩展不要加** —— 支持与否必须诚实地反映在清单里。 | 新宿主看到的是「适用但点了没反应」的扩展，比看不到更糟。 |
+| 6 | `broca-web/backend/app/extensions/manifest.py` | **不用改**。后端的 `ExtensionBackendManifest.hosts` 只做「是不是字符串数组」的校验（`_parse_hosts`），**没有任何 hosts 白名单**：新宿主原样穿过，`GET /extensions` 照实回吐。 | 多写一个白名单 = 前后端两份真源，必然漂移。 |
+| 7 | `broca-tui/broca_tui/plugins/host.py` | TUI 侧的 hosts 过滤**是新增实现，不是复用** Web 的 `loader.ts`：TUI 不跑 browser loader（没有 `public/extensions/` 注入、没有 iife 脚本），它自己读 `extension.json` 再按宿主过滤。 | 以为「loader 已经过滤了」→ TUI 下所有扩展都被当成适用。 |
+
+两个容易误判的事实（写在这里就是为了不再被误判）：
+
+1. **后端 `ExtensionHost` 不做 hosts 过滤。** `app/extensions/manifest.py` 的 `_parse_hosts()` 只校验类型，
+   `DEFAULT_HOSTS = ("web", "vscode")` 只是缺省值；后端不会因为 `hosts` 里没有自己在跑的宿主就跳过扩展。
+   过滤发生在各宿主的前端/客户端侧。
+2. **`broca-web/frontend/src/extensions/loader.ts:286-292` 的 hosts 过滤只在 `loading === 'external'` 分支生效。**
+   该分支前面先 `loading !== 'external'` 就 `failed(...)` + `continue`，紧接着才是
+   `if (manifest.hosts && !manifest.hosts.includes('web'))` → `unsupported`。因此这条检查对 6 个
+   `loading: "builtin"` 的扩展（feishu-bridge / file-preview / message-search / message-stats / screenshot / voice-input）
+   **从不执行**：内置扩展由宿主 `main.ts` 静态 `import`，宿主加载与否只取决于那段 import。
+
+> 反例（本仓已踩过）：为了给 TUI 加宿主而顺手扩 `packages/protocol` 的 `Platform` / `BINDING_ORDER`。
+> `BINDING_ORDER` 是穷举 Record，扩它得同时补一堆 TUI 根本不消费的传输层 binding，
+> 收益为零还会让前端门禁变红。宿主轴 ≠ 平台/传输轴。

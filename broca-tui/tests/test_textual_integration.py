@@ -9,16 +9,16 @@ These tests catch real runtime errors like:
 """
 
 import pytest
-
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.widgets import Button
 
-from broca_tui.screens.session_list import SessionListScreen
 from broca_tui.screens.crew_executions import CrewExecutionsScreen
-from broca_tui.widgets.chat_header import ChatHeader
-from broca_tui.widgets.turn_card import TurnCard
-from broca_tui.widgets.chat_input import ChatInput
-from broca_tui.widgets.info_sidebar import InfoSidebar
+from broca_tui.screens.session_list import SessionListScreen
+from broca_tui.widgets.input.chat_input import ChatInput
+from broca_tui.widgets.layout.chat_header import ChatHeader
+from broca_tui.widgets.layout.info_sidebar import InfoSidebar
+from broca_tui.widgets.message.turn_card import TurnCard
+from tests._themed_app import ThemedApp
 
 pytestmark = pytest.mark.asyncio
 
@@ -27,7 +27,7 @@ pytestmark = pytest.mark.asyncio
 # Helper: Minimal test app that wraps a single widget/screen
 # ============================================================================
 
-class TestWrapperApp(App):
+class TestWrapperApp(ThemedApp):
     """Minimal app to test a single widget."""
 
     def __init__(self, widget=None, screen=None, **kwargs):
@@ -66,17 +66,13 @@ class TestChatHeaderMount:
             # Verify the app is running
             assert app.screen is not None
 
-    async def test_header_connection_status_reactive(self):
-        """Test that ChatHeader connection_status reactive works."""
+    async def test_header_has_no_connection_status_reactive(self):
+        """ChatHeader 不再承载连接状态（顶栏对齐 Web，不显示连接状态）。"""
         header = ChatHeader(session_id="test-session")
         app = TestWrapperApp(widget=header)
         async with app.run_test() as pilot:
             await pilot.pause()
-            header.connection_status = "connected"
-            await pilot.pause()
-            header.connection_status = "disconnected"
-            await pilot.pause()
-            assert header.connection_status == "disconnected"
+            assert not hasattr(header, "connection_status")
 
 
 # ============================================================================

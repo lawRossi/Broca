@@ -76,6 +76,27 @@ run_skill_sub_agent(agent, prompt, allowed_tools)
 **技能创建**（`/skill-create`）：子 Agent 分析当前会话，识别可复用的模式/流程，自动生成 SKILL.md
 **改进建议**（`/skill-suggest`）：子 Agent 分析现有 Skill，输出改进文档到 `plans/` 目录，不直接修改 Skill
 
+### 规划工作流 Skill（4 个）
+
+四个 skill 构成一条工作流：`create-plan → review-plan → create-tasks ⇄ execute-tasks`，阶段循环 +
+用户审批。**职责边界、三张交接契约（IC-1/IC-2/IC-3）、AC 契约、回写路径、静态自检清单**统一由
+`docs/skill-workflow-boundary.md` 定义，四份 `SKILL.md` 只引用不复述。
+
+| Skill | 层 | 唯一负责回答 | 明确不做 |
+|---|---|---|---|
+| `create-plan` (v3.0.0) | 目标 / 方案层 | 做什么、为什么值得做、能不能做到、在哪最可能坏、分几个阶段 | 不写验证方法 / 命令 / 用例名；不做文件级实现步骤；不排并行图；不建任务；不在写计划时实跑验证 |
+| `review-plan` (v3.0.0) | 验收层 | 执行完这份计划用户的问题会消失吗；有没有"提到了却没人负责"的实体 | 不改计划、不给实现方案；不要求计划提供验证命令；不建任务；不评估 DAG |
+| `create-tasks` (v3.0.0) | 落地层 | 怎么切成可执行单元、每条 AC 怎么验、谁先谁后可并行 | 不重写目标与方案；不新增实体；不放宽 AC；不做实现；不为历史计划做兼容 |
+| `execute-tasks` (v2.0.0) | 执行层 | 按任务实现，并把证据交出来（何时跑、跑多宽） | 不改方案与 AC；不自行补需求；不跑全量套件；不设计验证方法 |
+
+关键机制：
+
+- **AC 两段式**：计划给 `可观测结果 + → G#`，任务层补 `验证`（命令 / 具名用例 / 编号手工步骤）+ `基线三元组`（today → after → 不做的后果）+ `L 级范围`。
+- **验证方法门**：`create-tasks` 命中禁用词（全量通过 / lint 通过 / 覆盖率 X% / 正常工作）即不得建任务。
+- **Step 0.5 阻塞闸**：`execute-tasks` 在实现前把每条 AC 的验证方法在基线上跑一次；"永远绿 / 不可执行 / 引用不存在"→ 阻塞上报。
+- **交付闭环枚举归 review**：闭环表落在评审报告里，不再要求计划自带。
+- **不做旧格式兼容**：v3 起只服务新计划，历史计划需重新走 `create-plan`。
+
 ## 命令系统
 
 **核心文件**: `broca/commands/`
@@ -153,13 +174,13 @@ class HelpCommand(LocalCommand):
 | `/clear-all-context` | local | 清除会话中所有 Agent 的上下文；所有 Agent 的「上下文」计数置 0 |
 | `/clear-history` | local | 清除会话中所有 Agent 的消息历史；所有 Agent 的「上下文」计数置 0 |
 | `/remember [hint]` | local | 手动触发持久化记忆提取，可带关注点提示 |
-| `/plan` | prompt | 根据用户目标制定进化计划并形成文档，不执行 |
+| `/plan` | prompt | 用 `create-plan` 生成粗粒度计划文档（目标契约 + 风险与失效模式 + 阶段 + 粗任务 + 可观测 AC），不执行 |
 | `/init` | prompt | 初始化项目，扫描工作区并生成 `.agents/AGENTS.md` 概要 |
 | `/debug` | prompt | 系统性 Bug 修复 — 复现、隔离、理解、修复、验证 |
 | `/review-code` | prompt | 代码评审 — 检查 Bug、安全、代码异味、风格和最佳实践 |
-| `/review-plan` | prompt | 执行前评审计划文档的完整性、可行性、AC 质量与稳健性 |
+| `/review-plan` | prompt | 执行前评审计划 — M1 失效模式复算 + M2 交付闭环枚举 + 维度判定，产出三块交接清单 |
 | `/review-execution` | prompt | 评审计划执行质量，对比计划文件与实际执行结果 |
-| `/execute-plan` | prompt | 执行已制定的计划文件 |
+| `/execute-plan` | prompt | 按阶段循环执行计划：`create-tasks` 细化任务并补验证方法，`execute-tasks` 实现并交付证据 |
 | `/skill` | local | Skill 管理：`list` 列出所有 Skill / `view` 查看内容 / `archive` 归档 / `restore` 恢复 |
 | `/skill-create` | local | 基于当前会话创建一个新的 Skill（通过子 Agent 分析会话并生成 SKILL.md） |
 | `/skill-suggest` | local | 分析现有 Skill 并提出改进建议（输出到 `plans/`，不直接修改 Skill） |

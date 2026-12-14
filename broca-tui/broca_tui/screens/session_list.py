@@ -1,231 +1,31 @@
-"""
-SessionListScreen — Default home screen.
+"""会话列表屏（重构前 748 行，现按「弹窗 / 卡片渲染 / 列表状态」三片拆分）。
 
-Features:
-- Session cards with name, category tag, timestamps
-- Create/delete sessions
-- Search by keyword
-- Navigation by category (normal → Chat, agent-orchestration → Crew)
-- Ctrl+N create, Ctrl+F search
+注意：自 Task 1.3 起 ``broca tui`` 的默认落点是 **chat 页**，本屏不再是入口，
+但仍可从 chat 页通过 ``ctrl+s`` / header「☰ 会话列表」按钮 / 空态按钮进入。
 """
 
 from __future__ import annotations
 
-import os
-from datetime import datetime, timezone
-from typing import Any, Dict, Optional, cast
+from typing import Optional
 
+from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, ScrollableContainer, Vertical
-from textual import events
-from textual.screen import ModalScreen, Screen
+from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Label, Select, Static
+from textual.widgets import Button, Input, Label, Static
 
 from broca_tui.api.session import SessionAPI
-from broca_tui.select_utils import select_value_or_none
+from broca_tui.screens.session_list_card import SessionListCardMixin
+from broca_tui.screens.session_list_dialogs import CreateSessionDialog, DeleteConfirmDialog
 from broca_tui.stores.session_store import SessionStore
 
-# ============================================================================
-# Create Session Dialog
-# ============================================================================
 
-
-class CreateSessionDialog(ModalScreen):
-    """Modal dialog for creating a new session.
-
-    Supports:
-    - Optional session name
-    - Workspace defaulting to current working directory
-    - Session type selection (normal / agent-orchestration)
-    - Optional LLM provider and model selection
-    """
-
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self._api = SessionAPI()
-        self._selected_type = "normal"
-
-    def compose(self) -> ComposeResult:
-        """Create the dialog layout."""
-        with Vertical(classes="dialog"):
-            yield Label("创建新会话", classes="dialog-title")
-
-            yield Label("名称:", classes="dialog-label")
-            yield Input(
-                placeholder="会话名称（可选）", id="input-name", classes="dialog-input"
-            )
-
-            yield Label("Workspace:", classes="dialog-label")
-            yield Input(
-                placeholder="工作空间路径",
-                value=os.getcwd(),
-                id="input-workspace",
-                classes="dialog-input",
-            )
-
-            yield Label("类型:", classes="dialog-label")
-            with Horizontal(classes="dialog-type-row"):
-                yield Button(
-                    "📝 普通会话", id="btn-type-normal", classes="dialog-input selected"
-                )
-                yield Button(
-                    "🤖 Agent 编排", id="btn-type-orch", classes="dialog-input"
-                )
-
-            yield Label("LLM 配置（可选，不选则使用默认）", classes="dialog-label")
-            with Horizontal(classes="dialog-select-row"):
-                yield Select(
-                    [("加载中...", "")],
-                    id="input-provider",
-                    prompt="选择提供商...",
-                    classes="dialog-select",
-                )
-                yield Select(
-                    [],
-                    id="input-model",
-                    prompt="选择模型...",
-                    disabled=True,
-                    classes="dialog-select",
-                )
-
-            with Horizontal(classes="dialog-actions"):
-                yield Button("取消", id="btn-cancel", classes="cancel-btn")
-                yield Button("创建", id="btn-create", variant="primary")
-
-    async def on_mount(self) -> None:
-        """Fetch available LLM providers on mount."""
-        try:
-            providers = await self._api.get_llm_providers()
-            options: list[tuple[str, str | None]] = [("默认", "")]
-            for p in providers:
-                label = p.get("name", p["id"])
-                options.append((label, p["id"]))
-            provider_select = self.query_one("#input-provider", Select)
-            provider_select.set_options(options)
-        except Exception:
-            # If can't fetch providers, keep the prompt placeholder
-            self.notify("无法加载 LLM 提供商列表", severity="warning", timeout=3)
-
-    async def on_select_changed(self, event: Select.Changed) -> None:
-        """Handle Select changes — provider selection triggers model loading."""
-        if event.select.id == "input-provider":
-            # NoSelection 哨兵（Select.NULL）与空字符串（"默认"）都归一化为 None
-            provider: str | None = select_value_or_none(event.value)
-            await self._on_provider_selected(provider)
-
-    async def _on_provider_selected(self, provider: str | None) -> None:
-        """Fetch models when a provider is selected.
-
-        Args:
-            provider: The selected provider ID, or empty string for default.
-        """
-        model_select = self.query_one("#input-model", Select)
-
-        if not provider:
-            # "默认" selected — disable model select
-            model_select.disabled = True
-            model_select.set_options([])
-            return
-
-        # Fetch models for the selected provider
-        try:
-            model_select.disabled = True
-            model_select.set_options([("加载中...", "")])
-            models = await self._api.get_llm_models(provider)
-
-            options: list[tuple[str, str | None]] = [("默认", "")]
-            for m in models:
-                label = m.get("name", m["id"])
-                options.append((label, m["id"]))
-            model_select.set_options(options)
-            model_select.disabled = False
-        except Exception:
-            model_select.set_options([("无法加载模型", "")])
-            model_select.disabled = True
-            self.notify(
-                f"无法加载 {provider} 的模型列表", severity="warning", timeout=3
-            )
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle button presses."""
-        btn_id = event.button.id or ""
-        if btn_id == "btn-type-normal":
-            self._selected_type = "normal"
-            self.query_one("#btn-type-normal", Button).classes = "dialog-input selected"
-            self.query_one("#btn-type-orch", Button).classes = "dialog-input"
-        elif btn_id == "btn-type-orch":
-            self._selected_type = "agent-orchestration"
-            self.query_one("#btn-type-orch", Button).classes = "dialog-input selected"
-            self.query_one("#btn-type-normal", Button).classes = "dialog-input"
-        elif btn_id == "btn-create":
-            self._do_create()
-        elif btn_id == "btn-cancel":
-            self.dismiss({"action": "cancel"})
-
-    def _do_create(self) -> None:
-        """Collect form values and dismiss with result."""
-        name = self.query_one("#input-name", Input).value.strip()
-        workspace = self.query_one("#input-workspace", Input).value.strip()
-        provider_select = self.query_one("#input-provider", Select)
-        model_select = self.query_one("#input-model", Select)
-
-        # provider/model: NoSelection 哨兵（Select.NULL）与空字符串（"默认"）都视为 None。
-        # 注意 bool(Select.NULL) 是 True，不能用真值判断；也不要再写 Select.BLANK
-        # （Textual 8.0 起它解析到 Widget.BLANK = False，判断会永远失效）。
-        provider = select_value_or_none(provider_select.value)
-        model = select_value_or_none(model_select.value)
-
-        self.dismiss(
-            {
-                "action": "create",
-                "description": name or None,
-                "workspace": workspace or None,
-                "category": self._selected_type,
-                "provider": provider,
-                "model": model,
-            }
-        )
-
-
-# ============================================================================
-# Delete Confirm Dialog
-# ============================================================================
-
-
-class DeleteConfirmDialog(ModalScreen):
-    """Confirm dialog for deleting a session."""
-
-    def __init__(self, session_name: str, **kwargs):
-        super().__init__(**kwargs)
-        self._session_name = session_name
-
-    def compose(self) -> ComposeResult:
-        with Vertical(classes="dialog dialog-delete"):
-            yield Label("⚠️ 确认删除", classes="dialog-title")
-            yield Label(
-                "确定要删除该会话吗？此操作不可撤销。", classes="dialog-content"
-            )
-            with Horizontal(classes="dialog-actions dialog-actions-delete"):
-                yield Button("取消", id="btn-cancel", classes="cancel-btn")
-                yield Button("删除", id="btn-confirm", classes="delete-btn")
-
-    def on_button_pressed(self, event: Button.Pressed) -> None:
-        """Handle button presses — dismiss with action result."""
-        btn_id = event.button.id or ""
-        if btn_id == "btn-confirm":
-            self.dismiss({"action": "confirm"})
-        elif btn_id == "btn-cancel":
-            self.dismiss({"action": "cancel"})
-
-
-# ============================================================================
-# SessionListScreen
-# ============================================================================
-
-
-class SessionListScreen(Screen):
-    """Default home screen for session management."""
+class SessionListScreen(
+    SessionListCardMixin,
+    Screen,
+):
+    """会话管理与切换屏（不再是启动入口，见模块 docstring）。"""
 
     BINDINGS = [
         ("ctrl+n", "create_session", "新会话"),
@@ -382,134 +182,6 @@ class SessionListScreen(Screen):
         count_label = self.query_one("#session-count", Label)
         count_label.update(f"共 {self._store.total} 个会话")
 
-    def _create_session_card(self, session: Dict[str, Any]) -> Vertical:
-        """Create a session card with all child widgets.
-
-        Uses widget constructor with positional children arguments instead of
-        mount(), since mount() requires the parent to already be in the DOM.
-
-        Args:
-            session: Session dict
-
-        Returns:
-            Vertical container with card content
-        """
-        session_id = session.get("session_id", "")
-        description = session.get("description") or session_id[:16]
-        category = session.get("category", "normal")
-        created_at_raw = session.get("created_at", "") or ""
-        # 后端存储 UTC 时间，转为当地时间显示
-        try:
-            utc_dt = datetime.fromisoformat(created_at_raw.replace("Z", "+00:00"))
-            if utc_dt.tzinfo is None:
-                utc_dt = utc_dt.replace(tzinfo=timezone.utc)
-            local_dt = utc_dt.astimezone()  # 使用系统当地时间
-            created_at = local_dt.strftime("%Y-%m-%d %H:%M")
-        except (ValueError, AttributeError):
-            created_at = created_at_raw[:16]
-        workspace = session.get("workspace", "")
-
-        category_label = "" if category == "normal" else "📝 编排"
-        category_class = "category-normal" if category == "normal" else "category-orch"
-
-        # Runner status
-        runner_status = session.get("runner_status", "none") or "none"
-        # 需覆盖 RunnerStatus 枚举全部取值，否则未知状态会显示英文原值
-        status_map = {
-            "alive": "● 运行中",
-            "starting": "◐ 启动中",
-            "shutting_down": "◐ 停止中",
-            "error": "⚠ 进程异常",
-            "dead": "● 已停止",
-            "unknown": "○ 状态未知",
-            "none": "○ 未运行",
-        }
-        status_text = status_map.get(runner_status, "○ 状态未知")
-
-        # Build meta labels list
-        meta_labels = [
-            Label(f"ID: {session_id[:12]}...", classes="session-meta"),
-        ]
-        if workspace:
-            meta_labels.append(Label(f"📁 {workspace[:20]}...", classes="session-meta"))
-        meta_labels.append(Label(f"🕐 {created_at}", classes="session-meta"))
-
-        # Runner toggle button
-        is_alive = runner_status == "alive"
-        toggle_btn = Button(
-            "停止" if is_alive else "启动",
-            id=f"runner-{session_id}",
-            classes=f"runner-toggle-btn {'stop' if is_alive else 'start'}",
-        )
-
-        # Build card using constructor positional args (avoids mount() before DOM)
-        card = Vertical(
-            Horizontal(
-                Label(description[:40], classes="session-name"),
-                Label("✏️", classes="edit-hint"),
-                Static("", classes="header-spacer"),
-                Label(category_label, classes=f"session-category {category_class}"),
-                Label(status_text, classes=f"runner-status {runner_status}"),
-                classes="session-card-header",
-            ),
-            Horizontal(
-                *meta_labels,
-                toggle_btn,
-                Button(
-                    "删除", id=f"delete-{session_id}", classes="action-btn del-session-btn"
-                ),
-                classes="session-card-actions",
-            ),
-            classes="session-card",
-            id=f"session-{session_id}",
-        )
-        return card
-
-    def _find_session_id(self, widget: Widget) -> str | None:
-        """Walk up the widget tree to find the session card ID.
-
-        Args:
-            widget: The clicked widget
-
-        Returns:
-            Session ID or None
-        """
-        parent = widget.parent
-        while parent is not None:
-            if hasattr(parent, "id") and parent.id and parent.id.startswith("session-"):
-                return parent.id.replace("session-", "")
-            parent = parent.parent
-        return None
-
-    def _start_inline_edit(self, session_id: str) -> None:
-        """Replace session name label with an Input for inline editing.
-
-        Finds the session-name label in the session card automatically.
-
-        Args:
-            session_id: Session ID
-        """
-        session = self._store.get_session(session_id)
-        current_text = session.get("description", "") or session_id[:16]
-
-        # Find the session-name label in the card
-        card = self.query_one(f"#session-{session_id}", Vertical)
-        name_label = card.query_one(".session-name", Label)
-        edit_input = Input(
-            value=str(current_text),
-            id=f"edit-name-{session_id}",
-            classes="edit-name-input",
-        )
-        parent = name_label.parent
-        if parent is not None:
-            # 也移除编辑图标
-            for child in list(parent.children):
-                if child.has_class("edit-hint"):
-                    child.remove()
-            name_label.remove()
-            cast(Widget, parent).mount(edit_input, before=0)
-            self.set_timer(0.05, lambda: edit_input.focus())
-
     def on_key(self, event: events.Key) -> None:
         """Handle Escape key to cancel inline editing.
 
@@ -546,29 +218,6 @@ class SessionListScreen(Screen):
             session_id = input_id.replace("edit-name-", "")
             new_desc = event.value.strip()
             self.run_worker(self._save_description(session_id, new_desc, event.input))
-
-    async def _save_description(self, session_id: str, description: str, edit_input: Input) -> None:
-        """Save updated description via API and refresh the card.
-
-        Args:
-            session_id: Session ID
-            description: New description text
-            edit_input: The Input widget to replace back
-        """
-        session = self._store.get_session(session_id)
-        old_desc = session.get("description", "") or session_id[:16]
-        if description == old_desc:
-            await self._render_sessions()
-            return
-
-        try:
-            await self._api.update_session(session_id, description=description)
-            await self._store.refresh()
-            self.notify("描述已更新", severity="information", timeout=2)
-        except Exception as e:
-            self.notify(f"保存失败: {e}", severity="error", timeout=5, markup=False)
-        finally:
-            await self._render_sessions()
 
     def on_click(self, event: events.Click) -> None:
         """Handle session card click — click card to enter, skip buttons.
