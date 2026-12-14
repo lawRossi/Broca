@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 from textual.containers import Horizontal, Vertical
+from textual.widget import Widget
 from textual.widgets import Label, Static
 
 __all__ = ["info_block", "info_row", "stat_block"]
@@ -51,10 +52,28 @@ def info_row(
     return row
 
 
-def info_block(label: str, value: str = "未设置", value_id: str | None = None) -> Vertical:
-    """纵向块「标签在上、值在下」（长值不折行挤压布局）。"""
+def info_block(
+    label: str,
+    value: str = "未设置",
+    value_id: str | None = None,
+    action: Widget | None = None,
+) -> Vertical:
+    """纵向块「标签在上、值在下」（长值不折行挤压布局）。
+
+    Args:
+        label: 上行的标签文本。
+        value: 下行值的初始文本。
+        value_id: 值 Label 的 widget id（便于后续 ``query_one`` 更新）。
+        action: 可选的动作控件（如「复制」图标按钮），贴在标签行右端。
+            标签行是 ``.info-block-head`` 容器：标签吃剩余宽度（``1fr`` + 不折行），
+            动作按钮因此被顶到行尾；侧栏窄到放不下时先压缩标签的显示宽度，
+            也不会把按钮挤出容器（挤出去会被 Textual 直接裁掉）。
+    """
+    head: list[Widget] = [Label(label, classes="info-label")]
+    if action is not None:
+        head.append(action)
     return Vertical(
-        Label(label, classes="info-label"),
+        Horizontal(*head, classes="info-block-head"),
         Label(value, classes="info-value", id=value_id),
         classes="info-block",
     )

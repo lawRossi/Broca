@@ -582,6 +582,8 @@ App.-kbd-nav .abort-button:focus {
 
 .send-button {
     min-width: 8;
+    /* 左右内边距收 1 列：按钮从 10 列收到 8 列，和左侧麦克风的宽度对齐。 */
+    padding: 0 1;
     margin-left: 1;
 }
 
@@ -662,8 +664,39 @@ App.-kbd-nav .autocomplete > ListItem:focus {
 
 .info-block {
     height: auto;
-    padding: 0 1;
+    /* 左右都不再留额外的 1 格：标签因此与分区标题（Session Info / Runner Status）
+       同列，距面板边框 2 字符；行宽也全给标签行，最窄档位（120 列终端 → 24 列侧栏）
+       的 📋 复制按钮才不会溢出被裁掉。值的右内边距单独补在下面。 */
+    padding: 0;
     margin-bottom: 1;
+}
+
+/* 标签行：标签吃剩余宽度（`1fr`）且不折行，可选的动作按钮（📋 复制）因此被顶到
+   行尾。侧栏窄到放不下时先压缩标签的显示宽度 —— 宁可标签少显示几列，也不能让
+   按钮越出本行（Textual 按父容器裁剪，越界的按钮会整个"消失"）。 */
+.info-block-head {
+    height: 1;
+    width: 1fr;
+    align: left middle;
+}
+
+.info-block-head > .info-label {
+    width: 1fr;
+    text-wrap: nowrap;
+}
+
+/* 「复制」图标按钮：复用 .icon-button 的透明无边框观感，但要压到 1 行高、且不给
+   自己留内边距 —— 全局 Button 的 3 行高会把整块撑开，多留的 2 列会在最窄侧栏里
+   把按钮顶出面板边界（Textual 直接裁掉，按钮就"消失"了）。 */
+.info-copy-btn {
+    height: 1;
+    min-width: 2;
+    padding: 0;
+    margin: 0;
+}
+
+.info-copy-btn.copied {
+    color: $broca-msg-agent-text;
 }
 
 .info-label {
@@ -676,6 +709,13 @@ App.-kbd-nav .autocomplete > ListItem:focus {
     width: 1fr;
     padding: 0 0 0 1;
     text-align: right;
+}
+
+/* 纵向块里的值：左对齐并相对标签文本再缩进 2 字符（右对齐会让长 ID 飘到边框上，
+   反而看不出它属于哪个标签）。右内边距从块上挪到这里，值不贴边框。 */
+.info-block .info-value {
+    text-align: left;
+    padding: 0 1 0 3;
 }
 
 .runner-btns {

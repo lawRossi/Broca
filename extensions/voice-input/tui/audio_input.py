@@ -22,6 +22,7 @@ import asyncio
 import logging
 from typing import Any, Callable, Optional
 
+from rich.cells import cell_len
 from textual.app import ComposeResult
 from textual.containers import Horizontal
 from textual.message import Message
@@ -46,6 +47,13 @@ __all__ = ["MicButton", "MicText"]
 
 #: 上行队列上限（约 5 秒音频）：满了丢帧，不积压 —— 实时语音要的是「最新」。
 MAX_QUEUED_FRAMES = 50
+
+#: 识别文字气泡的最大宽度（列）：再长就换行，别横穿整屏。
+MAX_STATUS_WIDTH = 40
+#: 气泡最多几行（超过就截断，别顶到消息区里去）。
+MAX_STATUS_ROWS = 3
+#: 气泡左右内边距合计（TCSS 的 `padding: 0 1`）—— 算宽度 / 换行行数时要算进去。
+STATUS_PADDING_COLUMNS = 2
 
 
 class MicText(Message):
@@ -74,17 +82,37 @@ class MicButton(Horizontal):
         width: auto;
     }
     MicButton #voice-button {
+        /* 与「发送」同形同宽：min-width 8（图标只有 2 列，宽度由 min-width 定，
+           内边距沿用全局 `Button { padding: 0 2 }`）+ 默认按钮的实心底
+           + 上下 tall 边框（左右 0 列，只加高不加宽）。原先 `border: none` + 灰底
+           让它在 3 行高的输入行里像一块浮着的小色块，而不是一颗按钮。 */
         min-width: 8;
-        border: none;
         background: $broca-gray-100;
+        border-top: tall $broca-gray-300;
+        border-bottom: tall $broca-gray-200;
     }
     MicButton #voice-button.recording {
         color: $error;
     }
     MicButton #voice-status {
-        color: $broca-gray-600;
+        /* 识别文字**浮在**输入行上方：`overlay: screen` 让它脱离布局流（Textual 的
+           布局会按子组件宽度涨缩，气泡一带宽，输入框就被挤窄、发送按钮跟着左移 ——
+           也就是「把按钮挤走」）。水平位置没法用 CSS 绝对定位，只能由
+           `_float_status()` 按「右边界对齐麦克风右沿」算出 `offset`。
+           形态对齐状态药丸（`text-style: bold` + 同色系淡底，见 app.tcss）。 */
+        overlay: screen;
+        height: auto;
+        max-height: 3;
+        width: auto;
+        max-width: 40;
+        padding: 0 1;
+        text-wrap: wrap;
+        text-style: bold;
+        background: $broca-primary-500 12%;
+        color: $broca-primary-500;
     }
     MicButton #voice-status.error {
+        background: $error 12%;
         color: $error;
     }
     """
@@ -369,7 +397,11 @@ class MicButton(Horizontal):
         self._frames = None
 
     def _set_status(self) -> None:
-        """状态条：错误 > 录音中（partial 或「正在聆听」）> 隐藏。"""
+        """状态条：错误 > 录音中（partial 或「正在聆听」）> 隐藏。
+
+        文字浮在输入行上方（见 ``#voice-status`` 的注释），不占布局：识别文本变长
+        时输入框不会被挤窄、发送按钮也不会被推走。
+        """
         try:
             status = self.query_one("#voice-status", Label)
             button = self.query_one("#voice-button", Button)
@@ -378,14 +410,34 @@ class MicButton(Horizontal):
         button.set_class(self._recording, "recording")
         button.label = "⏹" if self._recording else "🎤"
         if self._error:
-            status.update(f"⚠️ {self._error}")
+            text = f"⚠️ {self._error}"
             status.set_class(True, "error")
             status.display = True
         elif self._recording:
-            status.update(self._partial or "正在聆听...")
+            text = self._partial or "正在聆听..."
             status.set_class(False, "error")
             status.display = True
         else:
-            status.update("")
+            text = ""
             status.set_class(False, "error")
             status.display = False
+        status.update(text)
+        self._float_status(status, text)
+
+    def _float_status(self, status: Label, text: str) -> None:
+        """把气泡顶到输入行上方、右边界对齐麦克风右沿。
+
+        Textual 没有绝对定位，``overlay`` 只解决「脱离布局 / 不被父容器裁掉」，
+        位置仍由布局算出：气泡的自然位置就在麦克风右沿，所以左移自身宽度即右对齐，
+        再上移自身高度即「浮在输入行上方」。
+
+        宽度/行数必须**自己按显示列数算**（CJK 占 2 列）—— 等布局刷新再读
+        ``outer_size`` 的话，这一帧已经画在旧位置上了。``offset`` 是 ``(x, y)``。
+        """
+        if not text:
+            status.styles.offset = (0, 0)
+            return
+        width = min(cell_len(text) + STATUS_PADDING_COLUMNS, MAX_STATUS_WIDTH)
+        per_line = MAX_STATUS_WIDTH - STATUS_PADDING_COLUMNS
+        rows = min(MAX_STATUS_ROWS, max(1, -(-cell_len(text) // per_line)))
+        status.styles.offset = (-width, -rows)

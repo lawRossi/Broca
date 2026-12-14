@@ -51,7 +51,7 @@ class AgentFilterMenu(OptionList):
     AgentFilterMenu {
         display: none;
         overlay: screen;
-        width: 24;
+        width: 30;
         height: auto;
         max-height: 14;
         padding: 0 1;

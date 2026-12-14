@@ -4,6 +4,7 @@ InfoSidebar Widget —— 右栏信息栏，分区顺序与 Web ``ChatInfoSideba
 从上到下（**顺序是契约**，由 ``tests/test_sidebars_alignment.py`` 锁定）：
 
 1. **Session Info** —— Session ID / Workspace / Agent Task 计数 / 后台 Job 计数
+   （Session ID 行尾有 📋 复制按钮：写系统剪贴板 + 按钮短暂变 ✓，对齐 Web 的复制反馈）
 2. **Runner Status** —— 状态 / PID / 运行时长 / CPU / 内存 + 刷新 + 启动·停止·重启
 3. **扩展 ``right`` 槽**（``#right-slot``）—— Phase 3 的插件落点，Phase 2 里是空占位
 
@@ -31,6 +32,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Label
 
 from broca_tui.api.session import SessionAPI
+from broca_tui.core.clipboard import copy_text
 from broca_tui.stores.chat_store import ChatStore
 from broca_tui.widgets.common.events import NavigateToJobs, NavigateToTasks
 from broca_tui.widgets.common.panels import info_block, info_row
@@ -60,6 +62,13 @@ class InfoSidebar(InfoRunnerMixin, Widget):
     runner_uptime = reactive("")
     runner_action_loading = reactive(False)
 
+    #: 「复制 Session ID」按钮的 widget id（也是测试的选择器）
+    COPY_SESSION_ID_BTN = "btn-copy-session-id"
+    #: 复制成功后按钮短暂变成 ✓（对齐 Web `ChatInfoSidebar` 的 1.2s 反馈）
+    COPIED_ICON = "✓"
+    COPY_ICON = "📋"
+    COPIED_FEEDBACK_SECONDS = 1.2
+
     def __init__(
         self,
         session_id: str = "",
@@ -85,7 +94,17 @@ class InfoSidebar(InfoRunnerMixin, Widget):
             # ===== Session Info — 标签在上，值在下 =====
             with Vertical(classes="info-section"):
                 yield Label("Session Info", classes="section-title")
-                yield info_block("Session ID:", "未设置", "info-session-id")
+                yield info_block(
+                    "Session ID:",
+                    "未设置",
+                    "info-session-id",
+                    action=Button(
+                        self.COPY_ICON,
+                        id=self.COPY_SESSION_ID_BTN,
+                        classes="icon-button info-copy-btn",
+                        tooltip="复制 Session ID",
+                    ),
+                )
                 yield info_block("Workspace:", "未设置", "info-workspace")
                 # 两行都**可点击**（对齐 Web `ChatInfoSidebar` 的两个 nav 按钮）：
                 # 点击整行进「任务管理」/「定时任务管理」，并带上当前会话筛选。
@@ -163,6 +182,46 @@ class InfoSidebar(InfoRunnerMixin, Widget):
                 return
             current = current.parent
 
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        """「复制 Session ID」按钮 → 写系统剪贴板 + ✓ 反馈；其余交给 Runner 分区。"""
+        if event.button.id == self.COPY_SESSION_ID_BTN:
+            self.copy_session_id()
+            return
+        super().on_button_pressed(event)
+
+    def copy_session_id(self) -> str:
+        """把当前 Session ID（**完整、未截断**）复制到剪贴板。
+
+        Returns:
+            被复制的文本；没有会话时是空串（不打扰剪贴板，只提示一句）。
+        """
+        session_id = self._session_id
+        if not session_id:
+            self.notify("当前没有可复制的 Session ID", severity="warning", timeout=2)
+            return ""
+
+        copy_text(self.app, session_id)
+        self._flash_copied_icon()
+        self.notify("已复制 Session ID", timeout=2)
+        return session_id
+
+    def _flash_copied_icon(self) -> None:
+        """按钮短暂显示 ✓（对齐 Web `ChatInfoSidebar` 的 1.2s 反馈）。"""
+        try:
+            button = self.query_one(f"#{self.COPY_SESSION_ID_BTN}", Button)
+        except Exception:
+            return  # 还没挂载：不为了图标反馈把复制主流程弄崩
+        button.label = self.COPIED_ICON
+        button.add_class("copied")
+        self.set_timer(self.COPIED_FEEDBACK_SECONDS, lambda: self._restore_copy_icon(button))
+
+    def _restore_copy_icon(self, button: Button) -> None:
+        """把 ✓ 还原成 📋（按钮已卸载则什么都不做）。"""
+        if not button.is_mounted:
+            return
+        button.label = self.COPY_ICON
+        button.remove_class("copied")
+
     def on_mount(self) -> None:
         """Start polling after mount and expose the extension ``right`` slot."""
         # 扩展激活早于界面渲染，所以挂载点由界面主动上报（宿主会把已登记的贡献补挂上）
@@ -183,17 +242,13 @@ class InfoSidebar(InfoRunnerMixin, Widget):
         """
         self._session_id = session_id
         session_label = self.query_one("#info-session-id", Label)
-        session_label.update(
-            session_id[:20] + "..."
-            if session_id and len(session_id) > 20
-            else (session_id or "未设置")
-        )
+        session_label.update(session_id or "未设置")
         session_label.tooltip = session_id if session_id else "未设置"
 
         workspace_label = self.query_one("#info-workspace", Label)
         workspace_label.update(
-            workspace[:20] + "..."
-            if workspace and len(workspace) > 20
+            workspace[:28] + "..."
+            if workspace and len(workspace) > 28
             else (workspace or "未设置")
         )
         workspace_label.tooltip = workspace if workspace else "未设置"
