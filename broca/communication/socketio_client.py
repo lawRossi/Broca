@@ -588,14 +588,24 @@ class SocketIOClient(Communicator):
         receiver_id: Optional[str] = None,
         room: Optional[str] = None,
         callback: Optional[Callable] = None,
+        files: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        """Send user message"""
+        """Send user message.
+
+        Args:
+            files: 附件列表（每个元素是 ``{name, url, path, size, type,
+                storage_key?, local_path?, sha256?}``）。引擎的
+                ``_setup_turn`` 只认 ``Message.data["files"]``，多模态图片
+                就是靠它变成 ``image_url`` part 的；TUI / VS Code / Web 三端
+                走同一条字段，别再各发明一套。
+        """
         message = MessageProtocol.create_user_message(
             content=content,
             sender_id=self.client_id,
             receiver_id=receiver_id,
             room=room,
             subscription=subscription,
+            data={"files": list(files)} if files else {},
         )
         return await self.send_message(message, callback)
 
@@ -605,6 +615,7 @@ class SocketIOClient(Communicator):
         subscription: Optional[str] = None,
         receiver_id: Optional[str] = None,
         room: Optional[str] = None,
+        files: Optional[List[Dict[str, Any]]] = None,
     ) -> dict:
         """Send a user message and return the server's routing ACK.
 
@@ -620,6 +631,7 @@ class SocketIOClient(Communicator):
             receiver_id=receiver_id,
             room=room,
             subscription=subscription,
+            data={"files": list(files)} if files else {},
         )
         return await self._send_message_with_ack(message)
 

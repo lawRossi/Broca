@@ -129,6 +129,36 @@ class TestParseMessageRef:
         result = client.parse_message("openai", "gpt-4o", msg)
         assert _image_url(result) == "https://cdn/a.png"
 
+    def test_local_ref_from_upload_payload_any_platform(self):
+        """客户端（Web / VS Code / **TUI**）上传后交出来的那一份 ``files`` 形状。
+
+        ``POST /api/files/upload`` 的响应被原样塞进消息 ``data.files``：既有后端
+        的 ``local_path`` / ``sha256``，也带一个只用于展示的 ``url``。这里钉住
+        「有 local_path 就必须走 local ref」——TUI 的粘贴/``!`` 上传全靠这一步，
+        一旦退化成普通 url，模型收到的就只是一串本地路径文本，看不到图片。
+        """
+        client = _make_client()
+        msg = _make_message(
+            [
+                {
+                    "name": "pasted-1700000000000.png",
+                    "url": "/api/files/raw?path=/uploads/20260101/pasted_abc.png",
+                    "path": "/uploads/20260101/pasted_abc.png",
+                    "local_path": "/uploads/20260101/pasted_abc.png",
+                    "type": "image/png",
+                    "size": 1234,
+                    "sha256": "abc",
+                }
+            ]
+        )
+        result = client.parse_message("openai", "gpt-4o", msg)
+        meta = decode_media_ref(_image_url(result))
+        assert meta["kind"] == "local"
+        assert meta["path"] == "/uploads/20260101/pasted_abc.png"
+        assert meta["mime"] == "image/png"
+        assert meta["sha256"] == "abc"
+        assert meta["url"].startswith("/api/files/raw")
+
     def test_no_base64_in_output(self):
         client = _make_client()
         msg = _make_message(
