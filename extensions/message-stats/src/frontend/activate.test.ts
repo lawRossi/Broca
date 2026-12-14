@@ -135,12 +135,12 @@ describe('message-stats extension activation', () => {
     wrapper.unmount()
   })
 
-  it('manifest is a valid builtin manifest for both hosts on the current api version', () => {
+  it('manifest is a valid builtin manifest for every declared host on the current api version', () => {
     const parsed = parseExtensionManifest(manifest)
     expect(parsed.apiVersion).toBe(EXTENSION_API_VERSION)
     expect(parsed.id).toBe('message-stats')
     expect(parsed.loading).toBe('builtin')
-    expect(parsed.hosts).toEqual(['web', 'vscode'])
+    expect(parsed.hosts).toEqual(['web', 'vscode', 'tui'])
     // 卡片与它的取数端点同属本扩展：`backend.entry` 存在（设置页 has_backend 由此为 true），
     // `prefix` 是 `/session` —— 少了它最终 URL 会变成 `/api/{session_id}/stats`，三端全 404。
     expect(parsed.backend).toEqual({ entry: 'backend/extension.py', prefix: '/session' })

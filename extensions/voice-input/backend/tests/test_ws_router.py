@@ -184,6 +184,6 @@ def test_load_voice_ext_smoke():
     entry = load_voice_ext()
 
     assert entry.manifest.id == "voice-input"
-    assert entry.manifest.hosts == ("web", "vscode")
+    assert entry.manifest.hosts == ("web", "vscode", "tui")
     assert isinstance(entry.router, APIRouter)
     assert isinstance(entry.ws_router, APIRouter)

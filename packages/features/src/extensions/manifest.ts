@@ -21,7 +21,7 @@ import {
 /** `id` must equal the extension directory name, hence lowercase ascii + dashes only. */
 const ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/
-const HOST_KINDS: readonly ExtensionHostKind[] = ['web', 'vscode']
+const HOST_KINDS: readonly ExtensionHostKind[] = ['web', 'vscode', 'tui']
 const CAPABILITY_SET: ReadonlySet<string> = new Set<string>(CAPABILITIES)
 const HOST_KIND_SET: ReadonlySet<string> = new Set<string>(HOST_KINDS)
 /** `https://`, `file://`, `data:` … anything with a scheme is rejected. */

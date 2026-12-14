@@ -2,13 +2,16 @@
 logging_config 模块单元测试
 """
 
+import io
 import logging
 import os
+import sys
 import threading
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from loguru import logger as _loguru_logger
 
 from broca.logging_config import (
     LoggingConfig,
@@ -18,6 +21,7 @@ from broca.logging_config import (
     get_logger,
     get_runner_log_backup_days,
     init_logging,
+    set_console_output,
 )
 
 
@@ -194,8 +198,6 @@ class TestThreadSafety:
 
     def test_concurrent_init(self, monkeypatch, tmp_path):
         """10 个线程并发调用 init_logging，验证无异常且仅初始化一次"""
-        monkeypatch.delenv("BROCA_RUNNER_CHILD", raising=False)
-        LoggingConfig._initialized = False
         log_file = str(tmp_path / "thread_test.log")
 
         results = []
@@ -235,8 +237,6 @@ class TestDiagnoseFlag:
 
         通过 mock _loguru_logger.add() 捕获传入的 diagnose 参数值。
         """
-        monkeypatch.delenv("BROCA_RUNNER_CHILD", raising=False)
-        LoggingConfig._initialized = False
 
         from unittest.mock import MagicMock, patch as mock_patch
 
@@ -258,8 +258,6 @@ class TestDiagnoseFlag:
 
     def test_diagnose_enabled_at_debug(self, monkeypatch, tmp_path):
         """DEBUG 级别时所有 loguru handler 的 diagnose 为 True。"""
-        monkeypatch.delenv("BROCA_RUNNER_CHILD", raising=False)
-        LoggingConfig._initialized = False
 
         from unittest.mock import MagicMock, patch as mock_patch
 
@@ -392,8 +390,6 @@ class TestLogFormattingRegression:
 
     def test_fstring_interpolation_main_process(self, monkeypatch, tmp_path, caplog):
         """主进程模式（loguru）：f-string 日志正确格式化输出。"""
-        monkeypatch.delenv("BROCA_RUNNER_CHILD", raising=False)
-        LoggingConfig._initialized = False
         init_logging(log_file=str(tmp_path / "agent.log"), log_level="DEBUG")
 
         from loguru import logger as _loguru
@@ -462,3 +458,128 @@ class TestLogFormattingRegression:
         assert not offenders, (
             "发现 stdlib %s 风格日志调用（loguru 不支持）:\n" + "\n".join(offenders)
         )
+
+
+# ---------------------------------------------------------------------------
+# 终端（stderr）输出开关
+# ---------------------------------------------------------------------------
+
+
+class TestConsoleOutputToggle:
+    """回归测试：TUI 接管终端时必须能关掉 stderr 日志。
+
+    原 bug：loguru 的 stderr sink 直接写终端，Textual 用 raw mode 接管整个
+    终端后，日志就地打印在界面上（用户看到 ``08:29:07 | ERROR | ... Unclosed
+    client session`` 糊在聊天页中间，还打乱重绘）。
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_state(self, monkeypatch):
+        """每个用例都从「未初始化 + 终端输出开」开始，结束后还回同一个状态。
+
+        ``LoggingConfig`` 的 ``_initialized`` / ``_console_enabled`` 是**进程级**
+        单例状态，本类会反复改它；不还原会让后续测试文件（比如连跑
+        ``broca-tui/tests``）看到「终端输出已被关掉」的假象。
+        """
+        monkeypatch.delenv("BROCA_RUNNER_CHILD", raising=False)
+        LoggingConfig._initialized = False
+        LoggingConfig._console_enabled = True
+        LoggingConfig._stderr_sink_id = None
+
+        yield
+
+        LoggingConfig._initialized = False
+        LoggingConfig._console_enabled = True
+        LoggingConfig._stderr_sink_id = None
+
+    def test_console_sink_present_by_default(self, monkeypatch, tmp_path):
+        """默认（console=True）日志会写到 sys.stderr。"""
+        fake_stderr = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", fake_stderr)
+
+        init_logging(log_file=str(tmp_path / "agent.log"), log_level="INFO")
+        get_logger("test.console").info("hello-console")
+        LoggingConfig._initialized = False
+
+        assert "hello-console" in fake_stderr.getvalue()
+        assert LoggingConfig.console_enabled() is True
+
+    def test_set_console_output_false_stops_stderr(self, monkeypatch, tmp_path):
+        """关掉终端输出后，日志不再写 stderr（但仍落文件）。"""
+        fake_stderr = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", fake_stderr)
+        log_file = tmp_path / "agent.log"
+
+        init_logging(log_file=str(log_file), log_level="INFO")
+        assert set_console_output(False) is True
+        assert LoggingConfig.console_enabled() is False
+
+        get_logger("test.console").info("after-mute")
+        _loguru_logger.complete()  # 等文件 sink 落盘
+        LoggingConfig._initialized = False
+
+        assert "after-mute" not in fake_stderr.getvalue()
+        assert "after-mute" in log_file.read_text()
+
+    def test_set_console_output_true_restores_stderr(self, monkeypatch, tmp_path):
+        """重新打开终端输出后，日志回到 sys.stderr。"""
+        monkeypatch.setattr(sys, "stderr", io.StringIO())
+
+        init_logging(log_file=str(tmp_path / "agent.log"), log_level="INFO")
+        set_console_output(False)
+
+        fake_stderr = io.StringIO()
+        monkeypatch.setattr(sys, "stderr", fake_stderr)
+        assert set_console_output(True) is True
+
+        get_logger("test.console").info("back-on-console")
+        LoggingConfig._initialized = False
+
+        assert "back-on-console" in fake_stderr.getvalue()
+
+    def test_set_console_output_is_idempotent(self, monkeypatch, tmp_path):
+        """重复调用不重复挂 sink，返回 False 表示状态未变。"""
+        monkeypatch.setattr(sys, "stderr", io.StringIO())
+
+        init_logging(log_file=str(tmp_path / "agent.log"), log_level="INFO")
+
+        assert set_console_output(False) is True
+        assert set_console_output(False) is False
+        assert set_console_output(True) is True
+        assert set_console_output(True) is False
+        LoggingConfig._initialized = False
+
+    def test_uninitialized_disable_never_enables_console(self, monkeypatch, tmp_path):
+        """未初始化时 set_console_output(False) 不应「先开再关」多挂一个 sink。
+
+        用 mock 拦截 loguru.add：目标状态是关，就不该出现 stderr（colorize=True）那次 add。
+        """
+        monkeypatch.setattr(sys, "stderr", io.StringIO())
+
+        from unittest.mock import MagicMock, patch as mock_patch
+
+        with mock_patch("broca.logging_config._loguru_logger") as mock_logger:
+            mock_logger.remove = MagicMock()
+            mock_logger.bind = MagicMock(return_value=mock_logger)
+
+            set_console_output(False)
+
+            assert mock_logger.add.call_count == 1, "关终端输出时只应挂文件 sink"
+            kwargs = mock_logger.add.call_args[1]
+            assert kwargs.get("colorize") is not True
+        LoggingConfig._initialized = False
+
+    def test_child_mode_disable_keeps_file_handler(self, monkeypatch, tmp_path):
+        """子进程（stdlib）关终端输出时，TimedRotatingFileHandler 必须保留。"""
+        monkeypatch.setenv("BROCA_RUNNER_CHILD", "1")
+        LoggingConfig._initialized = False
+        monkeypatch.setattr(sys, "stderr", io.StringIO())
+
+        init_logging(log_file=str(tmp_path / "runner.log"), log_level="INFO")
+        assert set_console_output(False) is True
+
+        root = logging.getLogger()
+        handler_types = [type(h).__name__ for h in root.handlers]
+        assert "TimedRotatingFileHandler" in handler_types
+        assert "_StderrHandler" not in handler_types
+        LoggingConfig._initialized = False

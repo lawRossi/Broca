@@ -22,8 +22,13 @@ export const EXTENSION_API_VERSION = 1
 /** Host-agnostic notification sink handed to an extension (`platform.feedback` on Web / VS Code). */
 export type ExtensionNotify = (type: 'info' | 'warn' | 'error' | 'success', message: string) => void
 
-/** Which host is activating the extension. */
-export type ExtensionHostKind = 'web' | 'vscode'
+/**
+ * Which host is activating the extension: Web, the VS Code webview, or the TUI
+ * (`broca-tui`). Purely a manifest declaration axis — it is not the same type as
+ * `Platform` from `@broca/protocol` (transport/port bindings), which TUI does not
+ * consume and must not be extended for TUI's sake.
+ */
+export type ExtensionHostKind = 'web' | 'vscode' | 'tui'
 
 /** Backend half of an extension: a module exporting `router` / `startup` / `shutdown`. */
 export interface ExtensionBackendContribution {

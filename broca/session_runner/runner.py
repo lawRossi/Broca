@@ -68,16 +68,69 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+#: 两次 CPU 采样的最小间隔（秒）。psutil 对 ``cpu_percent(interval=None)`` 的建议值，
+#: 间隔过短时 delta 会小到 0（甚至触发内部的 ZeroDivisionError 分支）。
+_MIN_CPU_SAMPLE_INTERVAL = 0.1
+
+#: 复用同一个 psutil.Process 实例 —— **不要**每次采集都新建。
+#: ``cpu_percent(interval=None)`` 是非阻塞的「自上回调用以来的占用」，
+#: 基线（``_last_proc_cpu_times``）保存在 **Process 实例** 上；每回新建实例
+#: 都会命中「首次调用」分支直接返回 0.0，结果是 CPU 永远显示 0%。
+_cpu_probe: Optional[Any] = None
+_cpu_probe_pid: Optional[int] = None
+_cpu_last_sample_ts: float = 0.0
+_cpu_last_value: float = 0.0
+
+
+def _get_cpu_probe(psutil_mod: Any) -> Any:
+    """取当前进程的 CPU 采样器（fork 后按 pid 重建，避免继承父进程的基线）。"""
+    global _cpu_probe, _cpu_probe_pid, _cpu_last_sample_ts, _cpu_last_value
+
+    pid = os.getpid()
+    if _cpu_probe is None or _cpu_probe_pid != pid:
+        probe = psutil_mod.Process(pid)
+        # 建立基线：首次调用必然返回 0.0，丢弃它，让下一次起才有真实值
+        probe.cpu_percent(interval=None)
+        _cpu_probe = probe
+        _cpu_probe_pid = pid
+        # 把「刚采过样」这个事实记下来：紧接着的这次采集会命中最小间隔而跳过，
+        # 于是第一个读数如实是 0（没有可参照的基线），而不是把 import/启动
+        # 阶段的一次性开销算成 90%+ 的假尖峰。
+        _cpu_last_sample_ts = time.monotonic()
+        _cpu_last_value = 0.0
+    return _cpu_probe
+
+
+def _sample_cpu_percent(psutil_mod: Any) -> float:
+    """非阻塞采集当前进程 CPU 占用（top 口径：满载单核 = 100%）。
+
+    心跳循环与 ``CMD_STATUS`` 查询都会调本函数，两次采样可能只隔几毫秒；
+    这种情况下 psutil 会因 delta≈0 返回 0.0，直接复用上一次结果，
+    否则「心跳把区间切碎」会让前端的 CPU 又变成一串 0。
+    """
+    global _cpu_last_sample_ts, _cpu_last_value
+
+    now = time.monotonic()
+    if _cpu_last_sample_ts and now - _cpu_last_sample_ts < _MIN_CPU_SAMPLE_INTERVAL:
+        return _cpu_last_value
+
+    probe = _get_cpu_probe(psutil_mod)
+    value = probe.cpu_percent(interval=None)
+    _cpu_last_sample_ts = now
+    _cpu_last_value = value
+    return value
+
+
 def collect_resource_usage() -> Dict[str, Any]:
     """采集当前进程的资源使用情况"""
     try:
         import psutil
 
-        proc = psutil.Process()
+        proc = _get_cpu_probe(psutil)
         mem = proc.memory_info()
         # interval=None 表示非阻塞：返回自上次调用以来的平均 CPU 占用。
         # 不要用 interval=0.1（会同步 sleep 100ms，卡住心跳所在的事件循环）
-        cpu_percent = proc.cpu_percent(interval=None)
+        cpu_percent = _sample_cpu_percent(psutil)
         create_time = proc.create_time()
         uptime = time.time() - create_time
 

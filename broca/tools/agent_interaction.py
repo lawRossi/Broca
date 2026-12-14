@@ -41,6 +41,7 @@ class AskUser(Tool):
         return (
             "Use this tool to ask the user a question. Always use this tool to clearify user's intent, "
             "collect user's feedback, provide proposals or suggestions(put your most recommended option first and mark it as recommended)."
+            "Ask one question at a time rather than put many questions in one tool call."
         )
 
     @property

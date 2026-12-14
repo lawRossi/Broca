@@ -75,6 +75,12 @@ describe('parseExtensionManifest — accepted manifests', () => {
     expect(manifest.hosts).toEqual(['vscode'])
     expect(manifest.backend).toEqual({ entry: 'backend/extension.py' })
   })
+
+  it('accepts the tui host alongside web and on its own', () => {
+    // `tui` is a host axis of its own (broca-tui), declared per extension manifest.
+    expect(parseExtensionManifest(withPatch({ hosts: ['web', 'tui'] })).hosts).toEqual(['web', 'tui'])
+    expect(parseExtensionManifest(withPatch({ hosts: ['tui'] })).hosts).toEqual(['tui'])
+  })
 })
 
 describe('parseExtensionManifest — rejected manifests', () => {
@@ -152,8 +158,10 @@ describe('parseExtensionManifest — rejected manifests', () => {
     expect(errorOf(withPatch({ requires: [42] }))).toContain('manifest.requires[0]')
   })
 
-  it('rejects host kinds outside web|vscode', () => {
-    expect(errorOf(withPatch({ hosts: ['web', 'cli'] }))).toContain('manifest.hosts[1]')
+  it('rejects host kinds outside web|vscode|tui', () => {
+    // The error still names `manifest.hosts`; only the axis itself grew.
+    expect(errorOf(withPatch({ hosts: ['web', 'ios'] }))).toContain('manifest.hosts[1]')
+    expect(errorOf(withPatch({ hosts: ['web', 'ios'] }))).toContain('manifest.hosts')
     expect(errorOf(withPatch({ hosts: 'web' }))).toContain('manifest.hosts')
   })
 
