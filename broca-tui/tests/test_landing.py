@@ -17,7 +17,11 @@ from unittest.mock import patch
 import pytest
 
 from broca_tui.app import BrocaTUIApp
-from broca_tui.config import get_preferences
+from broca_tui.config import (
+    current_workspace,
+    get_last_session_id,
+    remember_last_session,
+)
 from broca_tui.core.landing import (
     LANDING_CREATE,
     LANDING_OPEN,
@@ -26,14 +30,22 @@ from broca_tui.core.landing import (
     SOURCE_EMPTY,
     SOURCE_FIRST,
     SOURCE_LAST,
+    SOURCE_WORKSPACE_EMPTY,
+    SOURCE_WORKSPACE_FIRST,
     Landing,
     decide_landing,
     extract_session_ids,
+    extract_sessions,
 )
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.screens.session_list import SessionListScreen
 
 pytestmark = pytest.mark.asyncio
+
+
+def _last_session() -> str | None:
+    """本项目（cwd）记录的「上次会话」——偏好按项目分键，见 ``Preferences``。"""
+    return get_last_session_id(current_workspace())
 
 
 async def _wait_for(pilot, predicate, attempts: int = 60) -> bool:
@@ -168,21 +180,19 @@ async def test_bare_launch_opens_chat_with_first_session(offline_backend):
             f"落点会话异常: {chat._chat_store.session_id!r}"
         )
         # 进入会话即记录「上次会话」（下次裸启动回到这里）
-        assert get_preferences().last_session_id == "sess-alpha"
+        assert _last_session() == "sess-alpha"
 
 
 async def test_cli_session_opens_directly(offline_backend):
     """``--session <已存在 id>`` → 直达该会话（覆盖「上次会话」记录）。"""
-    from broca_tui.config import update_preferences
-
-    update_preferences(last_session_id="sess-alpha")
+    remember_last_session("sess-alpha", current_workspace())
     app = BrocaTUIApp(session_id="sess-beta")
     async with app.run_test(size=(140, 45)) as pilot:
         chat = await _wait_screen(pilot, ChatScreen)
         assert await _wait_for(pilot, lambda: chat._chat_store.session_id == "sess-beta"), (
             f"--session 未直达: {chat._chat_store.session_id!r}"
         )
-        assert get_preferences().last_session_id == "sess-beta"
+        assert _last_session() == "sess-beta"
 
 
 async def test_deleted_session_falls_to_empty_state(offline_backend):
@@ -263,7 +273,7 @@ async def test_chat_navigates_to_session_list_and_switches_session(offline_backe
         assert await _wait_for(
             pilot, lambda: new_chat._chat_store.session_id == "sess-beta"
         ), f"没有切到另一个会话: {new_chat._chat_store.session_id!r}"
-        assert get_preferences().last_session_id == "sess-beta"
+        assert _last_session() == "sess-beta"
 
         # 再回列表：栈深度不增长（不会每次多叠一层）
         new_chat.action_go_to_sessions()
@@ -296,7 +306,8 @@ async def test_empty_state_refresh_keeps_page_without_crashing(offline_backend):
     async def _no_sessions(self):
         return []
 
-    with patch.object(BrocaTUIApp, "_load_available_session_ids", new=_no_sessions):
+    # 拦截「取会话行」这一处缝（落地决策的唯一数据源）
+    with patch.object(BrocaTUIApp, "_load_landing_sessions", new=_no_sessions):
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
             await _empty_state_screen(pilot, app)
@@ -315,16 +326,23 @@ async def test_empty_state_refresh_keeps_page_without_crashing(offline_backend):
 
 async def test_empty_state_refresh_opens_session_created_elsewhere(offline_backend):
     """空态页点 🔄：若后端此时已有会话（用户在别处刚建好），应该直接进那个会话。"""
-    available: list[str] = []
+    available: list[dict] = []
 
-    async def _ids(self):
+    async def _rows(self):
         return list(available)
 
-    with patch.object(BrocaTUIApp, "_load_available_session_ids", new=_ids):
+    with patch.object(BrocaTUIApp, "_load_landing_sessions", new=_rows):
         app = BrocaTUIApp()
         async with app.run_test(size=(140, 45)) as pilot:
             empty = await _empty_state_screen(pilot, app)
-            available.append("sess-alpha")  # 别处刚建好一个会话
+            # 别处刚建好一个会话（workspace = 当前项目，才在落点范围内）
+            available.append(
+                {
+                    "session_id": "sess-alpha",
+                    "workspace": current_workspace(),
+                    "category": "normal",
+                }
+            )
 
             await pilot.click("#btn-refresh")
 

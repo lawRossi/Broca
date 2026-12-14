@@ -6,14 +6,14 @@
 
 from __future__ import annotations
 
-import os
-
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select
 
 from broca_tui.api.session import SessionAPI
+from broca_tui.config import current_workspace
+from broca_tui.core.llm_selection import only_model_id
 from broca_tui.widgets.common.select_utils import select_value_or_none
 
 
@@ -43,9 +43,10 @@ class CreateSessionDialog(ModalScreen):
             )
 
             yield Label("Workspace:", classes="dialog-label")
+            # 默认 = 当前项目（启动目录），与默认落点/「只看当前项目」同一口径
             yield Input(
                 placeholder="工作空间路径",
-                value=os.getcwd(),
+                value=current_workspace(),
                 id="input-workspace",
                 classes="dialog-input",
             )
@@ -126,6 +127,11 @@ class CreateSessionDialog(ModalScreen):
                 options.append((label, m["id"]))
             model_select.set_options(options)
             model_select.disabled = False
+            # 只有一个模型 → 直接回填（对齐 Web/VS Code 的 ``loadModels``）：
+            # 用户不用在「默认」之外再点一次那个唯一项。
+            only = only_model_id(models)
+            if only:
+                model_select.value = only
         except Exception:
             model_select.set_options([("无法加载模型", "")])
             model_select.disabled = True

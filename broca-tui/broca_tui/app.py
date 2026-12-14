@@ -16,15 +16,10 @@ from textual.events import AppBlur, AppFocus, Event
 from textual.reactive import reactive
 
 from broca_tui.api.client import APIClient
-from broca_tui.api.session import SessionAPI
-from broca_tui.config import (
-    get_config,
-    get_extension_cache_path,
-    get_preferences,
-    update_preferences,
-)
-from broca_tui.core.landing import Landing, decide_landing, extract_session_ids
+from broca_tui.config import get_config, get_extension_cache_path
+from broca_tui.core.landing import Landing
 from broca_tui.core.terminal_logs import terminal_output_guard
+from broca_tui.landing_resolver import LandingResolverMixin
 from broca_tui.plugins import TuiExtensionHost
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.screens.crew_executions import CrewExecutionsScreen
@@ -43,8 +38,12 @@ warnings.filterwarnings(
 )
 
 
-class BrocaTUIApp(App):
-    """Main Broca TUI application."""
+class BrocaTUIApp(LandingResolverMixin, App):
+    """Main Broca TUI application.
+
+    落地决策的取数/探测在 :class:`~broca_tui.landing_resolver.LandingResolverMixin`
+    （``_decide_landing`` / ``_load_landing_sessions`` …），本类只管生命周期与导航。
+    """
 
     TITLE = "Broca"
     SUB_TITLE = "Agent Framework Terminal UI"
@@ -173,53 +172,10 @@ class BrocaTUIApp(App):
         except Exception:
             pass
 
-    async def _load_available_session_ids(self) -> list[str] | None:
-        """取「当前可用会话 id」列表；取不到时返回 ``None``（表示**未知**）。
-
-        注意与「空列表」的区别：``[]`` 表示后端明确说没有会话，
-        ``None`` 表示本次没查到（网络/服务异常），此时不应做二次猜测。
-        """
-        api = SessionAPI()
-        try:
-            payload = await api.list_sessions(skip=0, limit=50)
-        except Exception:
-            return None
-        finally:
-            try:
-                await api.close()
-            except Exception:
-                pass
-        return extract_session_ids(payload)
-
-    async def _decide_landing(self, *, requested: Optional[str]) -> tuple[Landing, bool]:
-        """跑一次落地决策（启动与「空态刷新」共用这一处）。
-
-        Args:
-            requested: ``--session`` 指定的 id；空态刷新时传 ``None``（不做二次猜测）。
-
-        Returns:
-            ``(landing, fetched)``。``fetched=False`` 表示这次**没拿到**会话列表
-            （网络/服务异常），调用方不该把「查不到」当成「没有会话」提示用户。
-        """
-        available = await self._load_available_session_ids()
-        landing = decide_landing(
-            requested=requested,
-            last_session_id=get_preferences().last_session_id,
-            available_session_ids=available,
-        )
-        if landing.clear_last_session:
-            # 记录指向的会话已经被删除 → 清掉，避免下次再探测一遍
-            try:
-                update_preferences(last_session_id=None)
-            except Exception:
-                # 偏好写盘失败不影响落点决策
-                pass
-        return landing, available is not None
-
     async def _resolve_landing(self) -> None:
-        """三态落地：``--session`` 直达 → 上次会话 → 第一个会话 → 空态。
+        """三态落地：``--session`` 直达 → 上次会话 → **本项目**第一个会话 → 空态。
 
-        语义与 Web ``stores/sessionLanding.ts`` 等价（本地记录在 ``tui.json``）。
+        语义对齐 VS Code 宿主 ``sessionLanding.ts``（本地记录在 ``tui.json``，按项目分键）。
         """
         landing, _ = await self._decide_landing(requested=self._session_id)
         if landing.should_open:

@@ -1178,6 +1178,29 @@ App.-kbd-nav .refresh-btn-header:focus {
     border: solid $broca-primary-500;
 }
 
+/* 「只看当前项目」筛选行：开关 + 范围提示（对齐 VS Code 抽屉的 workspace 开关） */
+.session-filter-row {
+    height: auto;
+    min-height: 1;
+    margin: 0 2;
+    align: left middle;
+}
+
+.session-workspace-filter {
+    height: 1;
+    padding: 0 1 0 0;
+    border: none;
+    background: transparent;
+    color: $broca-gray-700;
+}
+
+.session-scope-label {
+    color: $broca-gray-700;
+    margin-left: 1;
+    height: 1;
+    text-style: dim;
+}
+
 .session-list {
     width: 1fr;
     height: 1fr;

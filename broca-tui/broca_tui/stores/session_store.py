@@ -31,6 +31,11 @@ class SessionStore:
         self.keyword: Optional[str] = None
         self.loading: bool = False
         self.has_more: bool = True
+        # 「只看当前项目」：范围（TUI 里是启动目录）+ 开关，语义对齐 VS Code 的
+        # ``filterByWorkspace``。过滤在**服务端**做（``GET /session/sessions?workspace=``），
+        # 所以状态归 store 所有，屏幕只负责显示与上抛。
+        self.workspace_scope: str = ""
+        self.filter_by_workspace: bool = False
         # Generation counter to ignore stale responses from cancelled workers
         self._gen: int = 0
 
@@ -39,6 +44,22 @@ class SessionStore:
 
         # Callbacks for UI updates
         self._on_change: Optional[Callable[[], None]] = None
+
+    @property
+    def workspace_param(self) -> Optional[str]:
+        """真正要发给后端的 ``workspace`` 参数；不过滤时为 ``None``。
+
+        「开关开着但没有项目范围」（启动目录被删等）等价于不过滤 —— 否则会拿空串
+        当范围，服务端把空参当 falsy 处理，行为反倒不一致。
+        """
+        if not self.filter_by_workspace:
+            return None
+        return self.workspace_scope or None
+
+    def set_workspace_filter(self, scope: Optional[str], enabled: bool) -> None:
+        """设置「只看当前项目」的范围与开关（不自动重拉，调用方决定时机）。"""
+        self.workspace_scope = (scope or "").strip()
+        self.filter_by_workspace = bool(enabled) and bool(self.workspace_scope)
 
     def on_change(self, callback: Callable[[], None]):
         """Register callback for state changes."""
@@ -81,6 +102,7 @@ class SessionStore:
                 skip=self.skip,
                 limit=self.limit,
                 keyword=self.keyword,
+                workspace=self.workspace_param,
             )
 
             # Ignore stale response if a newer request has started
@@ -113,6 +135,7 @@ class SessionStore:
                 skip=self.skip,
                 limit=self.limit,
                 keyword=self.keyword,
+                workspace=self.workspace_param,
             )
             if gen != self._gen:
                 return

@@ -14,6 +14,7 @@ No environment variables are read.
 """
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
@@ -176,5 +177,43 @@ def save_preferences(prefs: Preferences) -> bool:
 def update_preferences(**changes: object) -> Preferences:
     """读-改-写：非法字段被忽略，返回写入后的偏好（写失败时返回内存中的新值）。"""
     prefs = get_preferences().merged(**changes)
+    save_preferences(prefs)
+    return prefs
+
+
+def current_workspace() -> str:
+    """TUI 的「当前项目」= **启动目录**（对齐 VS Code 的「打开的文件夹」）。
+
+    为什么是启动目录而不是「当前会话的 workspace」：落地决策发生在**还没有会话**的
+    时候，那时唯一的「项目」线索就是用户敲 ``broca`` 的目录；创建会话弹窗的默认工作
+    目录也是它（同一处语义，两处不能各算各的）。
+
+    目录被删（``rm -rf`` 掉自己所在目录在终端里很常见）时返回空串 —— 调用方据此
+    退化到「没有项目概念」的全库行为，而不是抛异常打断启动。
+    """
+    try:
+        return os.getcwd()
+    except OSError:
+        return ""
+
+
+def get_last_session_id(workspace: str | None = None) -> str | None:
+    """本项目「上次打开的会话」id；没有记录返回 ``None``。
+
+    ``workspace`` 传空表示「没有项目概念」，读旧的全局单键（见
+    :class:`~broca_tui.core.preferences.Preferences` 的分键说明）。
+    """
+    return get_preferences().last_session_for(workspace)
+
+
+def remember_last_session(
+    session_id: str | None, workspace: str | None = None
+) -> Preferences:
+    """记录（``session_id`` 为空则清除）本项目的「上次打开的会话」。
+
+    写盘失败不抛异常（``save_preferences`` 返回 ``False``）：落点记录只是便利，
+    绝不能阻断「进会话」这件正事。
+    """
+    prefs = get_preferences().with_last_session(session_id, workspace)
     save_preferences(prefs)
     return prefs

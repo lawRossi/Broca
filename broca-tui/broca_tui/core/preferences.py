@@ -13,7 +13,14 @@
   ``display_mode``        ``concise`` / ``detail``            ``broca_display_mode``
   ``detected_theme``      ``light`` / ``dark``                （Web 用 matchMedia，无落盘）
   ``last_session_id``     str / null                          （Task 1.3 使用）
+  ``last_session_ids``    {项目路径: str}                      VS Code 的 globalState 分键
   ======================  =================================  =============================
+
+  ``last_session_ids`` 是「上次打开的会话」的**按项目分键**记录，语义对齐 VS Code 宿主的
+  ``lastSessionKey()``（``broca_last_session_id:<归一化 workspace>``）。为什么必须分键：
+  记录是整机共享的，单键会让「A 项目里点过的会话」被 B 项目的窗口读到 —— 落点就打开了别的
+  项目的会话（TUI 的启动目录同理：在项目 B 里敲 ``broca`` 不该进项目 A 的会话）。
+  旧文件里的单键 ``last_session_id`` 保留为「没有项目概念」时的兜底键（兼容 + 回滚安全）。
 
   ``theme_mode`` 把「模式」与「值」压成一个三态：TUI 只有 light/dark 两个主题，
   所以 ``light`` / ``dark`` 本身就等于 Web 的「manual + 该主题 id」，而 ``follow``
@@ -31,9 +38,11 @@ from __future__ import annotations
 import json
 import os
 import tempfile
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+from broca_tui.core.workspace import normalize_workspace_path
 
 __all__ = [
     "DEFAULT_DETECTED_THEME",
@@ -50,6 +59,7 @@ __all__ = [
     "THEME_MODE_LIGHT",
     "apply_detected_theme",
     "normalize_display_mode",
+    "normalize_last_session_map",
     "normalize_theme_mode",
     "read_preferences",
     "select_theme_mode",
@@ -95,6 +105,23 @@ def normalize_display_mode(value: Any) -> str | None:
     return None
 
 
+def normalize_last_session_map(raw: Any) -> dict[str, str]:
+    """把 ``last_session_ids`` 的原始输入收敛成 ``{归一化项目路径: 会话 id}``。
+
+    容错方向与本模块其它字段一致：非 dict / 非字符串键值 / 空值一律丢弃，
+    **绝不因为一个坏条目就把整份记录扔了**。
+    """
+    if not isinstance(raw, dict):
+        return {}
+    normalized: dict[str, str] = {}
+    for key, value in raw.items():
+        workspace = normalize_workspace_path(key)
+        session_id = value.strip() if isinstance(value, str) else ""
+        if workspace and session_id:
+            normalized[workspace] = session_id
+    return normalized
+
+
 @dataclass(frozen=True)
 class Preferences:
     """tui.json 的内存表示（不可变，改动一律用 :meth:`merged` 生成新实例）。"""
@@ -104,7 +131,12 @@ class Preferences:
     #: ``follow`` 模式下的「上次探测结果」缓存；``light`` / ``dark`` 模式下仅作记录。
     detected_theme: str = DEFAULT_DETECTED_THEME
     #: 上次停留的会话（Task 1.3 落地决策使用；会话已删除时由调用方清空）。
+    #: **没有项目概念时**（``workspace`` 为空）的兜底键，也是老版本用过的单键。
     last_session_id: str | None = None
+    #: 按项目分键的「上次停留的会话」（``归一化 workspace → session_id``）。
+    #: 语义对齐 VS Code 宿主 ``LastSessionStore``：整机共享的存储必须按项目分键，
+    #: 否则 A 项目的记录会漏到 B 项目（点一下就在新项目里打开了别的项目的会话）。
+    last_session_ids: dict[str, str] = field(default_factory=dict)
 
     # -- 派生状态 ---------------------------------------------------------
 
@@ -133,6 +165,8 @@ class Preferences:
             "display_mode": self.display_mode,
             "detected_theme": self.detected_theme,
             "last_session_id": self.last_session_id,
+            # 排序后写盘：同一个状态永远序列化成同一份字节，便于 diff 与断言
+            "last_session_ids": dict(sorted(self.last_session_ids.items())),
         }
 
     @classmethod
@@ -157,6 +191,7 @@ class Preferences:
             display_mode=display_mode,
             detected_theme=detected,
             last_session_id=last_session,
+            last_session_ids=normalize_last_session_map(raw.get("last_session_ids")),
         )
 
     def merged(self, **changes: Any) -> Preferences:
@@ -178,7 +213,40 @@ class Preferences:
             value = changes["last_session_id"]
             if value is None or (isinstance(value, str) and value.strip()):
                 accepted["last_session_id"] = value
+        if "last_session_ids" in changes:
+            accepted["last_session_ids"] = normalize_last_session_map(
+                changes["last_session_ids"]
+            )
         return replace(self, **accepted) if accepted else self
+
+    # -- 「上次打开的会话」（按项目分键）---------------------------------
+
+    def last_session_for(self, workspace: Any = None) -> str | None:
+        """本项目「上次打开的会话」id；没有记录时返回 ``None``。
+
+        ``workspace`` 为空（没有项目概念）时读旧的单键 ``last_session_id``：
+        老版本文件与「在任意目录启动」两条路径都还能正常工作。
+        """
+        key = normalize_workspace_path(workspace)
+        if key:
+            found = self.last_session_ids.get(key)
+            return found or None
+        return self.last_session_id
+
+    def with_last_session(
+        self, session_id: Any, workspace: Any = None
+    ) -> Preferences:
+        """记录（``session_id`` 为空则**清除**）本项目的「上次打开的会话」。"""
+        clean = session_id.strip() if isinstance(session_id, str) else ""
+        key = normalize_workspace_path(workspace)
+        if not key:
+            return replace(self, last_session_id=clean or None)
+        mapping = dict(self.last_session_ids)
+        if clean:
+            mapping[key] = clean
+        else:
+            mapping.pop(key, None)
+        return replace(self, last_session_ids=mapping)
 
 
 # ---------------------------------------------------------------------------

@@ -36,6 +36,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Select, Static
 
 from broca_tui.api.agent import AgentAPI
+from broca_tui.core.llm_selection import only_model_id
 from broca_tui.widgets.common.select_utils import select_value_or_none
 from broca_tui.widgets.dialogs.agent_config_bindings import AgentConfigBindingsMixin
 from broca_tui.widgets.dialogs.agent_config_css import AGENT_CONFIG_CSS
@@ -134,7 +135,11 @@ class AgentConfigDialog(AgentConfigSectionsMixin, AgentConfigBindingsMixin, Moda
             await self._load_models(str(self._form.get("provider") or ""))
 
     async def _load_models(self, provider: str) -> None:
-        """按 provider 拉模型列表并预选当前 model。"""
+        """按 provider 拉模型列表并预选当前 model。
+
+        **只有一个模型时直接回填**（对齐 Web/VS Code ``AgentConfigDialog.loadModels``）：
+        换完 provider 后 Model 不该停在空值上让用户再点一次那个唯一项。
+        """
         model_select = self.query_one("#model-select", Select)
         if not provider:
             model_select.set_options([])
@@ -148,10 +153,18 @@ class AgentConfigDialog(AgentConfigSectionsMixin, AgentConfigBindingsMixin, Moda
         ]
         current_model = str(self._form.get("model") or "")
         if current_model and current_model not in [o[1] for o in options]:
+            # 配置里的 model 已不在该 provider 的列表里：仍补一条，避免「打开弹窗模型就没了」
             options.append((current_model, current_model))
         model_select.set_options(options)
         model_select.prompt = "选择模型..."
         model_select.disabled = False
+
+        only = only_model_id(models)
+        if only and current_model != only:
+            # 唯一模型就是该 provider 能用的模型：直接回填并把表单态同步过去，
+            # 否则保存时会把「旧的/空的 model」写回后端。
+            self._form["model"] = only
+            model_select.value = only
 
     # ------------------------------------------------------------------ 交互
 

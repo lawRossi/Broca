@@ -143,7 +143,11 @@ class TestAppBoot:
             texts = " ".join(str(w.render()) for w in card.query(Label))
             assert "Alpha 会话" in texts
             assert "ID: sess-alpha" in texts
-            assert "/tmp/ws-alpha" in texts
+            # workspace 列显示会话的真实目录（卡片按 20 列截断；样本会随 cwd
+            # 重定位到临时项目下，所以这里按当前项目前缀断言，而不是写死 /tmp）
+            from broca_tui.config import current_workspace
+
+            assert f"📁 {current_workspace()[:20]}..." in texts
 
             # Runner 控制 + 删除按钮都在
             assert len(card.query("#runner-sess-alpha")) > 0
@@ -244,6 +248,37 @@ class TestCreateSessionDialog:
             payload = offline_backend.last_payload("/session/sessions", "POST")
             assert payload.get("provider") == "openai"
             assert payload.get("model") == "gpt-4o-mini"
+
+    async def test_single_model_provider_is_autofilled(self, offline_backend):
+        """provider 只有一个模型 → 选完直接回填（对齐 Web/VS Code 的 ``loadModels``）。
+
+        回归：终端里选完 provider 后 Model 还是个空/「默认」，用户得再点一次
+        那个唯一项；与网页/插件的手感不一致。
+        """
+        offline_backend.models = [{"id": "only-model", "name": "Only Model"}]
+        app = BrocaTUIApp()
+        async with app.run_test(size=(140, 45)) as pilot:
+            await _wait_screen(pilot, ChatScreen)
+            app.push_screen(SessionListScreen())
+            await _wait_screen(pilot, SessionListScreen)
+            dialog, provider_select = await self._open_dialog(pilot)
+            model_select = dialog.query_one("#input-model", Select)
+
+            provider_select.value = "openai"
+            assert await _wait_for(
+                pilot, lambda: not is_null(model_select.value)
+            ), "唯一模型没有被自动选上"
+            assert select_value_or_none(model_select.value) == "only-model"
+
+            await pilot.click("#btn-create")
+            assert await _wait_for(
+                pilot,
+                lambda: offline_backend.last_payload("/session/sessions", "POST")
+                is not None,
+            )
+            payload = offline_backend.last_payload("/session/sessions", "POST")
+            assert payload.get("provider") == "openai"
+            assert payload.get("model") == "only-model"
 
 
 # ============================================================================

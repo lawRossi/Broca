@@ -426,8 +426,15 @@ async def test_config_values_backfilled_into_widgets(offline_backend):
 
 
 async def test_changing_provider_clears_model_and_reloads(offline_backend):
-    """用户**真的**换 provider 时仍然要清空 model（回填保护不能过度吸住）。"""
-    offline_backend.models = [{"id": "claude-sonnet-4", "name": "Claude Sonnet 4"}]
+    """用户**真的**换 provider 时仍然要清空 model（回填保护不能过度吸住）。
+
+    这里刻意给多个模型：只有一个模型时会被自动回填（见下一条用例），
+    「清空」只应发生在「有得选」的时候。
+    """
+    offline_backend.models = [
+        {"id": "claude-sonnet-4", "name": "Claude Sonnet 4"},
+        {"id": "claude-haiku-4", "name": "Claude Haiku 4"},
+    ]
     app = _DialogApp()
     async with app.run_test(size=(100, 40)) as pilot:
         dialog = app.screen
@@ -442,6 +449,36 @@ async def test_changing_provider_clears_model_and_reloads(offline_backend):
         assert dialog._form.get("model") == ""
         values = dialog._select_values(dialog.query_one("#model-select", Select))
         assert "claude-sonnet-4" in values, "换 provider 后应重新拉该 provider 的模型"
+
+
+async def test_single_model_provider_autofills_model(offline_backend):
+    """provider 只有一个模型 → 换完 provider 直接回填（对齐 Web/VS Code）。
+
+    回归（VS Code 端曾报过）：选完 provider 后 Model 框还是空的，用户得再点一次
+    那个唯一项；保存时还会把空 model 写回后端。
+    """
+    offline_backend.models = [{"id": "only-model", "name": "Only Model"}]
+    app = _DialogApp()
+    async with app.run_test(size=(100, 40)) as pilot:
+        dialog = app.screen
+        assert isinstance(dialog, AgentConfigDialog)
+        await _open(pilot, app, dialog)
+
+        dialog.query_one("#provider-select", Select).value = "anthropic"
+        for _ in range(40):
+            await pilot.pause(0.05)
+            if dialog._form.get("model") == "only-model":
+                break
+        assert dialog.query_one("#model-select", Select).value == "only-model"
+        assert dialog._form.get("model") == "only-model", "表单态必须同步，否则保存会写空"
+
+        # 保存时写回的是这个唯一模型（不是空/旧值）
+        await pilot.click("#btn-save")
+        for _ in range(40):
+            if app.result is not None:
+                break
+            await pilot.pause(0.05)
+        assert _saved_payload(offline_backend)["model"] == "only-model"
 
 
 async def test_dialog_fills_available_height(offline_backend):

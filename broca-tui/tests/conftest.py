@@ -31,13 +31,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from broca_tui.api.client import APIClient
+from broca_tui.core.workspace import is_same_or_inside_workspace
 from broca_tui.stores.chat_store import ChatStore
 
 # ============================================================================
@@ -775,13 +778,30 @@ class FakeBackend:
                     if lowered in str(s.get("description", "")).lower()
                     or lowered in str(s.get("session_id", "")).lower()
                 ]
+            # workspace 范围过滤（与后端 ``GET /session/sessions?workspace=`` 同语义：
+            # 相等或位于其下），供「只看当前项目」与落地决策的用例取证。
+            workspace = (params or {}).get("workspace")
+            if workspace:
+                sessions = [
+                    s
+                    for s in sessions
+                    if is_same_or_inside_workspace(s.get("workspace"), workspace)
+                ]
             return {"sessions": sessions, "total": len(sessions)}
-        if re.fullmatch(r"/session/[^/]+", path):
+        match = re.fullmatch(r"/session/([^/]+)", path)
+        if match:
             if method == "PUT":
                 return None
             if method == "DELETE":
                 return None
-            return dict(self.sessions[0])
+            # 按 id 查找：查不到必须 404（落地决策靠它区分「已删除」与「不知道」）
+            session_id = match.group(1)
+            found = next(
+                (s for s in self.sessions if s.get("session_id") == session_id), None
+            )
+            if found is None:
+                raise FileNotFoundError(f"404: session {session_id}")
+            return dict(found)
         if path.endswith("/agents"):
             return list(self.agents)
         if path.endswith("/messages"):
@@ -913,15 +933,24 @@ class FakeBackend:
 
 @pytest.fixture(autouse=True)
 def _isolate_tui_home(tmp_path, monkeypatch):
-    """隔离 HOME 并把 TUI 配置固定为 localhost 默认值。
+    """隔离 HOME / 工作目录，并把 TUI 配置固定为 localhost 默认值。
 
     防止 headless 测试读取/写入开发者真实的 ``~/.broca/``，
     也防止真实 ``configs.json`` 把测试指向生产服务地址。
+
+    **还要把 cwd 固定到一个临时项目目录**：TUI 的「当前项目」= 启动目录
+    （``config.current_workspace()``），默认落点与会话列表的「只看当前项目」
+    都按它收窄（对齐 VS Code）。如果 cwd 是仓库目录，会话样本（``<project>/ws-*``）
+    就不在范围内 —— 每个用例都得先关筛选，测试会把真实交互掩盖掉。
     """
     fake_home = tmp_path / "fake_home"
     (fake_home / ".broca" / "configs").mkdir(parents=True, exist_ok=True)
     (fake_home / ".broca" / "data").mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("HOME", str(fake_home))
+
+    project = tmp_path / "project"
+    project.mkdir(parents=True, exist_ok=True)
+    monkeypatch.chdir(project)
 
     from broca_tui import config as config_module
     from broca_tui.config import TUIConfig
@@ -932,9 +961,22 @@ def _isolate_tui_home(tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def fake_backend():
-    """把所有 REST 请求拦截到 FakeBackend（不联网）。"""
+def fake_backend(_isolate_tui_home):
+    """把所有 REST 请求拦截到 FakeBackend（不联网）。
+
+    显式依赖 ``_isolate_tui_home`` 保证 cwd 已指向临时项目目录：
+    会话样本的 workspace 会被重定位到该目录下（``<project>/ws-alpha``），
+    这样「默认落点只在本项目内」「只看当前项目」两条规则在 headless 下有确定结果。
+    """
     backend = FakeBackend()
+    project = os.getcwd()
+    backend.sessions = [
+        {
+            **row,
+            "workspace": f"{project}/{Path(row['workspace']).name}",
+        }
+        for row in backend.sessions
+    ]
 
     async def _fake_request(self, method, path, params=None, data=None):
         # 和真实 aiohttp 一样校验 query 参数类型：`params` 里混进 bool / list 之类

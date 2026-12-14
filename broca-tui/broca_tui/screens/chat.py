@@ -25,7 +25,12 @@ from textual.screen import ModalScreen, Screen
 from textual.widgets import Button, Static
 
 from broca_tui.api.session import SessionAPI
-from broca_tui.config import get_preferences, update_preferences
+from broca_tui.config import (
+    current_workspace,
+    get_preferences,
+    remember_last_session,
+    update_preferences,
+)
 from broca_tui.screens.chat_actions import ChatActionsMixin
 from broca_tui.screens.chat_connection import ChatConnectionMixin
 from broca_tui.screens.session_list import SessionListScreen
@@ -156,15 +161,23 @@ class ChatScreen(
         为什么要停在 chat 页而不是会话列表：用户敲的是 ``broca tui``，
         期望的落点是「聊天」，没有可聊的会话时应该在这里告诉他怎么开始，
         而不是把他丢进一个管理页面。
+
+        文案要交代**范围**：默认落点只在当前项目（启动目录）内找会话（对齐 VS Code），
+        所以「一个会话都没有」很可能只是「本项目没有」。不说清楚，用户会以为会话丢了
+        —— 明明同一个后端里还有一堆别的项目的会话。
         """
         with Vertical(classes="chat-screen"):
             yield ChatHeader(session_id="", id="chat-header")
             with Vertical(id="chat-empty-state", classes="chat-empty-state"):
                 yield Static("还没有可用的会话", classes="chat-empty-title")
-                yield Static(
-                    "创建一个新会话开始对话，或打开会话列表选择已有会话。",
-                    classes="chat-empty-hint",
-                )
+                workspace = current_workspace()
+                hint = "创建一个新会话开始对话，或打开会话列表选择已有会话。"
+                if workspace:
+                    hint += (
+                        f"\n当前项目（{workspace}）下没有会话；"
+                        "会话列表里可关闭「只看当前项目」查看全部。"
+                    )
+                yield Static(hint, classes="chat-empty-hint")
                 with Horizontal(classes="chat-empty-actions"):
                     yield Button("＋ 新建会话", id="btn-empty-create", variant="primary")
                     yield Button("☰ 会话列表", id="btn-empty-sessions")
@@ -221,9 +234,11 @@ class ChatScreen(
         # 进入会话即记录「上次会话」（对齐 Web ``writeLastSessionId`` 的时机）。
         # 放在这里而不是 app._open_chat：从会话列表、空态新建、落地决策三条路径
         # 最终都会 mount 这个 screen，记在 on_mount 才能保证不漏。
+        # **按启动目录分键**（与 VS Code 宿主写``currentWorkspacePath()``同名同义）：
+        # 单键记录会让「项目 A 里打开过的会话」成为项目 B 的落点候选。
         if self._session_id:
             try:
-                update_preferences(last_session_id=self._session_id)
+                remember_last_session(self._session_id, current_workspace())
             except Exception:
                 # 偏好写盘失败绝不能阻断进会话（只影响下次落点）
                 pass

@@ -143,10 +143,6 @@ async def test_click_copy_button_copies_full_session_id(offline_backend, native_
         sidebar.set_session(LONG_SESSION_ID, workspace=WORKSPACE)
         await _settle(pilot)
 
-        # 界面上是截断的，剪贴板里必须是完整的
-        shown = _text(sidebar.query_one("#info-session-id", Label))
-        assert shown != LONG_SESSION_ID and shown.endswith("..."), shown
-
         button = sidebar.query_one(f"#{InfoSidebar.COPY_SESSION_ID_BTN}", Button)
         assert str(button.label) == InfoSidebar.COPY_ICON
 

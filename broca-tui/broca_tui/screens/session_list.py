@@ -13,9 +13,10 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, ScrollableContainer, Vertical
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Button, Input, Label, Static
+from textual.widgets import Button, Checkbox, Input, Label, Static
 
 from broca_tui.api.session import SessionAPI
+from broca_tui.config import current_workspace
 from broca_tui.screens.session_list_card import SessionListCardMixin
 from broca_tui.screens.session_list_dialogs import CreateSessionDialog, DeleteConfirmDialog
 from broca_tui.stores.session_store import SessionStore
@@ -36,6 +37,11 @@ class SessionListScreen(
         super().__init__(**kwargs)
         self._store = SessionStore()
         self._api = SessionAPI()
+        # 「只看当前项目」范围 = 启动目录（对齐 VS Code 的 ``defaultWorkspace``）。
+        # 默认开启：与默认落点同一口径（本项目内选会话），否则会出现
+        # 「点进来进了 A 项目会话，列表里却找不到它」。
+        self._workspace = current_workspace()
+        self._store.set_workspace_filter(self._workspace, bool(self._workspace))
 
     async def _cleanup(self) -> None:
         """Clean up API client when screen is closed."""
@@ -68,12 +74,23 @@ class SessionListScreen(
                 classes="search-bar",
             )
 
+            # 筛选行：「只看当前项目」（过滤在服务端做，见 SessionStore.workspace_param）
+            with Horizontal(classes="session-filter-row", id="session-filter-row"):
+                yield Checkbox(
+                    "只看当前项目",
+                    value=self._store.filter_by_workspace,
+                    id="filter-workspace",
+                    classes="session-workspace-filter",
+                )
+                yield Label("", id="session-scope", classes="session-scope-label")
+
             # Session cards list
             with ScrollableContainer(id="session-list", classes="session-list"):
                 yield Static("加载中...", classes="loading")
 
     def on_mount(self) -> None:
         """Load sessions on mount and start scroll detection and auto-refresh."""
+        self._render_scope_label()
         self.run_worker(self._load_sessions())
         self.set_interval(1 / 3, self._check_scroll_bottom)
         # Auto-refresh every 60 seconds
@@ -133,14 +150,53 @@ class SessionListScreen(
         count_label.update(f"共 {self._store.total} 个会话")
 
         if not sessions:
-            container.mount(
-                Static("暂无会话，点击「＋ 新会话」创建", classes="empty-state")
-            )
+            container.mount(Static(self._empty_hint(), classes="empty-state"))
             return
 
         for session in sessions:
             card = self._create_session_card(session)
             container.mount(card)
+
+    def _empty_hint(self) -> str:
+        """空列表文案：筛选开着时必须说明「只是本项目没有」。
+
+        列表由**服务端**按 ``workspace`` 过滤，所以「筛选开着 + 列表为空」= 本项目确实
+        没有会话。不说清楚，用户会以为会话丢了（明明是同一个后端）。
+        """
+        if self._store.workspace_param:
+            return "当前项目下没有会话，关闭「只看当前项目」可查看全部"
+        return "暂无会话，点击「＋ 新会话」创建"
+
+    def _render_scope_label(self) -> None:
+        """筛选行右侧显示筛选范围（关闭时整块收起，不占位）。"""
+        try:
+            label = self.query_one("#session-scope", Label)
+        except Exception:  # 还没 compose 完
+            return
+        if self._store.filter_by_workspace and self._store.workspace_scope:
+            label.update(f"📁 {self._store.workspace_scope}")
+            label.display = True
+        else:
+            label.update("")
+            label.display = False
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        """「只看当前项目」开关：写回 store 并按新范围重拉列表（服务端过滤）。"""
+        if (event.checkbox.id or "") != "filter-workspace":
+            return
+        value = bool(event.value)
+        if value == self._store.filter_by_workspace:
+            # 挂载回声 / 重复事件：Textual 会在值没变时也发一次 Changed，
+            # 无脑重拉会让「打开列表」变成两次请求。
+            return
+        self._store.set_workspace_filter(self._workspace, value)
+        self._render_scope_label()
+        self.workers.cancel_group(self, "session-load-more")
+        self.run_worker(
+            self._load_sessions(keyword=self._store.keyword),
+            group="session-search",
+            exclusive=True,
+        )
 
     def _check_scroll_bottom(self) -> None:
         """Check if user scrolled near bottom and load more if needed."""

@@ -25,8 +25,18 @@ class SessionAPI:
         skip: int = 0,
         limit: int = 10,
         keyword: Optional[str] = None,
+        workspace: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Get list of sessions.
+
+        Args:
+            skip: Number of sessions to skip
+            limit: Max sessions to return
+            keyword: Optional search keyword (description / session_id)
+            workspace: Optional project scope — only sessions whose workspace **equals**
+                this directory or **lives under** it. 语义与后端
+                ``app/utils/workspace_scope.py``、VS Code 宿主
+                ``isSameOrInsideWorkspace`` 完全一致（TUI 传启动目录）。
 
         Returns:
             Dict with 'sessions' list and 'total' count.
@@ -34,6 +44,8 @@ class SessionAPI:
         params: Dict[str, Any] = {"skip": skip, "limit": limit}
         if keyword:
             params["keyword"] = keyword
+        if workspace:
+            params["workspace"] = workspace
         return await self._client.get("/session/sessions", params=params)
 
     async def get_session(self, session_id: str) -> Dict[str, Any]:

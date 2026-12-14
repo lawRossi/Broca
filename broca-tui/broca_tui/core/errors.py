@@ -9,7 +9,7 @@
 import json
 import re
 
-__all__ = ["clean_error_message"]
+__all__ = ["clean_error_message", "is_not_found_error"]
 
 
 def clean_error_message(raw: str) -> str:
@@ -52,3 +52,19 @@ def clean_error_message(raw: str) -> str:
                 pass
         return body
     return raw
+
+
+def is_not_found_error(error: BaseException) -> bool:
+    """该异常是否表示「资源不存在」（HTTP 404 / 本地查不到）。
+
+    为什么需要它：落地决策要区分三种状态——「存在且属于本项目」/「明确不存在」/
+    「不知道（网络抖动、5xx）」。后两者一旦混淆，一次网络错误就会把用户的
+    「上次会话」记录抹掉、或者把 ``--session <id>`` 打成空态。
+
+    认两种形态：``aiohttp.ClientResponseError`` 的 ``status=404``（生产 REST 客户端），
+    以及 ``FileNotFoundError``（假后端 / 本地文件语义）。只按属性判断，因此 ``core/``
+    不必 import ``aiohttp``。
+    """
+    if isinstance(error, FileNotFoundError):
+        return True
+    return getattr(error, "status", None) == 404
