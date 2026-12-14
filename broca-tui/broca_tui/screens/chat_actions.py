@@ -46,16 +46,23 @@ class ChatActionsMixin:
         """向后兼容别名（旧调用点 / 测试）：等价于 :meth:`_load_more`。"""
         await self._load_more()
 
-    async def _send_message(self, text: str, target_agent_id: str | None = None):
+    async def _send_message(
+        self,
+        text: str,
+        target_agent_id: str | None = None,
+        files: list[dict] | None = None,
+    ):
         """Send a user message.
 
         Args:
-            text: Message text
+            text: Message text（可为空串：只发附件的消息也算一条消息）
             target_agent_id: Optional target agent ID from @mention
+            files: ChatInput 已上传的附件元数据（``data.files``，与 Web 同形状）
         """
         await self._chat_store.send_user_message(
             content=text,
             target_agent_id=target_agent_id,
+            files=files,
         )
 
     async def _handle_turn_undo(self, turn_id: str):

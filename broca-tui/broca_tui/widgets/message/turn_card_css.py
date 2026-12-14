@@ -172,6 +172,13 @@ TURN_CARD_CSS = """
         width: 1fr;
     }
 
+    /* 附件 chips（与明细模式 .message-card-files 同色阶，两处观感一致） */
+    .turn-user-files {
+        width: 1fr;
+        height: auto;
+        color: $broca-gray-700;
+    }
+
     .turn-user-msg-content.collapsed {
         max-height: 6;
         overflow: hidden;

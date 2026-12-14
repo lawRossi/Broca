@@ -321,6 +321,43 @@ class TestChatStore:
         store._socket.send_user_message.assert_awaited_once()
         assert store.turn_summaries == []
 
+    @pytest.mark.asyncio
+    async def test_send_user_message_passes_files_to_socket(self, store):
+        """附件必须原样进 socket 调用的 ``files``（引擎只认 ``data.files``）。"""
+        store.session_id = "s1"
+        store._socket = AsyncMock()
+        files = [{"name": "a.png", "local_path": "/uploads/a.png", "type": "image/png"}]
+
+        await store.send_user_message("看图", files=files)
+
+        kwargs = store._socket.send_user_message.await_args.kwargs
+        assert kwargs["files"] == files
+        assert kwargs["content"] == "看图"
+
+    @pytest.mark.asyncio
+    async def test_send_user_message_without_files_keeps_old_call_shape(self, store):
+        """无附件时**不**传 ``files``：存量的 socket 替身/扩展实现不必改签名。"""
+        store.session_id = "s1"
+        store._socket = AsyncMock()
+
+        await store.send_user_message("你好")
+
+        assert "files" not in store._socket.send_user_message.await_args.kwargs
+
+    @pytest.mark.asyncio
+    async def test_send_user_message_allows_attachment_only(self, store):
+        """只有附件、没有文字也算一条消息（对齐 Web ``sendUserMessage``）。"""
+        store.session_id = "s1"
+        store._socket = AsyncMock()
+
+        await store.send_user_message("", files=[{"name": "a.png"}])
+        store._socket.send_user_message.assert_awaited_once()
+
+        # 但「既没文字也没附件」依旧不发（空消息会白开一轮 turn）
+        store._socket.send_user_message.reset_mock()
+        await store.send_user_message("   ", files=[])
+        store._socket.send_user_message.assert_not_awaited()
+
     def test_create_turn_summary(self, store):
         """Test creating a turn summary (简洁模式)."""
         assert len(store.turn_summaries) == 0

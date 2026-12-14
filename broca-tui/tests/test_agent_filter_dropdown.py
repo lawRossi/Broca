@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from rich.cells import cell_len
 from textual.app import ComposeResult
 from textual.widgets import Button
 
@@ -26,6 +27,7 @@ from broca_tui.screens.chat import ChatScreen
 from broca_tui.stores.agent_store import AgentStore
 from broca_tui.widgets.layout.agent_filter_menu import (
     ALL_OPTION_ID,
+    MAX_WIDTH,
     AgentFilterMenu,
 )
 from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
@@ -170,6 +172,68 @@ async def test_dropdown_is_anchored_under_trigger_button(offline_backend):
         )
         # 浮层必须盖在列表上方（可见且高度足够放下全部行）
         assert menu.region.height == len(menu.options) + 2
+
+
+async def _open_menu_with_agents(pilot, app: SidebarApp, agents: list[dict]):
+    """装好指定 Agent 列表后点 🎛️ 展开菜单（Agent 直接塞 store，不经过假后端）。"""
+    sidebar = app.query_one("#agent-sidebar", AgentSidebar)
+    await sidebar.load_agents("sess-alpha")
+    app.store.agents = agents
+    await _settle(pilot)
+    return await _open_menu(pilot, sidebar)
+
+
+@pytest.mark.asyncio
+async def test_longest_agent_name_is_not_wrapped(offline_backend):
+    """最长名字那一行必须仍是单行（勾选圈和名字同行，菜单底部不能凭空多一行）。
+
+    回归：``_menu_width()`` 旧实现按 ``widest + 4`` 算总宽，只减掉了边框 2 和菜单
+    自身 ``padding: 0 1`` 的 2，漏了每行 ``option-list--option`` 的 ``padding: 0 1``。
+    于是 ``○ session-memory-agent``（22 cell）只拿到 20 cell 的可用行宽，被折成两行：
+    截图里「○」独占一行、名字掉到下一行，菜单高度也比行数多 1。
+    """
+    app = SidebarApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _settle(pilot)
+        menu = await _open_menu_with_agents(
+            pilot,
+            app,
+            [
+                {"agent_id": "agent-main", "name": "Broca"},
+                {"agent_id": "agent-sub", "name": "explorer"},
+                {"agent_id": "agent-memory", "name": "session-memory-agent"},
+            ],
+        )
+
+        # 「高度 = 行数 + 上下边框」等价于「每个 Agent 只占一行」
+        assert menu.region.height == menu.option_count + 2, (
+            f"最长名字被折行了：height={menu.region.height} options={menu.option_count}"
+        )
+        longest = "○ session-memory-agent"
+        assert menu.region.width > cell_len(longest), (
+            f"菜单宽 {menu.region.width} 放不下最长一行（{cell_len(longest)} cell + 边框/内边距）"
+        )
+
+
+@pytest.mark.asyncio
+async def test_overlong_agent_name_is_truncated_instead_of_wrapped(offline_backend):
+    """名字长到超过 ``MAX_WIDTH`` 时截断而不是折行（兜底，保证行高恒为 1）。"""
+    app = SidebarApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _settle(pilot)
+        menu = await _open_menu_with_agents(
+            pilot,
+            app,
+            [
+                {"agent_id": "agent-main", "name": "Broca"},
+                {"agent_id": "agent-long", "name": "a" * 60},
+            ],
+        )
+
+        assert menu.region.width == MAX_WIDTH, "超长名字应顶到宽度上限"
+        assert menu.region.height == menu.option_count + 2, (
+            f"超长名字被折行了：height={menu.region.height} options={menu.option_count}"
+        )
 
 
 # ---------------------------------------------------------------------------

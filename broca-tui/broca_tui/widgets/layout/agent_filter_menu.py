@@ -43,6 +43,10 @@ MIN_WIDTH = 20
 MAX_WIDTH = 40
 MAX_HEIGHT = 14
 
+#: 一行文本之外的水平开销兜底值（``_chrome_width()`` 读不到 CSS 时用）：
+#: 边框 2 + 菜单自身 ``padding: 0 1`` 的 2 + 每行 ``option-list--option`` 的 ``padding: 0 1`` 的 2。
+_FALLBACK_CHROME_WIDTH = 6
+
 
 class AgentFilterMenu(OptionList):
     """从侧栏 🎛️ 按钮下拉展开的勾选菜单（Web dropdown 的 TUI 等价物）。"""
@@ -57,6 +61,11 @@ class AgentFilterMenu(OptionList):
         padding: 0 1;
         border: tall $broca-gray-400;
         background: $surface;
+        /* 一行一个 Agent：名字再长也只截断（…），绝不折行。菜单高度按「一行一个」
+           估算并写进 ``max-height``，一旦某行折成两行，勾选圈就会和名字分家、多出的
+           行还会被裁掉。宽度由 ``_menu_width()`` 按最长名字算，够放就不该有省略号。 */
+        text-wrap: nowrap;
+        text-overflow: ellipsis;
 
         & > .option-list--option {
             padding: 0 1;
@@ -248,13 +257,29 @@ class AgentFilterMenu(OptionList):
         self.styles.offset = (x - base.x, y - base.y)
 
     def _menu_width(self) -> int:
-        """按最长一行算宽度（CJK / emoji 用 cell_len 计宽），并夹在上下限之间。"""
+        """按最长一行算宽度（CJK / emoji 用 cell_len 计宽），并夹在上下限之间。
+
+        文本之外的水平开销（边框 + padding）必须一起算进来，否则名字最长的那个 Agent
+        会被挤到第二行，「○ session-memory-agent」的勾选圈和名字分家（旧实现按
+        ``widest + 4`` 只算了边框和菜单 padding，漏了每行 option 的 padding）。
+        """
         labels = [self._all_label()] + [
             self._agent_label(agent) for agent in self._live_agents()
         ]
         widest = max((cell_len(label) for label in labels), default=0)
-        width = max(MIN_WIDTH, min(MAX_WIDTH, widest + 4))
+        width = max(MIN_WIDTH, min(MAX_WIDTH, widest + self._chrome_width()))
         return max(1, min(width, max(self.screen.size.width, 1)))
+
+    def _chrome_width(self) -> int:
+        """一行文本之外的水平开销：边框 + 菜单 padding + 每行 option padding。"""
+        try:
+            return (
+                self.styles.border.spacing.width
+                + self.styles.padding.width
+                + self.get_component_styles("option-list--option").padding.width
+            )
+        except Exception:  # pragma: no cover - 未挂载时读不到 CSS，退回常量
+            return _FALLBACK_CHROME_WIDTH
 
     # ------------------------------------------------------------------
     # 勾选状态

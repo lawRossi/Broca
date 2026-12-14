@@ -1,7 +1,18 @@
 """输入框的命令与路径补全（从 widgets/chat_input.py 抽出）。
 
 补全列表的显示/隐藏/导航/选中，以及触发补全的输入变化判定；
-`_handle_input_change` 是唯一入口。"""
+`_handle_input_change` 是唯一入口。
+
+三个触发符：
+
+* ``/`` 命令（只在行首）
+* ``@`` agent 提及
+* ``#`` 引用文件（把路径插进正文，Agent 用 read_file 读）
+* ``!`` **上传附件**（选中即上传，结果进 ``data.files``，与 Web 的 📎 同一条链路）
+
+``#`` 与 ``!`` 共用同一个文件补全接口（``GET /files/complete``），差别只在"选中之后
+做什么"：前者插文本，后者走上传。
+"""
 
 from __future__ import annotations
 
@@ -42,6 +53,33 @@ def _format_command_tuple(cmd: Dict[str, str]) -> Tuple[str, str]:
         name = f"/{name}"
     short_desc = cmd.get("short_description", "") or cmd.get("description", "")
     return (name, short_desc)
+
+
+#: 文件补全的两个触发符（``#`` 引用 / ``!`` 上传）。
+FILE_TRIGGERS = ("#", "!")
+
+
+def _active_file_trigger(value: str) -> tuple[int, str] | None:
+    """找出最后一个「还活着」的文件触发符；没有则 ``None``。
+
+    "还活着"= 触发符之后**没有空格**（有了空格说明这份补全已经结束）。两个触发符
+    取更靠后的那个，这样 ``#a !b`` 里的 ``!`` 生效、``!a #b`` 里的 ``#`` 生效。
+
+    ``!`` 额外要求前面是行首或空白：中文输入里 ``！`` 之外的半角 ``!`` 常常出现在
+    ``hello!`` / ``a != b`` 这种正文中，不放这条限制会在打字时无缘无故弹补全。
+    """
+    best: tuple[int, str] | None = None
+    for trigger in FILE_TRIGGERS:
+        index = value.rfind(trigger)
+        if index < 0:
+            continue
+        if " " in value[index + 1 :]:
+            continue
+        if trigger == "!" and index > 0 and not value[index - 1].isspace():
+            continue
+        if best is None or index > best[0]:
+            best = (index, trigger)
+    return best
 
 
 class ChatInputCompletionMixin:
@@ -93,11 +131,11 @@ class ChatInputCompletionMixin:
             if type == "command":
                 cmd_name, cmd_desc = item
                 label = f"{cmd_name}  — {cmd_desc}"
-            elif type == "path":
+            elif type in ("path", "upload"):
                 path = item.get("path", item.get("name", ""))
                 is_dir = item.get("is_dir", False)
                 suffix = "/" if is_dir else ""
-                label = f"#{path}{suffix}"
+                label = f"{'!' if type == 'upload' else '#'}{path}{suffix}"
             else:
                 agent_name = item.get("name", item.get("agent_id", "Unknown"))
                 label = f"@{agent_name}"
@@ -179,33 +217,32 @@ class ChatInputCompletionMixin:
                     self._show_autocomplete(mention_matches, "mention")
                     return
 
-        # Path autocomplete (#) — 优先级低于 /command 与 @mention（互斥）
-        if "#" in value:
-            hash_index = value.rfind("#")
-            if hash_index >= 0:
-                after_hash = value[hash_index + 1 :]
-                # # 后出现空格 → 视为补全结束，关闭列表
-                if " " in after_hash:
-                    self._hide_autocomplete()
-                    return
-                self._request_path_completions(after_hash)
-                return
+        # 文件补全（# 引用 / ! 上传）— 优先级低于 /command 与 @mention（互斥）
+        trigger_hit = _active_file_trigger(value)
+        if trigger_hit is not None:
+            trigger_index, trigger = trigger_hit
+            self._request_path_completions(
+                value[trigger_index + 1 :], upload=(trigger == "!")
+            )
+            return
 
         self._hide_autocomplete()
 
-    def _request_path_completions(self, search_term: str):
-        """Request # path completions from backend asynchronously.
+    def _request_path_completions(self, search_term: str, upload: bool = False):
+        """Request # / ! path completions from backend asynchronously.
 
         Uses a request sequence + input snapshot for race protection:
         only the latest request's response is applied, and only when the
         input hasn't changed since the request was sent.
 
         Args:
-            search_term: prefix text after the last '#' (e.g. "src/", "comp", "")
+            search_term: prefix text after the trigger char (e.g. "src/", "comp", "")
+            upload: ``True`` = 由 ``!`` 触发（选中后上传为附件），``False`` = ``#``
         """
         self._path_request_seq += 1
         seq = self._path_request_seq
         input_snapshot = self._get_input_value()
+        kind = "upload" if upload else "path"
 
         async def _fetch():
             try:
@@ -220,7 +257,7 @@ class ChatInputCompletionMixin:
             if self._get_input_value() != input_snapshot:
                 return
             if completions:
-                self._show_autocomplete(completions, "path")
+                self._show_autocomplete(completions, kind)
             else:
                 self._hide_autocomplete()
 
@@ -274,6 +311,31 @@ class ChatInputCompletionMixin:
                     return
                 # 选中文件 → 插入 path（不带 #）+ 尾随空格
                 self._set_input_value(f"{before}{path} {rest}")
+        elif self._autocomplete_type == "upload":
+            selected_item = self._filtered_items[idx]
+            path = selected_item.get("path", "")
+            is_dir = selected_item.get("is_dir", False)
+            bang_index = value.rfind("!")
+            if bang_index >= 0:
+                before = value[:bang_index]
+                after = value[bang_index:].split(" ", 1)
+                rest = after[1] if len(after) > 1 else ""
+                if is_dir:
+                    # 目录 → 继续钻取（与 # 同款），不触发上传
+                    self._set_input_value(f"{before}!{path}/{rest}")
+                    self._hide_autocomplete()
+                    self._focus_input()
+                    self.set_timer(0.01, self._move_cursor_to_end)
+                    return
+                # 文件 → **不插入路径**，而是把它变成待发送附件（上传后进 data.files）。
+                # ``!`` 的语义就是"上传"，插路径的话用户还得手动再选一次。
+                self._set_input_value(f"{before}{rest}")
+                self._suppress_next_change = True
+                self._hide_autocomplete()
+                self._focus_input()
+                self.attach_paths([self.workspace_path(path)], source="picker")
+                self.set_timer(0.01, self._move_cursor_to_end)
+                return
 
         # 抑制本次补全触发的 Changed 事件重新弹出下拉
         self._suppress_next_change = True

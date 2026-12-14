@@ -68,6 +68,10 @@ def test_signature_is_stable_for_unchanged_turn():
         lambda t: t.tool_call_stats[0].__setitem__("count", 5),
         lambda t: t.current_todo_list.append({"name": "跑测试", "status": "pending"}),
         lambda t: t.user_messages.append("第二条注入"),
+        # 附件 chips 也画在卡上：漏进指纹会让「只发附件」的卡片永远停在旧内容
+        lambda t: t.user_files.append(
+            {"name": "shot.png", "size": 1234, "type": "image/png"}
+        ),
         lambda t: setattr(t, "total_duration", 30.0),
         lambda t: setattr(t, "last_message_id", "msg-2"),
     ],

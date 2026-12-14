@@ -201,8 +201,8 @@ class ChatConnectionMixin:
             try:
                 chat_input = self.query_one("#chat-input", ChatInput)
                 chat_input.set_on_send(
-                    lambda text, target: self.run_worker(
-                        self._send_message(text, target)
+                    lambda text, target, files=None: self.run_worker(
+                        self._send_message(text, target, files)
                     )
                 )
                 chat_input.set_agents(

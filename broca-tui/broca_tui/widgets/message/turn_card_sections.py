@@ -140,6 +140,15 @@ class TurnCardSectionsMixin:
                 _set_label_text(self.query_one(selector, Label), text)
             except Exception:
                 pass
+        # 附件 chips：没有附件就整行隐藏（否则空 Label 也占一行高度，
+        # 「只发附件」和「只发文字」两种卡片的行数会莫名其妙地一样）
+        try:
+            files_label = self.query_one("#user-files", Label)
+            files_text = self._human_user_files_text()
+            _set_label_text(files_label, files_text)
+            files_label.display = bool(files_text)
+        except Exception:
+            pass
 
     def _render_todo_items(self):
         """把 ``current_todo_list`` 写进 ``#todo-item-*``（逐项渲染，对齐 Web）。

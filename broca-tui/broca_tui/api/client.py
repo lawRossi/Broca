@@ -38,6 +38,9 @@ class APIClient:
 
     # Default timeout for HTTP requests (seconds)
     DEFAULT_TIMEOUT = 30
+    # 附件上传的超时（秒）：50 MB 在慢链路上可能远超默认的 30s，
+    # 而上传一旦超时用户只能看到「上传失败」，重试还要再等一遍。
+    UPLOAD_TIMEOUT = 300
 
     def __init__(self, base_url: Optional[str] = None, timeout: Optional[int] = None):
         """Initialize API client.
@@ -91,45 +94,84 @@ class APIClient:
             kwargs["json"] = data
 
         async with session.request(method, url, **kwargs) as resp:
-            if resp.status >= 400:
-                error_text = await resp.text()
-                if 400 <= resp.status < 500:
-                    raise aiohttp.ClientResponseError(
-                        resp.request_info, resp.history,
-                        status=resp.status,
-                        message=f"Client error {resp.status} for {method} {path}: {error_text}",
-                        headers=resp.headers,
-                    )
-                else:
-                    raise aiohttp.ClientResponseError(
-                        resp.request_info, resp.history,
-                        status=resp.status,
-                        message=f"Server error {resp.status} for {method} {path}: {error_text}",
-                        headers=resp.headers,
-                    )
-            if resp.status == 204:
-                return None
-            text = await resp.text()
-            if text:
-                try:
-                    result = json.loads(text)
-                    # Unwrap {code, msg, data} envelope from Broca REST API
-                    if isinstance(result, dict) and "code" in result:
-                        code = result.get("code", 200)
-                        if code >= 400:
-                            msg = result.get("msg", "Unknown API error")
-                            raise aiohttp.ClientResponseError(
-                                resp.request_info, resp.history,
-                                status=code,
-                                message=f"API error {code}: {msg}",
-                                headers=resp.headers,
-                            )
-                        if "data" in result:
-                            return result["data"]
-                    return result
-                except json.JSONDecodeError:
-                    return text
+            return await self._parse_response(resp, method, path)
+
+    async def _parse_response(self, resp, method: str, path: str) -> Any:
+        """把 aiohttp 响应解包成业务数据（错误 → 异常，``{code,msg,data}`` → data）。
+
+        单独一个方法是为了让 multipart 上传（:meth:`_request_multipart`）复用同一套
+        错误/信封语义 —— 否则上传路径上的 4xx/5xx 会以「返回了错误 JSON」的形式静静
+        混进调用方，表现为「上传失败但界面却说成功」。
+        """
+        if resp.status >= 400:
+            error_text = await resp.text()
+            if 400 <= resp.status < 500:
+                raise aiohttp.ClientResponseError(
+                    resp.request_info, resp.history,
+                    status=resp.status,
+                    message=f"Client error {resp.status} for {method} {path}: {error_text}",
+                    headers=resp.headers,
+                )
+            else:
+                raise aiohttp.ClientResponseError(
+                    resp.request_info, resp.history,
+                    status=resp.status,
+                    message=f"Server error {resp.status} for {method} {path}: {error_text}",
+                    headers=resp.headers,
+                )
+        if resp.status == 204:
             return None
+        text = await resp.text()
+        if text:
+            try:
+                result = json.loads(text)
+                # Unwrap {code, msg, data} envelope from Broca REST API
+                if isinstance(result, dict) and "code" in result:
+                    code = result.get("code", 200)
+                    if code >= 400:
+                        msg = result.get("msg", "Unknown API error")
+                        raise aiohttp.ClientResponseError(
+                            resp.request_info, resp.history,
+                            status=code,
+                            message=f"API error {code}: {msg}",
+                            headers=resp.headers,
+                        )
+                    if "data" in result:
+                        return result["data"]
+                return result
+            except json.JSONDecodeError:
+                return text
+        return None
+
+    async def _request_multipart(
+        self,
+        path: str,
+        *,
+        filename: str,
+        content: bytes,
+        content_type: str,
+    ) -> Any:
+        """``multipart/form-data`` 上传（``/files/upload`` 专用）。
+
+        为什么不复用 :meth:`_request`：
+
+        1. ``_request`` 只发 JSON，而上传必须走 multipart；
+        2. 共享 session 的默认头里写着 ``Content-Type: application/json``，
+           aiohttp 见到客户端自带的 ``Content-Type`` 就不再写 multipart 的 boundary，
+           上传会被后端当成 JSON 解包 —— 所以这里**开一个干净的一次性 session**。
+           上传是低频操作（一次消息最多几个文件），一次性 session 的代价可以忽略。
+
+        测试里 patch 这个方法即可（``tests/test_files_api.py``），无需真联网。
+        """
+        url = f"{self._base_url}{path}"
+        form = aiohttp.FormData()
+        form.add_field(
+            "file", content, filename=filename, content_type=content_type
+        )
+        timeout = aiohttp.ClientTimeout(total=self.UPLOAD_TIMEOUT)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(url, data=form) as resp:
+                return await self._parse_response(resp, "POST", path)
 
     async def get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
         """GET request."""

@@ -13,14 +13,19 @@ class ChatRunnerMixin:
         self,
         content: str,
         target_agent_id: str | None = None,
+        files: list[dict] | None = None,
     ):
         """Send a user message.
 
         Args:
-            content: Message content
+            content: Message content（**允许空串**：只发附件的消息是合法的，
+                与 Web ``sendUserMessage`` 的 ``!text && files`` 判据一致）
             target_agent_id: Target agent ID
+            files: 已上传附件的元数据列表；引擎只认 ``data.files``，多模态图片
+                就是靠它变成 ``image_url`` part 的。
         """
-        if not content.strip() or not self._socket or not self.session_id:
+        attachments = [f for f in (files or []) if isinstance(f, dict)]
+        if (not content.strip() and not attachments) or not self._socket or not self.session_id:
             return
 
         # Reset redo preservation when user sends a new message
@@ -35,11 +40,15 @@ class ChatRunnerMixin:
         #   2. 预建卡片的 agent 只能靠 `target_agent_id` 猜（命令会被后端分派给
         #      sub-agent），改名前后可能落到不同卡片 / 不同 agent 名下。
         # 发送失败也不再需要回收预建卡片：此时本地什么都没画。
+        # 只有真有附件时才带 ``files`` 关键字：无附件时保持老的调用形状，
+        # 免得所有存量的 socket 替身/扩展实现都要跟着改签名。
+        extra = {"files": attachments} if attachments else {}
         try:
             await self._socket.send_user_message(
                 content=content,
                 receiver_id=target_agent_id,
                 subscription=self.session_id,
+                **extra,
             )
         except Exception as e:
             self._notify_error(f"发送消息失败: {e}")

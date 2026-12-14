@@ -8,7 +8,9 @@ from textual.reactive import reactive
 from textual.widgets import Button, Label, ListView, TextArea
 
 from broca_tui.api.session import SessionAPI
+from broca_tui.widgets.input.attachment_bar import AttachmentBar
 from broca_tui.widgets.input.completion import ChatInputCompletionMixin
+from broca_tui.widgets.input.input_attachments import ChatInputAttachmentsMixin
 from broca_tui.widgets.input.text_area import _ChatTextArea
 
 # Fallback commands (used when API call fails)
@@ -46,6 +48,7 @@ def _format_command_tuple(cmd: Dict[str, str]) -> Tuple[str, str]:
 
 class ChatInput(
     ChatInputCompletionMixin,
+    ChatInputAttachmentsMixin,
     Vertical,
 ):
     """Input widget with autocomplete support."""
@@ -56,6 +59,10 @@ class ChatInput(
         height: auto;
         layout: vertical;
         overflow: hidden hidden;
+    }
+    AttachmentBar {
+        /* 附件栏最多两行高（多出来的靠 ctrl+o 清空，不在输入框里做成可滚动区）。 */
+        max-height: 6;
     }
     TextArea#chat-input-field {
         height: auto;
@@ -75,7 +82,7 @@ class ChatInput(
 
     def __init__(
         self,
-        placeholder: str = "输入/执行命令，@指定agent，#引用文件",
+        placeholder: str = "输入/执行命令，@指定agent，#引用文件，!上传附件",
         **kwargs,
     ):
         """Initialize chat input.
@@ -97,6 +104,7 @@ class ChatInput(
         self._on_send: Optional[Callable] = None
         self._on_abort: Optional[Callable] = None
         self._suppress_next_change: bool = False  # 补全后抑制一次 Input.Changed
+        self._init_attachments()
         #: ``AudioInput`` component token 的实现（None = 没有插件提供 = 不渲染麦克风）
         self._audio_input: Any = None
         #: token 变化订阅句柄（扩展晚激活 / 运行期启停都要让麦克风跟着变）
@@ -111,11 +119,17 @@ class ChatInput(
             # Send target indicator
             yield Label("", id="target-indicator", classes="target-indicator")
 
+            # 待发送附件（粘贴 / ! 选择上传后出现在这里；空列表时整栏隐藏）
+            yield AttachmentBar()
+
             # Input row
             with Horizontal(classes="input-row"):
                 yield _ChatTextArea(
                     on_send=self._send_message,
                     nav_autocomplete=self._navigate_autocomplete,
+                    on_paste_text=self.handle_paste_text,
+                    on_clipboard=self.probe_clipboard,
+                    on_clear_attachments=self.clear_attachments,
                     id="chat-input-field",
                     classes="chat-input-field",
                     soft_wrap=True,
@@ -147,7 +161,10 @@ class ChatInput(
         """Set callback for message send.
 
         Args:
-            callback: Called with (text, target_agent_id)
+            callback: Called with ``(text, target_agent_id, files)`` —— ``files`` 是
+                已上传附件的元数据列表（``data.files``，与 Web 同形状；无附件时为空
+                列表）。回调请声明成 ``def cb(text, target, files=None)``，否则
+                只传两个参数的老写法会在这里 TypeError。
         """
         self._on_send = callback
 
@@ -259,14 +276,26 @@ class ChatInput(
         self._do_send()
 
     def _do_send(self):
-        """真正的发送动作（解析 @mention 并清空输入框）。"""
+        """真正的发送动作（解析 @mention，交出发送文本 + 附件，并清空输入框）。
 
-        value = self._get_input_value().strip()
-        if not value:
+        与 Web ``ChatInput.submit`` 同一套门禁顺序：**先看附件能不能发**（上传中 /
+        有失败项一律拒发），再看文本 —— 因为「只有附件、没有文字」是合法的一条消息
+        （Web 明确支持，Web 端用例 ``sends attachment-only messages``）。
+        """
+
+        blocked = self.attachment_block_reason()
+        if blocked:
+            self.app.notify(blocked, severity="warning")
             return
 
-        # Clear input
+        value = self._get_input_value().strip()
+        files = self.attachment_files()
+        if not value and not files:
+            return
+
+        # Clear input + 附件（附件已经随这条消息发出去了）
         self._set_input_value("")
+        self.clear_attachments()
 
         # Parse @mention to find target agent
         target_agent_id = None
@@ -292,7 +321,7 @@ class ChatInput(
             target_agent_id = self._main_agent_id
 
         if self._on_send:
-            self._on_send(clean_text, target_agent_id)
+            self._on_send(clean_text, target_agent_id, files)
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
         """Handle input text changes.

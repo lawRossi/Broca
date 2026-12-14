@@ -73,6 +73,20 @@ def _tool_stats_signature(turn: Any) -> tuple:
     )
 
 
+def _user_files_signature(turn: Any) -> tuple:
+    """附件 chips 的指纹（``data.files`` 累积在 ``TurnSummary.user_files``）。
+
+    **必须进指纹**：附件是「画在卡上」的字段，漏了就会让「只有附件、没有正文」的
+    卡片永远停在旧内容（见本模块顶部：新增可见字段必须同步加进来）。
+    """
+    files = getattr(turn, "user_files", None) or []
+    return tuple(
+        (str(f.get("name", "")), str(f.get("size", "")), str(f.get("type", "")))
+        for f in files
+        if isinstance(f, dict)
+    )
+
+
 def _duration_bucket(turn: Any, now: float) -> int:
     """卡片上那行耗时**显示**的整数秒（活跃 turn 走时钟，终态走缓存值）。"""
     if getattr(turn, "is_active", False):
@@ -126,6 +140,7 @@ def turn_render_signature(
         getattr(turn, "user_message", None),
         tuple(getattr(turn, "user_messages", None) or ()),
         tuple(getattr(turn, "user_message_from_agent", None) or ()),
+        _user_files_signature(turn),
         # 执行摘要
         getattr(turn, "total_steps", 0),
         getattr(turn, "current_tool", None),

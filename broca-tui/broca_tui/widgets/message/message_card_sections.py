@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from broca_tui.core.attachments import files_chips_text as files_text
 from broca_tui.core.message_diff import tool_diff
 from broca_tui.core.message_view import (
     DEFAULT_TOOL_DISPLAY,
@@ -26,8 +27,6 @@ from broca_tui.core.message_view import (
     KIND_ICONS,
     LONG_USER_CHARS,
     error_severity,
-    file_icon,
-    format_file_size,
     format_message_time,
     message_icon,
     message_kind,
@@ -168,25 +167,6 @@ def tool_section(message: dict[str, Any]) -> dict[str, Any]:
             "hidden_lines": max(0, len(diff_lines) - DIFF_PREVIEW_LINES),
         },
     }
-
-
-def files_text(files: list[dict[str, Any]]) -> str:
-    """附件 chips 的纯文本版：``🖼️ mock.png  1.2 KB · image/png``。"""
-    lines: list[str] = []
-    for file in files:
-        name = str(file.get("name") or "")
-        meta = [
-            part
-            for part in (
-                format_file_size(file.get("size")),
-                str(file.get("type") or ""),
-            )
-            if part
-        ]
-        icon = file_icon(file.get("type"), name)
-        suffix = f"  {' · '.join(meta)}" if meta else ""
-        lines.append(f"{icon} {name}{suffix}".rstrip())
-    return "\n".join(lines)
 
 
 def user_section(message: dict[str, Any]) -> dict[str, Any]:

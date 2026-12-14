@@ -173,7 +173,9 @@ class ChatInputApp(ThemedApp):
         self.extensions = host
         self.sent: list[tuple[str, str]] = drafts if drafts is not None else []
         self._input = ChatInput(id="chat-input")
-        self._input.set_on_send(lambda text, agent: self.sent.append((text, agent)))
+        self._input.set_on_send(
+            lambda text, agent, files=None: self.sent.append((text, agent))
+        )
 
     def compose(self) -> ComposeResult:
         yield self._input

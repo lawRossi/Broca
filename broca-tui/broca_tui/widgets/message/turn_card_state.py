@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 
+from broca_tui.core.attachments import files_chips_text
 from broca_tui.core.message_view import LONG_RESPONSE_LINES, LONG_USER_CHARS
 from broca_tui.core.turn_messages import (
     agent_source_label,
@@ -166,6 +167,10 @@ class TurnCardStateMixin:
             label = agent_source_label(text)
             blocks.append(f"{label}: {text}" if label else text)
         return "\n\n".join(blocks)
+
+    def _human_user_files_text(self) -> str:
+        """人类消息带的附件 chips（``data.files``；只发附件、不写字时靠它显示）。"""
+        return files_chips_text(list(getattr(self._turn, "user_files", None) or []))
 
     def _needs_user_fold(self) -> bool:
         """判断人类用户消息是否需要折叠（超过 300 字符，对齐 Web ``maxUserChars``）。"""

@@ -17,6 +17,12 @@ Terminal User Interface for the Broca Agent Framework, built with [Textual](http
   `tests/test_settings_web_parity.py`; the field tables live in `broca_tui/core/settings_{general,llm,mcp,validate}.py`
 - **Extensions** (same on/off state as Web, `configs/extensions.json`): message stats card in the right sidebar and
   voice input in the chat input box — enabled/disabled at runtime without restarting
+- **Input attachments**: paste a file path (drag & drop in the terminal) or press `Ctrl+V` to grab an image
+  straight from the system clipboard (pasted screenshots are named `pasted-<ms>.png`); `!` opens the same file
+  completion as `#` but **uploads** the selected file instead of inserting its path. Same backend path as the
+  Web 📎 (`POST /api/files/upload` → message `data.files` → `ref://` media ref → real multimodal input).
+  Uploads in flight or failed block sending (clear with `Ctrl+O`); types outside the backend whitelist fall back
+  to inserting the path so the agent can `read_file` it
 - **Crew Execution**: Submit and monitor orchestration executions
 - **Real-time Updates**: Socket.IO integration for live message streaming
 

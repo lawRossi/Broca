@@ -139,6 +139,14 @@ class TurnCard(
                     id="user-msg-text",
                     markup=False,
                 )
+                # 附件 chips（Web 简洁模式的「附件」行）：用户只发附件、不写字时，
+                # 没有这一行卡片上就只剩一个 👤 图标，看起来像发了个空消息。
+                yield Label(
+                    self._human_user_files_text(),
+                    classes="turn-user-files",
+                    id="user-files",
+                    markup=False,
+                )
         yield Label("展开全部", id="toggle-user-msg", classes="turn-fold-label")
         with Horizontal(
             classes="turn-user-message section-accent accent-user",
