@@ -44,6 +44,16 @@ MESSAGE_CARD_CSS = """
     MessageCard.message-system {
         border-left: solid $broca-gray-400;
     }
+    /* 简洁模式时间线里的「独立消息卡」（错误 / 系统通告）和 TurnCard 混排在同一列
+       （`#turn-area`），两者必须共用同一套外边距与内边距。以前这里沿用明细模式的
+       `margin: 0 0 1 0` + `padding: 1 1`，结果单独一条系统消息的卡片左右边缘比 turn
+       卡片各宽出 2 列、正文起点偏出 3 列（`x=0 / 正文 2` vs `x=2 / 正文 5`）—— 一屏上
+       就是几条没对齐的长条。明细模式单独成列，保持更窄的横向留白以容纳更多消息。 */
+    MessageCard.timeline-card {
+        margin: 0 2 2 2;
+        padding: 1 2;
+    }
+
     MessageCard .message-card-header {
         height: auto;
         width: 1fr;

@@ -202,3 +202,31 @@ async def test_scenario_still_breaks_without_patch() -> None:
             assert "会" not in rendered, f"预期「会」被切成空格，实际 {rendered!r}"
     finally:
         assert textual_cjk.apply(), "恢复补丁失败"
+
+
+async def test_apply_logs_at_debug_not_info(caplog, monkeypatch) -> None:
+    """``apply()`` 不许在 INFO 级别打日志 —— 那一行会漏到命令行上。
+
+    用户可见的现象：TUI 退出后，命令行上多出一行
+    ``17:01:45 | INFO | broca.logging_config:emit:173 - 已对 Textual 8.2.8 启用
+    CJK 双宽字符合成器补丁``。原因是 ``apply()`` 由 ``BrocaTUIApp.__init__`` 调用，
+    而终端隔离（``terminal_output_guard`` 摘掉 loguru 的 stderr sink）只在 ``run()``
+    里进 —— 隔离之前打出的 INFO 会径直写到终端主屏，Textual 退出还原主屏时就露出来了。
+    补丁生效只是内部细节，落 DEBUG（``log_level=DEBUG`` 时文件日志仍可查）。
+    """
+    import logging as _logging
+
+    from textual._compositor import Compositor
+
+    original = textual_cjk.original_render_chops()
+    assert original is not None, "补丁没保存原始实现，用例前提不成立"
+    # 还原成补丁前的实现 → 下一次 apply() 会真的重新打一遍（会走「已启用」日志分支）
+    monkeypatch.setattr(Compositor, "_render_chops", original)
+
+    with caplog.at_level(_logging.DEBUG, logger=textual_cjk.__name__):
+        assert textual_cjk.apply() is True
+
+    records = [r for r in caplog.records if r.name == textual_cjk.__name__]
+    assert records, "补丁重新应用后没有任何日志，级别断言会落空"
+    leaked = [(r.levelname, r.getMessage()) for r in records if r.levelno >= _logging.INFO]
+    assert not leaked, f"这些日志会漏到 TUI 之外的命令行上：{leaked}"

@@ -200,7 +200,13 @@ def apply() -> bool:
         _ORIGINAL_RENDER_CHOPS = current
 
     Compositor._render_chops = _render_chops_without_internal_cuts  # type: ignore[method-assign]
-    logger.info(
+    # 必须是 DEBUG：``apply()`` 由 ``BrocaTUIApp.__init__`` 调用，而终端隔离
+    # （``terminal_output_guard``，摘掉 loguru 的 stderr sink）只在 ``run()`` 里进 ——
+    # 这条日志打在隔离**之前**，INFO 级会径直写到终端主屏，Textual 退出还原主屏后
+    # 用户就看见命令行上多了一行「17:01:45 | INFO | ... 已对 Textual 8.2.8 启用
+    # CJK 双宽字符合成器补丁」。补丁生效属于内部细节，落 DEBUG 足够：
+    # ``log_level=DEBUG`` 时文件日志（agent.log）里照样查得到。
+    logger.debug(
         "已对 Textual %s 启用 CJK 双宽字符合成器补丁（上游 #6357）",
         getattr(textual, "__version__", "?"),
     )

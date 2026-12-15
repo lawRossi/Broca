@@ -10,6 +10,17 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
 
 - **特性**：轻量级，无需浏览器或图形界面，直接在终端运行
 - **启动方式**：直接运行 `broca`（落在最近一次会话的 chat 页）、`broca tui --session <id>` 直达某个会话
+- **「当前项目」= 启动目录**（对齐 VS Code 的「打开的文件夹」，`core/workspace.py` 与后端
+  `app/utils/workspace_scope.py`、`sessionLanding.ts` 三处同一口径：相等或位于其下）：
+  - **默认落点只在本项目内**——「上次打开的会话」（`tui.json` 的 `last_session_ids`，**按项目
+    分键**，与 VS Code 的 `globalState` 分键同因）→ 本项目第一个**普通**会话（编排会话进的是
+    编排面板，让位）→ chat 页空态；本项目没有会话时**绝不跨项目兜底**，空态文案会写明
+    「当前项目下没有会话」以及怎么查看全部。`--session <id>` 是显式指定，不受项目范围限制。
+    会话列表请求带 `workspace` 参数（服务端收窄），而不是取全库最新 N 条再本地过滤
+  - **会话管理页默认「只看当前项目」**（`#filter-workspace` 开关，可关掉看全库；筛选开着
+    且列表为空时空态提示「关闭开关可查看全部」）。过滤在**服务端**做，与 VS Code 抽屉一致
+- **LLM 下拉**：Agent 配置弹窗与新建会话弹窗里，provider 只有**一个**模型时会自动选上
+  （与 Web/VS Code 的 `loadModels()` 同一条规则，实现在 `core/llm_selection.py`）
 - **布局**：三栏（左：会话/Agent，中：消息流，右：Agent 信息 + 插件槽位）。左右两栏宽 = 终端列数的
   20%（`$broca-sidebar-width`），并以 22 列（`$broca-sidebar-min-width`）为下限，中栏吃剩余空间；
   断点自动重排（宽屏三栏 → 中屏隐右栏 → 窄屏单栏），运行中拉宽/收窄即时重排并**停在新消息处**；
@@ -36,6 +47,25 @@ Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，�
     离开页面同步释放设备。无能力时安静降级（无按钮 + 仅一次提示），细节见 [tui-voice-input.md](tui-voice-input.md)。
     **首次运行**会弹系统麦克风授权框，弹窗期间抓到的帧全是静音 → 探测判「不可用」并缓存在本进程，
     所以**授权后需要重启一次 TUI** 才会出现 🎤（提示文案里也写了这句）
+- **输入框附件（粘贴 / `!` 选择上传）**：与 Web 的 📎 走**同一条**链路
+  （`POST /api/files/upload` → 消息 `data.files` → 后端编 `ref://` → 多模态图片真正进模型上下文），
+  区别只在"怎么拿到文件"。终端只会把**文本**交给应用，所以三个入口各自成立：
+  - **拖拽/复制文件后粘贴**：Terminal / iTerm2 在拖文件进窗口时粘出的是**路径文本**，因此
+    「整段粘贴都是磁盘上真实存在的文件」时直接转成附件（认 Finder 的 `\ ` 转义、引号包裹、
+    `file://` URI 与多行一次多个文件）；**不是**路径就照原样插入正文，绝不吞掉用户贴进来的文字
+  - **`Ctrl+V`**：主动问系统剪贴板要图片（macOS `pngpaste` → `osascript «class PNGf»` →
+    `«class TIFF»` + `sips`；Linux `wl-paste` / `xclip`；Windows PowerShell），截图按
+    `pasted-<毫秒>.png` 命名后上传 —— 终端里「粘贴截图」本来是不可能事件，只能单独给一个键；
+    没有图片时退回文本粘贴（Textual 自带的 Ctrl+V 只读本应用写入的 `app.clipboard`，读不到系统剪贴板）。
+    **macOS 上必须按 `Ctrl+V`，`⌘V` 无效**：Terminal / iTerm2 会把 `⌘V` 当成自己的「粘贴为文本」，
+    剪贴板里只有图片时终端没有文本可贴 → 应用收不到任何事件（`super+v` 只在终端透传该键时才被识别）。
+    注意 `clipboard_files._run` 里**不能**同时用 `capture_output=True` 和 `stderr=DEVNULL`
+    （前者已含 `stderr=PIPE`，subprocess 会抛 `ValueError` → 剪贴板永远取空）
+  - **`!` 文件补全**：与 `#` 同一个补全源（`GET /files/complete`，目录仍可逐级钻取），选中即上传；
+    `#` 依然是「把路径插进正文、让 Agent 用 read_file 读」，两者语义不同不要混用。
+    后端白名单外的类型（如 `.py`）**不会**白跑一次必然 400 的上传，而是自动退回「插路径」
+  上传中 / 失败的附件显示在输入框上方的附件栏里并**拦住发送**（与 Web 一致：失败项要先清掉），
+  `Ctrl+O` 清空该栏；已发送的附件在简洁/明细两种卡片上都以 chips 显示
 - **仓库开发要装成可编辑**：`pip install -e broca-tui`。`scripts/install.sh` 装的是**快照副本**
   （`site-packages/broca_tui/`），而 `broca` 控制台脚本的 `sys.path[0]` 是 `venv/bin`，不含仓库根 ——
   于是「在仓库里改完 TUI 代码直接跑 `broca`」会加载旧副本，症状是**新功能/新插件静默不出现**而不是报错。

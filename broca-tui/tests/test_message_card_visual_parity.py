@@ -38,6 +38,7 @@ from textual.widgets import Button
 from broca_tui.core.models import TurnSummary
 from broca_tui.theme import tokens as theme_tokens
 from broca_tui.widgets.message.message_card import MessageCard
+from broca_tui.widgets.message.message_list import MessageList
 from broca_tui.widgets.message.turn_card import TurnCard
 from tests._themed_app import ThemedApp
 
@@ -383,3 +384,82 @@ async def test_message_card_has_no_per_kind_tinted_background():
     assert len(set(backgrounds.values())) == 2, (
         f"底色只应有「surface / surface-raised」两档，实际 {backgrounds}"
     )
+
+# ===========================================================================
+# 简洁模式：独立系统 / 错误消息卡必须与 TurnCard 同宽同列
+# ===========================================================================
+
+
+class _ConciseTimelineHost(ThemedApp):
+    """简洁模式时间线（turn 卡片 + 一条独立的系统通告混排在同一列）。"""
+
+    CSS_PATH = CSS_PATH
+
+    def compose(self):
+        yield MessageList(id="message-list")
+
+
+#: 一条独立进时间线的系统通告（与后端 ``agent_system_message`` 同构）。
+STANDALONE_NOTICE = {
+    "message_id": "m-notice",
+    "message_type": "agent_system_message",
+    "data": {"content": "Extracting session memory"},
+    "timestamp": 1000,
+}
+
+
+async def test_concise_standalone_message_aligns_with_turn_card():
+    """``agent_system_message`` 卡片与 turn 卡片左右对齐（外边距 / 内边距同口径）。
+
+    回归过的真实问题：``MessageCard`` 用的是明细模式的 ``margin: 0 0 1 0`` +
+    ``padding: 1 1``，而 ``TurnCard`` 是 ``margin: 0 2 2 2`` + ``padding: 1 2``。
+    两者在简洁模式下挂在同一个 ``#turn-area`` 里上下相邻，系统通告就比 turn 卡片
+    左右各宽出 2 列、正文起点偏出 3 列 —— 一屏上就是几条没对齐的长条。
+    """
+    app = _ConciseTimelineHost()
+    async with app.run_test(size=(120, 40)) as pilot:
+        message_list = app.query_one("#message-list", MessageList)
+        message_list.set_turn_summaries([make_turn()])
+        message_list.set_messages([STANDALONE_NOTICE])
+        for _ in range(20):
+            await pilot.pause(0.05)
+
+        area = message_list.query_one("#turn-area")
+        cards = {type(child).__name__: child for child in area.children}
+        assert set(cards) == {"TurnCard", "MessageCard"}, f"时间线没渲染出来：{cards}"
+        turn_card = cards["TurnCard"]
+        message_card = cards["MessageCard"]
+        assert "timeline-card" in message_card.classes, "独立消息卡没挂上时间线样式类"
+
+        assert int(message_card.region.x) == int(turn_card.region.x), (
+            f"左边没对齐：系统消息 x={message_card.region.x}，turn 卡 x={turn_card.region.x}"
+        )
+        assert int(message_card.region.width) == int(turn_card.region.width), (
+            f"宽度不一致：系统消息 {message_card.region.width}，turn 卡 {turn_card.region.width}"
+        )
+        # 正文起点（左侧边框 + 内边距之后）也要逐列对齐，否则标题行看着还是错位
+        assert int(message_card.content_region.x) == int(turn_card.content_region.x), (
+            "正文起点没对齐："
+            f"系统消息 {message_card.content_region.x}，turn 卡 {turn_card.content_region.x}"
+        )
+
+
+async def test_detail_mode_message_card_keeps_compact_margins():
+    """明细模式下卡片仍是「贴边 + 窄内边距」，不被简洁模式的对齐口径带偏。"""
+    app = _ConciseTimelineHost()
+    async with app.run_test(size=(120, 40)) as pilot:
+        message_list = app.query_one("#message-list", MessageList)
+        message_list.set_display_mode("detail")
+        message_list.set_messages([MESSAGE_SAMPLES["system"]])
+        for _ in range(20):
+            await pilot.pause(0.05)
+
+        card = next(
+            child
+            for child in message_list.query_one("#turn-area").children
+            if isinstance(child, MessageCard)
+        )
+        assert "timeline-card" not in card.classes
+        assert _padding(card) == (1, 1, 1, 1)
+        margin = card.styles.margin
+        assert (_cells(margin.left), _cells(margin.right)) == (0, 0)

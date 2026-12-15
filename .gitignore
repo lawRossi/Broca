@@ -587,3 +587,4 @@ alembic/versions
 # local copy is scratch state -- recreate with `--tier matrix --update-snapshots`.
 # The Playwright config next to it *is* versioned: the gate needs it.
 scripts/visual/snapshots/
+reports/

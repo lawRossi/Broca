@@ -2603,12 +2603,23 @@ App.-kbd-nav .extension-row:focus-within {
 
 /* ── 页头 ── */
 
+/* 页头高 4（内容 3 行 + 1 行底边框）：4 个管理屏（Task / Job 的列表 + 详情）
+   共用这一条。`align: left middle` 居中的是「所有子控件的包围盒」，所以只有当
+   子控件全是 1 行时，居中的结果才是「文字落在第 1 行」——上面空一行、下面也空
+   一行，页头不再把标题顶在终端最上沿。
+   为此把 `.nav-button` 的 `min-height: 3` 在本页头内压回 1 行：否则 3 行高的
+   「← 返回」会把包围盒撑到 3 行，居中偏移变成 0，标题又贴回顶部，且它的文字会
+   比标题低一行。 */
 .work-header {
-    height: 3;
+    height: 4;
     background: $broca-gray-100;
     border-bottom: solid $broca-gray-200;
     padding: 0 2;
     align: left middle;
+}
+
+.work-header .nav-button {
+    min-height: 1;
 }
 
 .work-title {

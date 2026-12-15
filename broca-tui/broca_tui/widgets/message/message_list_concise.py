@@ -147,11 +147,14 @@ class MessageListConciseMixin:
                         key=item.key,
                         create=(
                             # 同上：传源字典本身，卡片靠它的身份判断内容有没有变
+                            # `timeline-card`：本卡与 TurnCard 同列混排，要靠这个 class
+                            # 拿到与 turn 卡片一致的外边距 / 内边距（见 message_card_css）
                             lambda message=message: MessageCard(
                                 message=message,
                                 agent_name_map=agent_name_map,
                                 undo_enabled=undo_enabled,
                                 current_agent_id=current_agent_id,
+                                classes="timeline-card",
                             )
                         ),
                         update=(

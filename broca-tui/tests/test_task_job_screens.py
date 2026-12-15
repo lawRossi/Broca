@@ -517,6 +517,51 @@ async def test_stores_reset_page_on_filter_and_step_back_when_empty(offline_back
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# 页头留白（四个管理屏共用 .work-header）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("screen_factory", "title_text"),
+    [
+        (lambda: TaskListScreen(), "任务管理"),
+        (lambda: JobListScreen(), "定时任务管理"),
+        (lambda: TaskDetailScreen(task_id="task-alpha"), "任务详情"),
+        (lambda: JobDetailScreen(job_id="job-alpha"), "任务详情"),
+    ],
+    ids=["task-list", "job-list", "task-detail", "job-detail"],
+)
+async def test_work_header_keeps_one_blank_line_above(
+    offline_backend, screen_factory, title_text
+):
+    """页头文字统一离终端顶部空一行。
+
+    历史 bug：``.work-header`` 只高 3 行且 ``align: middle`` 居中的是**子控件包围盒**
+    ——「← 返回」按钮的 ``min-height: 3`` 把包围盒撑满 3 行，居中偏移变成 0，标题
+    直接贴在第 0 行；同时按钮文字比标题低一行。这里同时守住两件事：
+    第 0 行留白、以及页头内所有控件的文字落在同一行。
+    """
+    app = _host(screen_factory())
+    async with app.run_test(size=(140, 40)) as pilot:
+        await _settle(pilot, lambda: bool(app.screen.query(".work-header")))
+
+        header = app.screen.query_one(".work-header")
+        children = list(header.children)
+        assert header.region.y == 0 and header.region.height == 4
+        assert children, "页头不该是空壳"
+        assert {child.region.y for child in children} == {1}, (
+            "页头内所有控件（标题 / 计数 / 按钮）必须同处第 1 行："
+            f"{[(c.id, c.region.y) for c in children]}"
+        )
+
+        strips = app.screen._compositor.render_strips()
+        assert strips[0].text.strip() == "", "页头之上的第 0 行必须留白"
+        top_line = strips[1].text
+        assert title_text in top_line
+        assert "返回" in top_line, "「返回」按钮的文字应与标题同一行，而不是低一行"
+
+
 async def test_work_buttons_leave_no_focus_residue(offline_backend):
     """列表页的「刷新」「切换状态」按钮：点击 + 移开鼠标后必须回到静止态。"""
     from tests.test_focus_visible import _assert_no_residue
