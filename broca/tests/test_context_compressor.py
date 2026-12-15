@@ -405,3 +405,53 @@ class TestSubAgentInteractiveDisabled:
 
 
 from pathlib import Path
+
+
+# ---------------------------------------------------------------------------
+# 回归：字符串数值配置不得导致 '<' str/float 崩溃
+# ---------------------------------------------------------------------------
+
+
+class TestStringNumericConfigRegression:
+    """``session_trunc_percentage`` / ``session_trunc_threshold`` 若为字符串，
+    ``min(1.0, percentage)`` 会抛
+    ``'<' not supported between instances of 'str' and 'float'``。
+    压缩器必须做防御性强制转换。
+    """
+
+    def test_effective_threshold_with_string_percentage(self, tmp_path):
+        compressor = _init_compressor(tmp_path)
+        compressor._get_llm_config = lambda: {}
+        # 不应抛异常
+        result = compressor._get_effective_threshold(250000, "0.5")
+        assert isinstance(result, int)
+        assert result == 250000
+
+    def test_effective_threshold_with_string_absolute(self, tmp_path):
+        compressor = _init_compressor(tmp_path)
+        compressor._get_llm_config = lambda: {}
+        result = compressor._get_effective_threshold("250000", 0.5)
+        assert result == 250000
+
+    def test_effective_threshold_with_garbage_percentage(self, tmp_path):
+        compressor = _init_compressor(tmp_path)
+        compressor._get_llm_config = lambda: {}
+        # 非法百分比回退到 1.0，不崩溃
+        result = compressor._get_effective_threshold(250000, "not-a-number")
+        assert result == 250000
+
+    @pytest.mark.asyncio
+    async def test_check_and_compress_with_string_config(self, tmp_path):
+        """整条 check_and_compress 在字符串数值配置下仍能正常返回。"""
+        compressor = _init_compressor(tmp_path, last_context_length=50)
+        compressor._get_llm_config = lambda: {}
+        compressor.compact_config.session_trunc_percentage = "0.8"
+        compressor.compact_config.session_trunc_threshold = "100000"
+        compressor.compact_config.keep_steps = "5"
+
+        mock_context = MagicMock()
+        mock_context.history = []
+        compressor._session_manager.get_messages = AsyncMock(return_value=[])
+
+        stats = await compressor.check_and_compress(context=mock_context)
+        assert stats.truncated_count == 0

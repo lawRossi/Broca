@@ -320,6 +320,61 @@ def test_multiple_user_messages_and_author_flags():
     )
 
 
+# ---------------------------------------------------------------------------
+# process_manager 完成通知的展示门控（与 Web / VS Code 同一规则）
+# ---------------------------------------------------------------------------
+
+_PM_NOTIFY = (
+    "[Notify from process_manager]: [Background job finished] job_id: job-1\nexit_code: 0"
+)
+
+
+def test_process_manager_notice_hidden_when_human_message_present():
+    """本轮已有真人输入时，process_manager 的完成通知不再展示。"""
+    turn = _turn(user_messages=["帮我跑构建", _PM_NOTIFY], user_message_from_agent=[False, True])
+    assert get_display_user_message_entries(turn) == [("帮我跑构建", False)]
+    assert turn.user_messages == ["帮我跑构建", _PM_NOTIFY], "只影响展示，不改 store 聚合"
+
+
+def test_process_manager_notice_hidden_when_agent_message_present():
+    """本轮已有 Agent 消息时同样不展示。"""
+    turn = _turn(
+        user_messages=["[Request from scout]: ping", _PM_NOTIFY],
+        user_message_from_agent=[True, True],
+    )
+    assert get_display_user_message_entries(turn) == [("[Request from scout]: ping", True)]
+
+
+def test_process_manager_filter_keeps_author_flags_aligned():
+    """过滤后作者标记不能错位（process_manager 在中间也一样）。"""
+    turn = _turn(
+        user_messages=[_PM_NOTIFY, "human hi", "[Request from scout]: ping"],
+        user_message_from_agent=[True, False, True],
+    )
+    assert get_display_user_message_entries(turn) == [
+        ("human hi", False),
+        ("[Request from scout]: ping", True),
+    ]
+
+
+def test_process_manager_notice_kept_when_alone_in_turn():
+    """整轮只有 process_manager 通知时保留（卡片不能变成空白）。"""
+    turn = _turn(user_messages=[_PM_NOTIFY], user_message_from_agent=[True])
+    assert get_display_user_message_entries(turn) == [(_PM_NOTIFY, True)]
+
+
+def test_scheduler_notice_is_not_filtered():
+    """只门控 process_manager；scheduler 提醒照旧展示。"""
+    turn = _turn(
+        user_messages=["human hi", "[Notify from scheduler]: Reminder: check CI"],
+        user_message_from_agent=[False, True],
+    )
+    assert get_display_user_message_entries(turn) == [
+        ("human hi", False),
+        ("[Notify from scheduler]: Reminder: check CI", True),
+    ]
+
+
 def test_user_message_files_accumulate_across_messages():
     turn = _turn()
     seen: set[str] = set()

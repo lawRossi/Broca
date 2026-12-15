@@ -106,22 +106,27 @@ class ChatStoreBase:
         self.runner_info: dict[str, Any] | None = None
         self.runner_alive: bool = False
 
-        # Permission dialog state
+        # Permission dialog state（``turn_id`` / ``timeout`` 对齐 Web ``permissionSlice``：
+        # 只按 request_id / turn_id 精确关闭，绝不因其他 agent 的实时消息误关）
         self.permission_dialog: dict[str, Any] = {
             "visible": False,
             "request_id": None,
             "sender_id": None,
             "message": "",
             "request_type": "general",
+            "turn_id": None,
+            "timeout": None,
         }
 
-        # Agent query dialog state
+        # Agent query dialog state（ask_user，同上）
         self.agent_query_dialog: dict[str, Any] = {
             "visible": False,
             "request_id": None,
             "sender_id": None,
             "question": "",
             "options": [],
+            "turn_id": None,
+            "timeout": None,
         }
 
         # Callbacks
@@ -132,7 +137,7 @@ class ChatStoreBase:
         self._on_agent_query: Callable[[dict[str, Any]], None] | None = None
         self._on_message: Callable[[dict[str, Any]], None] | None = None
         self._on_connection_change: Callable[[bool], None] | None = None
-        self._on_dismiss_dialogs: Callable[[], None] | None = None
+        self._on_dismiss_dialogs: Callable[[dict[str, Any]], None] | None = None
 
     def on_change(self, callback: Callable[[], None]):
         """Register callback for general state changes."""
@@ -162,8 +167,12 @@ class ChatStoreBase:
         """Register callback for connection state changes."""
         self._on_connection_change = callback
 
-    def on_dismiss_dialogs(self, callback: Callable[[], None]):
-        """Register callback to dismiss active dialogs when new task messages arrive."""
+    def on_dismiss_dialogs(self, callback: Callable[[dict[str, Any]], None]):
+        """Register callback to close a dialog by precise scope.
+
+        Callback 收到 ``{"request_id": ...}`` 或 ``{"turn_id": ...}``，
+        只在匹配当前弹窗时才关闭（对齐 Web：其他 agent 的实时消息不影响弹窗）。
+        """
         self._on_dismiss_dialogs = callback
 
     def on_get_agent_name(self, callback: Callable[[str], str | None]):

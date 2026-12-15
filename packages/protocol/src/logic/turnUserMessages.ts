@@ -112,15 +112,40 @@ export function accumulateUserMessage(
 }
 
 /**
+ * 「来自 process_manager」的 user_message 前缀。
+ *
+ * 后台命令完成通知由 process_manager 经 AGENT_NOTIFY 通道投递，落库文本形如
+ * `[Notify from process_manager]: [Background job finished] …`。它不是人类输入，
+ * 也不是某个 Agent 的发言，属于**噪音**：一旦这一轮里已经有真人输入或 Agent
+ * 消息，它就不再单独展示（机器人「收到」一样的完成回执会把卡片撑长）。
+ */
+const PROCESS_MANAGER_PATTERN = /^\[Notify from process_manager\]/
+
+/** Whether a user message was produced by the process_manager system component. */
+export function isProcessManagerUserMessage(text: string): boolean {
+  return typeof text === 'string' && PROCESS_MANAGER_PATTERN.test(text.trimStart())
+}
+
+/** 原始（未过滤）消息文本列表：历史 API 回填数组优先，否则回退单条 userMessage。 */
+function rawUserMessageTexts(turn: UserMessagesTurn): string[] {
+  if (turn.userMessages?.length) return turn.userMessages
+  if (turn.userMessage) return [turn.userMessage]
+  return []
+}
+
+/**
  * TurnCard 实际要展示的 user 消息列表。
  *
  * 兼容两种数据源：历史 API 回填的 userMessages 数组、以及只有单条 userMessage 的
  * 旧数据（socket 首条消息 / 老版本后端）。与 web 端 displayUserMessages 一致。
+ *
+ * 过滤规则：**本轮存在其它消息（真人输入或 Agent 消息）时，process_manager 的
+ * 完成通知不再展示**；若整轮只有 process_manager 通知（例如用户在等后台任务、
+ * 没再输入），则保留它，避免卡片变成完全空白。TUI 侧
+ * `broca_tui/core/turn_messages.py` 保持同一规则。
  */
 export function getDisplayUserMessages(turn: UserMessagesTurn): string[] {
-  if (turn.userMessages?.length) return turn.userMessages
-  if (turn.userMessage) return [turn.userMessage]
-  return []
+  return getDisplayUserMessageEntries(turn).map((entry) => entry.text)
 }
 
 /**
@@ -130,8 +155,10 @@ export function getDisplayUserMessages(turn: UserMessagesTurn): string[] {
  */
 export function getDisplayUserMessageEntries(turn: UserMessagesTurn): UserMessageEntry[] {
   const flags = turn.userMessageFromAgent ?? []
-  return getDisplayUserMessages(turn).map((text, index) => ({
+  const entries = rawUserMessageTexts(turn).map((text, index) => ({
     text,
     fromAgent: flags[index] ?? false,
   }))
+  const relevant = entries.filter((entry) => !isProcessManagerUserMessage(entry.text))
+  return relevant.length > 0 ? relevant : entries
 }

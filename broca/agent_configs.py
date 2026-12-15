@@ -4,6 +4,57 @@ from dataclasses import asdict, dataclass, fields
 from broca.configs import ExecutionConfig, get_llm_defaults
 
 
+def _coerce_to_type(value, target_type):
+    """Best-effort coercion of a config value to the dataclass field's type.
+
+    Config values can arrive as strings (e.g. ``"0.5"`` from a JSON / YAML /
+    TUI form round-trip) even though the dataclass declares ``float``/``int``.
+    Left uncoerced, later numeric comparisons such as ``min(1.0, percentage)``
+    blow up with ``'<' not supported between instances of 'str' and 'float'``.
+    Unknown / unrecognisable values are returned unchanged.
+    """
+    if value is None or target_type is None:
+        return value
+    # Only handle the primitive types we actually use in these configs.
+    if target_type is bool:
+        return value
+    if target_type is int and not isinstance(value, bool):
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return value
+    if target_type is float:
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return value
+    if target_type is str:
+        try:
+            return str(value)
+        except (TypeError, ValueError):
+            return value
+    return value
+
+
+def _coerce_config(dataclass_type, data):
+    """Build ``dataclass_type`` from ``data`` dict, coercing values to field types.
+
+    Unknown keys are ignored. Used so that string-typed numbers coming from
+    JSON/YAML/TUI don't poison downstream numeric logic.
+    """
+    if isinstance(data, dataclass_type):
+        return data
+    if not isinstance(data, dict):
+        return data
+    field_types = {f.name: f.type for f in fields(dataclass_type)}
+    kwargs = {}
+    for key, value in data.items():
+        if key not in field_types:
+            continue
+        kwargs[key] = _coerce_to_type(value, field_types[key])
+    return dataclass_type(**kwargs)
+
+
 @dataclass
 class PersistentMemoryConfig:
     """持久化记忆提取配置"""
@@ -113,17 +164,15 @@ class AgentConfig:
             if key not in agent_config.__dict__:
                 continue
             if key == "persistent_memory_config":
-                if isinstance(config[key], dict):
-                    agent_config.persistent_memory_config = PersistentMemoryConfig(
-                        **config[key]
+                if isinstance(config[key], (dict, PersistentMemoryConfig)):
+                    agent_config.persistent_memory_config = _coerce_config(
+                        PersistentMemoryConfig, config[key]
                     )
-                elif isinstance(config[key], PersistentMemoryConfig):
-                    agent_config.persistent_memory_config = config[key]
             elif key == "compact_config":
-                if isinstance(config[key], dict):
-                    agent_config.compact_config = ContextCompactConfig(**config[key])
-                elif isinstance(config[key], ContextCompactConfig):
-                    agent_config.compact_config = config[key]
+                if isinstance(config[key], (dict, ContextCompactConfig)):
+                    agent_config.compact_config = _coerce_config(
+                        ContextCompactConfig, config[key]
+                    )
             elif key == "communication_policy":
                 if isinstance(config[key], dict):
                     agent_config.communication_policy = _parse_communication_policy(

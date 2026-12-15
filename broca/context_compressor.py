@@ -190,6 +190,15 @@ class DefaultContextCompressor(ContextCompressor):
         )
         self.keep_steps = getattr(compact_config, "keep_steps", 5)
         self.turns = getattr(compact_config, "sliding_window_turns", 1)
+        # Defensive coercion: these may arrive as strings from config round-trips.
+        try:
+            self.keep_steps = int(self.keep_steps)
+        except (TypeError, ValueError):
+            self.keep_steps = 5
+        try:
+            self.turns = int(self.turns)
+        except (TypeError, ValueError):
+            self.turns = 1
 
         # Token threshold check (skipped when force=True)
         if not force:
@@ -262,6 +271,14 @@ class DefaultContextCompressor(ContextCompressor):
 
         有效阈值 = min(绝对阈值, context_window * percentage)
         """
+        try:
+            absolute_threshold = int(absolute_threshold)
+        except (TypeError, ValueError):
+            absolute_threshold = 0
+        try:
+            percentage = float(percentage)
+        except (TypeError, ValueError):
+            percentage = 1.0
         percentage = max(0.05, min(1.0, percentage))
 
         llm_config = self._get_llm_config()

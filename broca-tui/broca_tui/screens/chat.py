@@ -106,6 +106,9 @@ class ChatScreen(
 
         # Track active dialog for auto-dismiss on new task messages
         self._active_dialog: ModalScreen | None = None
+        # 活动弹窗的精确归属（request_id / turn_id），用于按范围关闭而非「任意消息全关」
+        self._active_dialog_request_id: str | None = None
+        self._active_dialog_turn_id: str | None = None
 
         # 离开页面检测：记录 screen 创建时间，兜底后台打开的场景
         self._leave_timestamp: float = 0.0

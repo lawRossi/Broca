@@ -309,8 +309,7 @@ class Communicate(Tool):
                     status=ToolStatus.SUCCESS,
                     content=(
                         f"Task '{task_id}' delegated to '{target}' . "
-                        f"Target will send a receipt asynchronously; monitor via "
-                        f"task_management (action='get', task_id='{task_id}')."
+                        "Target reports the outcome asynchronously."
                     ),
                 )
             else:

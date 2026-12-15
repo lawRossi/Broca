@@ -107,6 +107,8 @@ class ChatSocketMixin:
             self.permission_dialog["request_type"] = message.data.get(
                 "request_type", "general"
             )
+            self.permission_dialog["turn_id"] = message.turn_id
+            self.permission_dialog["timeout"] = message.data.get("timeout")
             if self._on_permission:
                 self._on_permission(self.permission_dialog)
 
@@ -119,6 +121,8 @@ class ChatSocketMixin:
                 "question"
             ) or message.data.get("content", "")
             self.agent_query_dialog["options"] = message.data.get("options", [])
+            self.agent_query_dialog["turn_id"] = message.turn_id
+            self.agent_query_dialog["timeout"] = message.data.get("timeout")
             if self._on_agent_query:
                 self._on_agent_query(self.agent_query_dialog)
 

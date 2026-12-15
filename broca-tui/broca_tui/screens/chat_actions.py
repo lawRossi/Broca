@@ -169,6 +169,9 @@ class ChatActionsMixin:
             request_type=dialog_data.get("request_type", "general"),
         )
         self._active_dialog = dialog
+        self._active_dialog_request_id = dialog_data.get("request_id")
+        self._active_dialog_turn_id = dialog_data.get("turn_id")
+        timer = self._arm_dialog_timeout(dialog, dialog_data.get("timeout"))
         try:
             result = await self.app.push_screen_wait(dialog)
             if result and result.get("action") == "permission_response":
@@ -176,7 +179,9 @@ class ChatActionsMixin:
                 session_action = result.get("session_action")
                 await self._chat_store.respond_permission(granted, session_action)
         finally:
-            self._active_dialog = None
+            if timer is not None:
+                timer.stop()
+            self._clear_active_dialog()
 
     async def _show_agent_query_dialog(self, dialog_data: dict[str, Any]):
         """Show agent query dialog.
@@ -191,18 +196,70 @@ class ChatActionsMixin:
             sender_id=dialog_data.get("sender_id"),
         )
         self._active_dialog = dialog
+        self._active_dialog_request_id = dialog_data.get("request_id")
+        self._active_dialog_turn_id = dialog_data.get("turn_id")
+        timer = self._arm_dialog_timeout(dialog, dialog_data.get("timeout"))
         try:
             result = await self.app.push_screen_wait(dialog)
             if result and result.get("action") == "user_answer":
                 await self._chat_store.respond_user_answer(result.get("answer", ""))
         finally:
-            self._active_dialog = None
+            if timer is not None:
+                timer.stop()
+            self._clear_active_dialog()
 
-    def _dismiss_active_dialog(self):
-        """Dismiss the currently active dialog (if any) when new task messages arrive."""
-        if self._active_dialog is not None:
-            self._active_dialog.dismiss(None)
-            self._active_dialog = None
+    def _arm_dialog_timeout(self, dialog, timeout):
+        """本地兜底定时器（对齐 Web permissionSlice ``armTimer``）。
+
+        ``timeout`` 来自请求的 ``data.timeout``；服务端超时不会广播
+        request_resolved，因此这里在 ``timeout + 5s`` 后自行关闭，避免弹窗
+        在漏收 turn_end 时永久悬挂。没有 timeout 时不设置。
+        """
+        try:
+            seconds = float(timeout)
+        except (TypeError, ValueError):
+            return None
+        if seconds <= 0:
+            return None
+
+        def _close() -> None:
+            if self._active_dialog is dialog:
+                self._clear_active_dialog()
+                try:
+                    dialog.dismiss(None)
+                except Exception:
+                    pass
+
+        return self.set_timer(seconds + 5, _close)
+
+    def _clear_active_dialog(self) -> None:
+        self._active_dialog = None
+        self._active_dialog_request_id = None
+        self._active_dialog_turn_id = None
+
+    def _dismiss_active_dialog(
+        self, turn_id: str | None = None, request_id: str | None = None
+    ):
+        """按精确范围关闭弹窗（对齐 Web：其他 agent 消息不会误关）。
+
+        * ``request_id`` 非空：仅当活动弹窗属于该 request 时关闭；
+        * ``turn_id`` 非空：仅当活动弹窗属于该 turn 时关闭；
+        * 两者皆空：不关闭（不再做「任意消息全关」）。
+        """
+        dialog = self._active_dialog
+        if dialog is None:
+            return
+        if request_id is not None and self._active_dialog_request_id != request_id:
+            return
+        if turn_id is not None and self._active_dialog_turn_id != turn_id:
+            return
+        if request_id is None and turn_id is None:
+            return
+        self._clear_active_dialog()
+        try:
+            dialog.dismiss(None)
+        except Exception:
+            pass
 
     def _abort_agent(self, agent_id: str) -> None:
         """Handle agent abort from sidebar button (called directly by AgentCard)."""

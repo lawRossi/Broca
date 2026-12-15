@@ -22,6 +22,7 @@ import {
   getDisplayUserMessageEntries,
   getDisplayUserMessages,
   isAgentSourcedUserMessage,
+  isProcessManagerUserMessage,
   type UserMessagesTurn,
 } from './turnUserMessages.ts'
 
@@ -186,4 +187,75 @@ test('raw_input 为空串时同样回退到 content', () => {
   accumulateUserMessage(turn, 'm-empty', { raw_input: '', content: JSON.stringify({ content: '来自 content' }) }, seen)
 
   assert.deepEqual(turn.userMessages, ['来自 content'])
+})
+
+// ---------------------------------------------------------------------------
+// process_manager 完成通知的展示门控（Web / VS Code / TUI 同一规则）
+// ---------------------------------------------------------------------------
+
+const PROCESS_MANAGER_NOTIFY = '[Notify from process_manager]: [Background job finished] job_id: job-1\nexit_code: 0'
+
+test('本轮已有真人输入时，process_manager 的完成通知不再展示', () => {
+  const turn: UserMessagesTurn = {
+    userMessage: '帮我跑一下构建',
+    userMessages: ['帮我跑一下构建', PROCESS_MANAGER_NOTIFY],
+    userMessageFromAgent: [false, true],
+    userFiles: null,
+  }
+  assert.deepEqual(getDisplayUserMessages(turn), ['帮我跑一下构建'])
+  assert.deepEqual(getDisplayUserMessageEntries(turn), [{ text: '帮我跑一下构建', fromAgent: false }])
+})
+
+test('本轮已有 Agent 消息时，process_manager 的完成通知同样不展示', () => {
+  const turn: UserMessagesTurn = {
+    userMessage: '[Request from scout]: ping',
+    userMessages: ['[Request from scout]: ping', PROCESS_MANAGER_NOTIFY],
+    userMessageFromAgent: [true, true],
+    userFiles: null,
+  }
+  assert.deepEqual(getDisplayUserMessageEntries(turn), [{ text: '[Request from scout]: ping', fromAgent: true }])
+})
+
+test('作者标记与文本在过滤后仍然对齐（不能错位）', () => {
+  const turn: UserMessagesTurn = {
+    userMessage: PROCESS_MANAGER_NOTIFY,
+    userMessages: [PROCESS_MANAGER_NOTIFY, 'human hi', '[Request from scout]: ping'],
+    userMessageFromAgent: [true, false, true],
+    userFiles: null,
+  }
+  assert.deepEqual(getDisplayUserMessageEntries(turn), [
+    { text: 'human hi', fromAgent: false },
+    { text: '[Request from scout]: ping', fromAgent: true },
+  ])
+})
+
+test('整轮只有 process_manager 通知时保留展示（卡片不能变成空白）', () => {
+  const turn: UserMessagesTurn = {
+    userMessage: PROCESS_MANAGER_NOTIFY,
+    userMessages: [PROCESS_MANAGER_NOTIFY],
+    userMessageFromAgent: [true],
+    userFiles: null,
+  }
+  assert.deepEqual(getDisplayUserMessageEntries(turn), [{ text: PROCESS_MANAGER_NOTIFY, fromAgent: true }])
+})
+
+test('scheduler 提醒不受影响（只门控 process_manager）', () => {
+  const turn: UserMessagesTurn = {
+    userMessage: 'human hi',
+    userMessages: ['human hi', '[Notify from scheduler]: Reminder: check CI'],
+    userMessageFromAgent: [false, true],
+    userFiles: null,
+  }
+  assert.deepEqual(getDisplayUserMessageEntries(turn), [
+    { text: 'human hi', fromAgent: false },
+    { text: '[Notify from scheduler]: Reminder: check CI', fromAgent: true },
+  ])
+})
+
+test('isProcessManagerUserMessage：只认 process_manager 通知前缀', () => {
+  assert.equal(isProcessManagerUserMessage(PROCESS_MANAGER_NOTIFY), true)
+  assert.equal(isProcessManagerUserMessage(`  ${PROCESS_MANAGER_NOTIFY}`), true)
+  assert.equal(isProcessManagerUserMessage('[Notify from scheduler]: x'), false)
+  assert.equal(isProcessManagerUserMessage('[Notify from scout]: x'), false)
+  assert.equal(isProcessManagerUserMessage('process_manager 说你好'), false)
 })

@@ -35,6 +35,7 @@ __all__ = [
     "get_display_user_message_entries",
     "get_display_user_messages",
     "is_agent_sourced_user_message",
+    "is_process_manager_message",
     "is_system_source",
 ]
 
@@ -156,8 +157,13 @@ def agent_source_label(text: str) -> str:
     return f"来自 {source}" if is_system_source(source) else f"来自 Agent · {source}"
 
 
-def get_display_user_messages(turn: Any) -> list[str]:
-    """卡片实际要展示的用户消息列表（兼容只有 ``user_message`` 的旧数据）。"""
+def is_process_manager_message(text: str) -> bool:
+    """这条 user_message 是不是 process_manager 的完成通知（后台命令回执）。"""
+    return isinstance(text, str) and text.lstrip().startswith("[Notify from process_manager]")
+
+
+def _raw_user_message_texts(turn: Any) -> list[str]:
+    """原始（未过滤）用户消息文本：``user_messages`` 优先，回退单条 ``user_message``。"""
     messages = list(getattr(turn, "user_messages", None) or [])
     if messages:
         return messages
@@ -165,14 +171,25 @@ def get_display_user_messages(turn: Any) -> list[str]:
     return [single] if single else []
 
 
+def get_display_user_messages(turn: Any) -> list[str]:
+    """卡片实际要展示的用户消息列表（兼容只有 ``user_message`` 的旧数据）。
+
+    过滤规则与 Web ``getDisplayUserMessages`` 一致：**本轮存在其它消息（真人输入或
+    Agent 消息）时，process_manager 的完成通知不再展示**；若整轮只有它，则保留，
+    避免卡片变成空白。
+    """
+    return [text for text, _from_agent in get_display_user_message_entries(turn)]
+
+
 def get_display_user_message_entries(turn: Any) -> list[tuple[str, bool]]:
     """同 :func:`get_display_user_messages`，但保留每条的作者标记（``(文本, 是否 agent)``）。
 
     标记缺失 / 短于文本列表时按 ``False``（= 人类）兜底，保持旧数据可渲染。
     """
-    texts = get_display_user_messages(turn)
     flags = list(getattr(turn, "user_message_from_agent", None) or [])
-    return [
+    entries = [
         (text, bool(flags[index]) if index < len(flags) else False)
-        for index, text in enumerate(texts)
+        for index, text in enumerate(_raw_user_message_texts(turn))
     ]
+    relevant = [entry for entry in entries if not is_process_manager_message(entry[0])]
+    return relevant or entries

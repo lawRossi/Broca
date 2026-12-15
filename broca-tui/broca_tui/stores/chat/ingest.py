@@ -47,6 +47,22 @@ class ChatIngestMixin:
                 self.update_turn_on_step_event(msg_type, step_turn_id, data)
             return
 
+        # ── 请求已被应答：按 request_id 精确关闭对应弹窗（对齐 Web onRequestResolved）──
+        # 会话级广播：只关闭匹配 requestId 的弹窗，其他端/其他 agent 的弹窗不受影响。
+        if msg_type == "request_resolved":
+            request_id = data.get("request_id")
+            matched = False
+            if isinstance(request_id, str) and request_id:
+                if self.permission_dialog.get("request_id") == request_id:
+                    self.permission_dialog["visible"] = False
+                    matched = True
+                if self.agent_query_dialog.get("request_id") == request_id:
+                    self.agent_query_dialog["visible"] = False
+                    matched = True
+            if matched and self._on_dismiss_dialogs:
+                self._on_dismiss_dialogs({"request_id": request_id})
+            return
+
         # ── 明细模式：就地累积消息（preserveLive：切换显示模式不清空） ──
         # 简洁模式也照常累积，切到明细时才有「已流出来的字」可保留（G2 / F5）。
         self._accumulate_live_message(msg_dict)
@@ -115,11 +131,9 @@ class ChatIngestMixin:
                     agent_id = turn.agent_id
             if agent_id and self._on_message:
                 self._on_message({"type": "agent_active", "agent_id": agent_id})
-            # 收到 agent 任务进展时自动关闭对话框（对齐 Web 行为）
-            self.permission_dialog["visible"] = False
-            self.agent_query_dialog["visible"] = False
-            if self._on_dismiss_dialogs:
-                self._on_dismiss_dialogs()
+            # 注意：不再因「任意 agent 的实时进展」关闭权限/ask_user 弹窗 —— 这正是
+            # 其他 agent 消息把弹窗顶掉的 bug。弹窗只在 request_resolved / 对应
+            # turn_end / 本地超时三种情况下关闭（与 Web permissionSlice 一致）。
 
         # Agent status: turn_start / turn_end 也在 message 事件中处理（对齐 Web 版单一路径）
         # 避免与 @self._socket.on("turn_start") / @self._socket.on("turn_end") 双路径竞争
@@ -129,8 +143,28 @@ class ChatIngestMixin:
                 self._on_message({"type": "turn_start", "agent_id": agent_id})
         elif msg_type == "turn_end":
             agent_id = msg_dict.get("sender_id", "") or msg_dict.get("agent_id", "")
+            turn_id = msg_dict.get("turn_id", "") or data.get("turn_id", "")
             if agent_id and self._on_message:
-                self._on_message({"type": "turn_end", "agent_id": agent_id})
+                self._on_message(
+                    {"type": "turn_end", "agent_id": agent_id, "turn_id": turn_id}
+                )
+            # turn 结束兜底关闭：只关闭属于这一轮的弹窗（对齐 Web closeDialogsForTurn）
+            if turn_id:
+                matched = False
+                if (
+                    self.permission_dialog.get("visible")
+                    and self.permission_dialog.get("turn_id") == turn_id
+                ):
+                    self.permission_dialog["visible"] = False
+                    matched = True
+                if (
+                    self.agent_query_dialog.get("visible")
+                    and self.agent_query_dialog.get("turn_id") == turn_id
+                ):
+                    self.agent_query_dialog["visible"] = False
+                    matched = True
+                if matched and self._on_dismiss_dialogs:
+                    self._on_dismiss_dialogs({"turn_id": turn_id})
 
         # ── 简洁模式：user_message 累积进 turn 的用户消息（多条 / 作者标记 / 附件） ──
         if msg_type == "user_message":

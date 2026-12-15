@@ -324,6 +324,55 @@ class TestResolveConfigsPath:
 
 
 # ---------------------------------------------------------------------------
+# 回归：compact_config 字符串数值应被强制转换（避免压缩崩溃）
+# ---------------------------------------------------------------------------
+
+
+class TestCompactConfigTypeCoercion:
+    """JSON/YAML/TUI 往返可能把数值变成字符串，导致压缩时 str<float 崩溃。"""
+
+    def test_from_config_coerces_string_numbers(self):
+        from broca.agent_configs import AgentConfig
+
+        cfg = AgentConfig.from_config(
+            {
+                "compact_config": {
+                    "session_trunc_threshold": "100000",
+                    "session_trunc_percentage": "0.25",
+                    "keep_steps": "5",
+                    "sliding_window_turns": "2",
+                }
+            }
+        )
+        cc = cfg.compact_config
+        assert cc.session_trunc_threshold == 100000
+        assert isinstance(cc.session_trunc_threshold, int)
+        assert cc.session_trunc_percentage == 0.25
+        assert isinstance(cc.session_trunc_percentage, float)
+        assert cc.keep_steps == 5
+        assert isinstance(cc.keep_steps, int)
+        assert cc.sliding_window_turns == 2
+        assert isinstance(cc.sliding_window_turns, int)
+
+    def test_from_config_ignores_unknown_keys(self):
+        from broca.agent_configs import AgentConfig
+
+        cfg = AgentConfig.from_config(
+            {"compact_config": {"session_trunc_percentage": 0.5, "bogus": 1}}
+        )
+        assert cfg.compact_config.session_trunc_percentage == 0.5
+        assert not hasattr(cfg.compact_config, "bogus")
+
+    def test_persistent_memory_config_coercion(self):
+        from broca.agent_configs import AgentConfig
+
+        cfg = AgentConfig.from_config(
+            {"persistent_memory_config": {"auto_extract": True, "steps_between_updates": "10"}}
+        )
+        assert cfg.persistent_memory_config.steps_between_updates == 10
+
+
+# ---------------------------------------------------------------------------
 # P2-4: pythonpath guard
 # ---------------------------------------------------------------------------
 

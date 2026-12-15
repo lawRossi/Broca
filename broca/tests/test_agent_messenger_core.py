@@ -439,17 +439,32 @@ class _FakeContext:
 class FakeHandlerAgent:
     """Minimal object exposing what the Agent handler methods touch."""
 
-    def __init__(self, messenger, run_result=None, run_raises=None, latest=""):
+    def __init__(
+        self,
+        messenger,
+        run_result=None,
+        run_raises=None,
+        latest="",
+        tool_names=(),
+    ):
         self.agent_id = messenger.agent_id
         self.messenger = messenger
         self.context = _FakeContext(latest)
         self._run_result = run_result
         self._run_raises = run_raises
+        # 每个 agent 的工具集：tool_mapping 是权威来源（{name: Tool}）
+        self.tool_mapping = {name: object() for name in tool_names}
+        self.last_run_message = None
 
     async def run(self, message, from_agent=False, call_chain=None):
+        self.last_run_message = message
         if self._run_raises is not None:
             raise self._run_raises
         return self._run_result
+
+    # 复用真实实现（Agent._has_tool 只依赖 tool_mapping / tools）
+    _has_tool = Agent._has_tool
+    _send_delegate_receipt = Agent._send_delegate_receipt
 
 
 def _incoming_request_comm(request_id: str = "req-1", source="B") -> AgentCommunication:
@@ -588,6 +603,122 @@ class TestDelegateReceiptGuarantee:
         receipt = comm.sent[-1]["data"]
         assert receipt["kind"] == "delegate_receipt"
         assert "aborted" in receipt["content"]
+
+
+class TestDelegateReceiptWhenTargetHasCommunicate:
+    """回归：接收方 agent 有 communicate 工具时不再自动把最后一条消息当回执。
+
+    背景：目标 agent 自己就能通过 communicate 向委派方汇报结果，框架再补一条
+    「最后一条 assistant 消息」既重复又可能把无关的收尾文本当成回执。
+    因此 success 路径改为静默（由目标 agent 自己发），但 task-not-found /
+    abort / error / 异常这些「目标来不及汇报」的路径仍由框架兜底发回执。
+    """
+
+    @pytest.mark.asyncio
+    async def test_success_path_does_not_send_auto_receipt(self):
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing={"task-1"})
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(
+            m,
+            run_result=ExecutionResult(
+                status=ExecutionStatus.COMPLETED, message="done!"
+            ),
+            latest="the last assistant message",
+            tool_names=("communicate",),
+        )
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("task-1"))
+        # 没有任何 delegate_receipt 被自动发出
+        assert [s for s in comm.sent if s["data"].get("kind") == "delegate_receipt"] == []
+        assert comm.sent == []
+
+    @pytest.mark.asyncio
+    async def test_delegate_prompt_tells_agent_to_report_itself(self):
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing={"task-1"})
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(
+            m,
+            run_result=ExecutionResult(status=ExecutionStatus.COMPLETED, message="ok"),
+            tool_names=("communicate",),
+        )
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("task-1"))
+        content = agent.last_run_message.data["content"]
+        assert "No automatic receipt will be sent" in content
+        assert "communicate" in content
+        assert "task-1" in content
+
+    @pytest.mark.asyncio
+    async def test_task_not_found_still_sends_auto_receipt(self):
+        """目标 agent 根本没跑，唯一的信号只能由框架发出。"""
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing=set())
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(m, tool_names=("communicate",))
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("gone"))
+        receipt = comm.sent[-1]["data"]
+        assert receipt["kind"] == "delegate_receipt"
+        assert "Task not found" in receipt["content"]
+
+    @pytest.mark.asyncio
+    async def test_error_path_still_sends_auto_receipt(self):
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing={"task-1"})
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(
+            m,
+            run_result=ExecutionResult(
+                status=ExecutionStatus.ERROR, message="boom", error="boom"
+            ),
+            tool_names=("communicate",),
+        )
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("task-1"))
+        receipt = comm.sent[-1]["data"]
+        assert receipt["kind"] == "delegate_receipt"
+        assert "fail to finish the task" in receipt["content"]
+
+    @pytest.mark.asyncio
+    async def test_exception_path_still_sends_auto_receipt(self):
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing={"task-1"})
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(
+            m, run_raises=RuntimeError("kaboom"), tool_names=("communicate",)
+        )
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("task-1"))
+        receipt = comm.sent[-1]["data"]
+        assert receipt["kind"] == "delegate_receipt"
+        assert "kaboom" in receipt["content"]
+
+    @pytest.mark.asyncio
+    async def test_without_communicate_tool_keeps_last_message_receipt(self):
+        """无 communicate 工具的 agent 没有回话通道，保留「最后一条消息」兜底。"""
+        comm = FakeCommunicator()
+        tm = FakeTaskManager(existing={"task-1"})
+        m = await make_messenger(communicator=comm, task_manager=tm)
+        agent = FakeHandlerAgent(
+            m,
+            run_result=ExecutionResult(
+                status=ExecutionStatus.COMPLETED, message="done!"
+            ),
+            latest="fallback last message",
+        )
+        await Agent._handle_incoming_delegate(agent, _incoming_delegate_comm("task-1"))
+        receipt = comm.sent[-1]["data"]
+        assert receipt["kind"] == "delegate_receipt"
+        assert receipt["content"] == "fallback last message"
+
+    def test_has_tool_detects_mapping_and_formatted_entries(self):
+        stub_messenger = type("M", (), {"agent_id": "A"})()
+        agent = FakeHandlerAgent(stub_messenger, tool_names=("communicate",))
+        assert agent._has_tool("communicate") is True
+        assert agent._has_tool("bash") is False
+
+        formatted_only = type("A", (), {})()
+        formatted_only.tools = [
+            {"type": "function", "function": {"name": "communicate"}}
+        ]
+        assert Agent._has_tool(formatted_only, "communicate") is True
 
 
 # ---------------------------------------------------------------------------

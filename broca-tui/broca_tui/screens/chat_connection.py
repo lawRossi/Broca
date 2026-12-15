@@ -164,8 +164,12 @@ class ChatConnectionMixin:
             lambda connected: self._on_connection_change(connected)
         )
 
-        # 收到 agent 任务进展时自动关闭对话框
-        self._chat_store.on_dismiss_dialogs(lambda: self._dismiss_active_dialog())
+        # 收到 request_resolved / 对应 turn_end 时按范围关闭弹窗（对齐 Web）
+        self._chat_store.on_dismiss_dialogs(
+            lambda scope: self._dismiss_active_dialog(
+                turn_id=scope.get("turn_id"), request_id=scope.get("request_id")
+            )
+        )
 
         # 简洁模式：注入 agent name 查询回调
         self._chat_store.on_get_agent_name(

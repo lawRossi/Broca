@@ -652,16 +652,46 @@ class Agent:
                     f"Failed to send request reply {comm.request_id}: {e}"
                 )
 
+    def _has_tool(self, tool_name: str) -> bool:
+        """Whether this agent currently has ``tool_name`` in its tool set.
+
+        ``tool_mapping`` is the authoritative source (``{name: Tool}``, kept in
+        sync when MCP tools are merged); ``self.tools`` (formatted dicts) is a
+        defensive fallback for partially-built agents.
+        """
+        if tool_name in (getattr(self, "tool_mapping", None) or {}):
+            return True
+        for entry in getattr(self, "tools", None) or []:
+            if not isinstance(entry, dict):
+                continue
+            name = entry.get("name") or (entry.get("function") or {}).get("name")
+            if name == tool_name:
+                return True
+        return False
+
     async def _handle_incoming_delegate(self, comm: AgentCommunication):
         """Handle an incoming ``AGENT_DELEGATE`` (task assignment).
 
-        Validates ``task_id`` and *guarantees* a receipt via
-        ``notify(kind="delegate_receipt")`` (try/finally, single receipt on every
-        path: normal / not-found / error).
+        Validates ``task_id`` and makes sure the delegator is informed:
+
+        - If this agent has the ``communicate`` tool it is expected to report
+          the outcome itself, so on the success path **no** automatic receipt is
+          sent — the last assistant message is NOT recycled as a receipt (the
+          delegate prompt tells the agent to report back). This avoids a
+          duplicated / stale "last message" being mistaken for the receipt.
+        - Framework-side receipts are still sent whenever the agent could not
+          report on its own: task not found / aborted / error / exception.
+        - Without the ``communicate`` tool the last assistant message is used as
+          the receipt (legacy behaviour — the agent has no channel to reply).
+
+        Every emitted receipt goes through ``notify(kind="delegate_receipt")``
+        (try/finally, at most one receipt per path).
         """
         call_chain = CallChain.from_dict(comm.call_chain)
         task_id = comm.task_id
+        self_can_report = self._has_tool("communicate")
         receipt = "done"
+        send_auto_receipt = True
         try:
             task = (
                 await self.messenger._task_manager.get_task(task_id)
@@ -671,12 +701,17 @@ class Agent:
             if task is None:
                 receipt = "Task not found"
                 return  # finally still sends one receipt
-            msg = MessageProtocol.create_user_message(
-                content=(
-                    f"[Delegate task {task_id} from {comm.source_agent}]: "
-                    f"{comm.content}"
-                )
+            content = (
+                f"[Delegate task {task_id} from {comm.source_agent}]: "
+                f"{comm.content}"
             )
+            if self_can_report:
+                content += (
+                    "\n\n[When finished, report the result to "
+                    f"'{comm.source_agent}' with communicate "
+                    "(mode='notify').]"
+                )
+            msg = MessageProtocol.create_user_message(content=content)
             msg.data["task_id"] = task_id
             result = await self.run(msg, from_agent=True, call_chain=call_chain)
             if result.status == ExecutionStatus.ABORTED:
@@ -686,24 +721,38 @@ class Agent:
                 ExecutionStatus.DEAD_LOOP,
             ):
                 receipt = "fail to finish the task"
+            elif self_can_report:
+                # Agent owns the receipt now — do not recycle its last message.
+                send_auto_receipt = False
             else:
                 receipt = self.context.get_latest_assistant_message()
         except Exception as e:  # noqa: BLE001
             receipt = f"Failed: {e}"
         finally:
-            # Single best-effort receipt; if the delegator is offline the
-            # routing_failed is logged, not re-raised.
-            try:
-                await self.messenger.notify(
-                    comm.source_agent,
-                    receipt,
-                    task_id=task_id,
-                    kind="delegate_receipt",
+            if send_auto_receipt:
+                await self._send_delegate_receipt(comm.source_agent, receipt, task_id)
+            else:
+                logger.debug(
+                    "Delegate receipt for %s left to %s's own communicate tool",
+                    task_id,
+                    self.agent_id,
                 )
-            except Exception as notify_err:  # noqa: BLE001
-                logger.warning(
-                    f"Delegate receipt undeliverable for {task_id}: {notify_err}"
-                )
+
+    async def _send_delegate_receipt(
+        self, source_agent: str, receipt: str, task_id: str
+    ) -> None:
+        """Best-effort ``notify(kind="delegate_receipt")``; failures are logged."""
+        try:
+            await self.messenger.notify(
+                source_agent,
+                receipt,
+                task_id=task_id,
+                kind="delegate_receipt",
+            )
+        except Exception as notify_err:  # noqa: BLE001
+            logger.warning(
+                f"Delegate receipt undeliverable for {task_id}: {notify_err}"
+            )
 
     async def _on_disconnected(self, *args):
         """Handle Socket.io disconnect event — mark as disconnected.

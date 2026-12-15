@@ -131,6 +131,44 @@ describe('TurnCard user message attribution', () => {
     expect(wrapper.text()).toContain('[Request from scout]: two')
   })
 
+  it('hides process_manager completion notices when the turn already has other messages', () => {
+    // 回归：本轮已经有真人输入 / Agent 消息时，后台命令完成通知属于噪音，不再展示
+    // （各端同一规则，见 protocol `getDisplayUserMessageEntries`）。
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessage: 'human hi',
+          userMessages: [
+            'human hi',
+            '[Notify from process_manager]: [Background job finished] job_id: job-1',
+            '[Request from scout]: ping',
+          ],
+          userMessageFromAgent: [false, true, true],
+        }),
+      },
+    })
+
+    const agentPane = wrapper.find('.broca-turn-card__user-pane--agent')
+    expect(agentPane.text()).toContain('[Request from scout]: ping')
+    expect(agentPane.text()).not.toContain('process_manager')
+    expect(wrapper.text()).not.toContain('[Background job finished]')
+    // 来源标记不能因为过滤而错位：agent pane 里只剩 scout
+    expect(agentPane.find('.broca-turn-card__agent-label').text()).toBe('来自 Agent · scout')
+  })
+
+  it('still shows a process_manager notice when it is the only message in the turn', () => {
+    const wrapper = mount(TurnCard, {
+      props: {
+        turn: turn({
+          userMessages: ['[Notify from process_manager]: [Background job finished] job_id: job-2'],
+          userMessageFromAgent: [true],
+        }),
+      },
+    })
+    expect(wrapper.find('.broca-turn-card__agent-label').text()).toBe('来自 process_manager')
+    expect(wrapper.text()).toContain('[Background job finished]')
+  })
+
   it('folds every long user message independently', async () => {
     const first = `first-${'a'.repeat(400)}`
     const second = `second-${'b'.repeat(400)}`
