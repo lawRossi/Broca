@@ -57,6 +57,7 @@ theme/  config.py  app.py  ← 组装根，可依赖以上任意一层
 | `widgets/common/` | ≥2 个上层模块会用的原语 | 只有一个消费者的"顺手抽出来的工具" |
 | `widgets/<域>/` | 该域的 widget（`message` / `layout` / `input` / `dialogs`） | 页面级编排 |
 | `screens/` | Screen 与其私有组合块 | 可复用原语 |
+| `patches/` | 对第三方私有实现的最小 monkeypatch（带版本/签名守卫与降级） | 业务逻辑、任何 `broca_tui` 其它层的依赖 |
 | `theme/` | 主题变量、探测、跟随 | 业务逻辑 |
 
 `stores/chat/` 的切片规则额外有守卫：`test_store_slices_have_single_responsibility`
@@ -76,6 +77,24 @@ runner 状态只在 `runner.py`）。
 
 `widgets/common/` 不得只有定义没有消费者：`test_common_primitives_are_reused`
 要求至少 3 个原语各有 ≥2 个上层模块引用（重构前的原语全是"复制粘贴 4 份"）。
+
+### 1.4 上游缺陷补丁（`patches/`）
+
+有些 Textual / Rich 的缺陷会直接毁掉成品观感，修复发布前只能 monkeypatch 顶住。
+这类补丁统一收在 `broca_tui/patches/`，并且必须满足四条：
+
+1. **一个入口**：`apply() -> bool`，幂等；重复调用不叠加；
+2. **失败降级**：版本或私有 API 签名不认识就记一条日志后跳过——补丁失效的后果
+   只能是"原来的毛病回来"，绝不能让 TUI 起不来；
+3. **绑回归用例**：既断言"打补丁后正确"，也断言"撤掉补丁后确实坏"，
+   上游修好时后者先红，提醒删补丁（补丁不许悄悄过期）；
+4. **可删除**：注释里写清上游 issue 编号与删除条件。
+
+现有补丁：
+
+| 模块 | 治什么 | 上游 | 判据 |
+|---|---|---|---|
+| `patches/textual_cjk.py` | toast 中文中间缺字：合成器按 widget 边界切行，把跨切点的双宽字符换成两个空格 | [textual#6357](https://github.com/Textualize/textual/issues/6357)、[#6818](https://github.com/Textualize/textual/issues/6818) | `test_textual_cjk_compositor.py` |
 
 ---
 
@@ -378,6 +397,7 @@ Textual 用 raw mode + 备用屏幕**独占整个终端**：任何直接写到 s
 | store 切片单一职责 | `test_store_slices_have_single_responsibility` | ✅ |
 | ≤500 行 | `test_no_source_file_exceeds_500_lines` | ✅ |
 | common 原语真被复用 | `test_common_primitives_are_reused` | ✅ |
+| 上游补丁有守卫 + 回归用例 | `test_textual_cjk_compositor.py`（含"撤掉补丁必须坏"的对照组） | ✅ |
 | 静态检查零命中 | `ruff check broca-tui`（`[tool.ruff]` in `broca-tui/pyproject.toml`） | ✅ |
 | 测试离线（FakeBackend / fake HOME） | `conftest._isolate_tui_home`、`fake_backend`、`offline_backend` | ⚠️ 约定 + review |
 | host App 走 `ThemedApp`（否则 `$broca-*` 未定义） | 未定义变量会直接抛 `UnresolvedVariableError` | ✅ 间接 |

@@ -20,6 +20,7 @@ from broca_tui.config import get_config, get_extension_cache_path
 from broca_tui.core.landing import Landing
 from broca_tui.core.terminal_logs import terminal_output_guard
 from broca_tui.landing_resolver import LandingResolverMixin
+from broca_tui.patches import textual_cjk
 from broca_tui.plugins import TuiExtensionHost
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.screens.crew_executions import CrewExecutionsScreen
@@ -84,6 +85,12 @@ class BrocaTUIApp(LandingResolverMixin, App):
                 测试注入假探测 / 临时偏好目录，从而完全不碰终端。
         """
         super().__init__(**kwargs)
+
+        # 上游缺陷补丁：Textual 合成器会按 widget 边界切行，把跨切点的双宽字符
+        # 换成两个空格 —— toast 叠在别的 widget 上，中文就会「中间缺字」。
+        # 详见 broca_tui/patches/textual_cjk.py；打不上只会缺字，不该挡住启动。
+        textual_cjk.apply()
+
         self._config = get_config()
         self._session_id = session_id
         self._runner_stopped = False
