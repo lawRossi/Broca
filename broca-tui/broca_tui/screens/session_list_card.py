@@ -29,19 +29,8 @@ class SessionListCardMixin:
         """
         session_id = session.get("session_id", "")
         description = session.get("description") or session_id[:16]
-        category = session.get("category", "normal")
-        created_at_raw = session.get("created_at", "") or ""
-        # 后端存储 UTC 时间，转为当地时间显示
-        try:
-            utc_dt = datetime.fromisoformat(created_at_raw.replace("Z", "+00:00"))
-            if utc_dt.tzinfo is None:
-                utc_dt = utc_dt.replace(tzinfo=timezone.utc)
-            local_dt = utc_dt.astimezone()  # 使用系统当地时间
-            created_at = local_dt.strftime("%Y-%m-%d %H:%M")
-        except (ValueError, AttributeError):
-            created_at = created_at_raw[:16]
+        category = session.get("category", "normal")        
         workspace = session.get("workspace", "")
-
         category_label = "" if category == "normal" else "📝 编排"
         category_class = "category-normal" if category == "normal" else "category-orch"
 
@@ -61,11 +50,11 @@ class SessionListCardMixin:
 
         # Build meta labels list
         meta_labels = [
-            Label(f"ID: {session_id[:12]}...", classes="session-meta"),
+            Label(f"ID: {session_id}", classes="session-meta"),
         ]
         if workspace:
-            meta_labels.append(Label(f"📁 {workspace[:20]}...", classes="session-meta"))
-        meta_labels.append(Label(f"🕐 {created_at}", classes="session-meta"))
+            workspace = "..." + workspace[-35:] if len(workspace) > 35 else workspace
+            meta_labels.append(Label(f"📁 {workspace}", classes="session-meta"))
 
         # Runner toggle button
         is_alive = runner_status == "alive"
