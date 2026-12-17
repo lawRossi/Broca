@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
 import { nextTick, ref, defineComponent, h } from 'vue'
 import {
   LLM_DEFAULT_KEY,
@@ -47,6 +48,13 @@ afterEach(() => {
 async function settle(ms = 800): Promise<void> {
   await vi.advanceTimersByTimeAsync(ms)
   await flushPromises()
+  await nextTick()
+}
+
+/** 提供商卡片默认收起：要编辑卡片内部字段前先点开（幂等）。 */
+async function expandProvider(wrapper: VueWrapper, providerId: string): Promise<void> {
+  if (wrapper.find(`[data-testid="llm-provider-body-${providerId}"]`).exists()) return
+  await wrapper.get(`[data-testid="llm-provider-toggle-${providerId}"]`).trigger('click')
   await nextTick()
 }
 
@@ -151,6 +159,7 @@ describe('自动保存：LLM 配置', () => {
   it('改 api_key 后防抖自动保存，并把 __default__ 一起上送', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
+    await expandProvider(wrapper, 'openai')
     const apiKeyInput = wrapper.findAll('input[type="password"]')[0]
     if (!apiKeyInput) throw new Error('provider input not found')
 
@@ -184,12 +193,12 @@ describe('自动保存：LLM 配置', () => {
     })
     const wrapper = mount(Host)
 
-    // 展开第二个提供商卡片（默认只展开第一个）。
+    // 提供商卡片默认全部收起，逐个展开后自动保存的回灌不应把展开态收回去。
     const expandedCount = () =>
       ['openai', 'anthropic'].filter((id) => wrapper.find(`[data-testid="llm-provider-body-${id}"]`).exists()).length
-    expect(expandedCount()).toBe(1)
-    await wrapper.find('[data-testid="llm-provider-anthropic"] button').trigger('click')
-    await nextTick()
+    expect(expandedCount()).toBe(0)
+    await expandProvider(wrapper, 'openai')
+    await expandProvider(wrapper, 'anthropic')
     const before = expandedCount()
     expect(before).toBe(2)
 
@@ -205,6 +214,7 @@ describe('自动保存：LLM 配置', () => {
   it('extra_body JSON 未写完时不保存', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
+    await expandProvider(wrapper, 'openai')
     const extraBody = wrapper.find('[data-testid="llm-extra-body-fast"] textarea')
     if (!extraBody.exists()) throw new Error('extra_body textarea not found')
 

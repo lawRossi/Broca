@@ -363,6 +363,39 @@ describe('MessageItem rendering + undo', () => {
     await flushPromises()
     expect(wrapper.emitted('undo')).toEqual([[agent, 'step']])
   })
+
+  it('hides detail-mode undo for messages of a running turn (TurnCard parity)', async () => {
+    // Regression: detail mode gated undo only on connection context, so a message of a
+    // still-running turn showed an undo entry while the turn had not settled. Concise
+    // mode (TurnCard) already hides it for non-terminal turns; detail must match.
+    const runningMsg = { ...message('agent_response', 'assistant', 'partial', {}, 'm-run'), turn_id: 'turn-live' }
+    const doneMsg = { ...message('agent_response', 'assistant', 'final', {}, 'm-done'), turn_id: 'turn-old' }
+    const wrapper = mount(MessageList, {
+      props: {
+        displayMode: 'detail',
+        messages: [runningMsg, doneMsg],
+        turns: [
+          turn({ turnId: 'turn-live', status: 'active', isActive: true }),
+          turn({ turnId: 'turn-old', status: 'completed', isActive: false }),
+        ],
+        connected: true,
+        sessionId: 's-1',
+        runnerAlive: true,
+      },
+    })
+    const cards = wrapper.findAll('.broca-message')
+    expect(cards[0]!.find('[data-testid="message-action-undo"]').exists()).toBe(false)
+    expect(cards[1]!.find('[data-testid="message-action-undo"]').exists()).toBe(true)
+
+    // Once the live turn settles the undo entry appears (reactive to turn status).
+    await wrapper.setProps({
+      turns: [
+        turn({ turnId: 'turn-live', status: 'completed', isActive: false }),
+        turn({ turnId: 'turn-old', status: 'completed', isActive: false }),
+      ],
+    })
+    expect(wrapper.findAll('[data-testid="message-action-undo"]')).toHaveLength(2)
+  })
 })
 
 describe('TurnCard interactions', () => {

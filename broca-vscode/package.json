@@ -95,7 +95,7 @@
     }
   },
   "scripts": {
-    "test": "vitest run --config ../vitest.config.ts --project vscode",
+    "test": "vitest run",
     "typecheck": "tsc -p tsconfig.extension.json --noEmit && vue-tsc --noEmit -p tsconfig.webview.json",
     "typecheck:webview": "vue-tsc --noEmit -p tsconfig.webview.json",
     "dev:extension": "node ../scripts/frontend/bundle-extension.mjs --watch",

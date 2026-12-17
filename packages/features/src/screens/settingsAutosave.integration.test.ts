@@ -101,8 +101,18 @@ async function settle(ms = 800): Promise<void> {
   await flushPromises()
 }
 
-/** 提供商卡片里的 API Key 输入（弹窗里也有一个同名密码框，必须按 testid 定位）。 */
-function apiKeyInput(): HTMLInputElement {
+/**
+ * 提供商卡片里的 API Key 输入（弹窗里也有一个同名密码框，必须按 testid 定位）。
+ *
+ * 提供商卡片默认收起，所以先点开对应卡片再取输入框。
+ */
+async function apiKeyInput(): Promise<HTMLInputElement> {
+  if (!document.querySelector('[data-testid="llm-provider-body-openai"]')) {
+    const toggle = document.querySelector<HTMLButtonElement>('[data-testid="llm-provider-toggle-openai"]')
+    if (!toggle) throw new Error('LLM provider toggle not mounted')
+    toggle.click()
+    await flushPromises()
+  }
   const input = document.querySelector<HTMLInputElement>('[data-testid="llm-api-key-openai"] input')
   if (!input) throw new Error('LLM provider api_key input not mounted')
   return input
@@ -118,7 +128,7 @@ describe('设置页自动保存（真实链路：面板 → 绑定层 → store 
     await flushPromises()
     call.mockClear()
 
-    const apiKey = apiKeyInput()
+    const apiKey = await apiKeyInput()
     apiKey.value = 'sk-live'
     apiKey.dispatchEvent(new Event('input'))
     await flushPromises()
@@ -153,7 +163,7 @@ describe('设置页自动保存（真实链路：面板 → 绑定层 → store 
     }) as never)
     void call
 
-    const apiKey = apiKeyInput()
+    const apiKey = await apiKeyInput()
     apiKey.value = 'sk-broken'
     apiKey.dispatchEvent(new Event('input'))
     await settle()

@@ -80,6 +80,9 @@ describe('面板 payload 的结构化克隆契约（VS Code webview 走 structur
   it('LLM 配置 payload 可结构化克隆（含嵌套 models / extra_body / __default__）', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
+    // 提供商卡片默认收起，先展开再改 api_key。
+    await wrapper.get('[data-testid="llm-provider-toggle-openai"]').trigger('click')
+    await nextTick()
     const apiKeyInput = wrapper.findAll('input[type="password"]')[0]
     if (!apiKeyInput) throw new Error('provider input not found')
     await apiKeyInput.setValue('changed-key')

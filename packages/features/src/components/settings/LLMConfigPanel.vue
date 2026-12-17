@@ -4,9 +4,9 @@
  *
  * 对齐 `main` 分支 web 版 `views/Settings.vue` 的「LLM 配置」标签页：
  * 工具栏（保存状态 / 提供商·模型统计 / 添加提供商 / 重置 / 保存）、
- * 默认提供商与默认模型卡片、提供商折叠卡（Base URL / API Key / Files API /
+ * 默认提供商与默认模型卡片、提供商折叠卡（默认全部收起；Base URL / API Key / Files API /
  * 模型表格：别名、实际模型名、Max Tokens、上下文窗口、extra_body、更多参数、
- * 多模态、删除）、以及「添加提供商」「添加模型」「多模态参数」「添加参数」弹窗。
+ * 多模态、复制、删除）、以及「添加提供商」「添加模型」「多模态参数」「添加参数」弹窗。
  *
  * 与 main 的差异：本组件是受控组件（props `modelValue` + `save` 事件），
  * 由宿主 `useSettingsStore()` 负责落盘，因此保存为显式点击（不自动保存）。
@@ -65,7 +65,8 @@ function syncData(value: LLMWireConfig): void {
 
 /** 视图态初始化：只在首次挂载与用户显式点「重置」时跑。 */
 function resetView(): void {
-  openProviders.value = Object.keys(providers.value).slice(0, 1)
+  // 默认全部收起：用户进设置页先看到提供商清单，需要编辑哪一个再点开。
+  openProviders.value = []
   for (const key of Object.keys(drafts)) delete drafts[key]
   expandedParams.value = {}
   jsonErrors.value = {}
@@ -104,8 +105,8 @@ watch(
   (value) => {
     const parts = split(value)
     if (llmBaselineJson(parts.providers, parts.defaults) === baseline.value) return
-    // 首次拿到配置（挂载时 store 还是空的）要初始化视图态：否则第一个提供商卡片
-    // 会一直是收起的，用户进设置页看到的是一片「+」。
+    // 首次拿到配置（挂载时 store 还是空的）要初始化视图态：否则之后新增的提供商
+    // 卡片与展开态可能对不上（resetView 现在把所有卡片都设为收起）。
     const firstLoad = Object.keys(providers.value).length === 0
     syncData(value)
     if (firstLoad) resetView()
@@ -305,6 +306,34 @@ function patchModel(providerId: string, alias: string, patch: Partial<LLMModelCo
   const current = models[alias]
   if (!current) return
   replaceModels(providerId, { ...models, [alias]: { ...current, ...patch } })
+}
+
+/** 复制模型用的深拷贝（配置里全是 JSON 值，不会有函数/循环引用）。 */
+function cloneModelConfig(model: LLMModelConfig): LLMModelConfig {
+  return JSON.parse(JSON.stringify(model)) as LLMModelConfig
+}
+
+/** 生成不与现有别名冲突的复制别名：`fast` → `fast-copy`，再复制 → `fast-copy2`。 */
+function uniqueCopyAlias(providerId: string, alias: string): string {
+  const existing = modelsOf(providerId)
+  const base = alias.replace(/-copy\d*$/, '')
+  let candidate = `${base}-copy`
+  let index = 2
+  while (candidate in existing) {
+    candidate = `${base}-copy${index}`
+    index += 1
+  }
+  return candidate
+}
+
+/** 复制一行模型配置：新增一条与源行完全一致的配置（含 meta / extra_body / 额外参数）。 */
+function duplicateModel(providerId: string, alias: string): void {
+  const models = modelsOf(providerId)
+  const model = models[alias]
+  if (!model) return
+  const copyAlias = uniqueCopyAlias(providerId, alias)
+  replaceModels(providerId, { ...models, [copyAlias]: cloneModelConfig(model) })
+  ctx.feedback.info(`已复制模型 "${alias}" 为 "${copyAlias}"（保存后生效）`)
 }
 
 async function removeModel(providerId: string, alias: string): Promise<void> {
@@ -774,6 +803,7 @@ async function resetForm(): Promise<void> {
             <button
               type="button"
               class="broca-llm__provider-toggle"
+              :data-testid="`llm-provider-toggle-${providerId}`"
               :aria-expanded="openProviders.includes(String(providerId))"
               @click="toggleProvider(String(providerId))"
             >
@@ -1001,6 +1031,15 @@ async function resetForm(): Promise<void> {
                       >
                     </div>
                     <div class="broca-llm__row-actions">
+                      <UiButton
+                        size="small"
+                        type="primary"
+                        link
+                        :data-testid="`llm-copy-model-${alias}`"
+                        title="复制该模型配置"
+                        @click="duplicateModel(String(providerId), String(alias))"
+                        >复制</UiButton
+                      >
                       <UiButton
                         size="small"
                         type="danger"
@@ -1474,7 +1513,7 @@ async function resetForm(): Promise<void> {
 }
 .broca-llm__tr {
   display: grid;
-  grid-template-columns: 10rem 12rem 7rem 8rem minmax(12rem, 1fr) 5.5rem 13rem 4rem;
+  grid-template-columns: 10rem 12rem 7rem 8rem minmax(12rem, 1fr) 5.5rem 13rem 6.5rem;
   align-items: start;
   gap: var(--broca-space-2);
   padding: var(--broca-space-2);
@@ -1496,7 +1535,9 @@ async function resetForm(): Promise<void> {
 }
 .broca-llm__row-actions {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: var(--broca-space-1);
 }
 .broca-llm__modality {
   display: flex;

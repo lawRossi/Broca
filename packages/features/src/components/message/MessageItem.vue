@@ -58,6 +58,12 @@ const props = withDefaults(
     runnerAlive?: boolean
     sessionId?: string
     isOrchestration?: boolean
+    /**
+     * Detail-mode gate: the message belongs to a turn that is still running.
+     * Undoing mid-run is invalid (the turn has not settled), so hide the entry —
+     * parity with `TurnCard` (which only allows undo for completed / error turns).
+     */
+    undoDisabled?: boolean
   }>(),
   {
     displayMode: 'detail',
@@ -74,6 +80,7 @@ const props = withDefaults(
     runnerAlive: true,
     sessionId: '',
     isOrchestration: false,
+    undoDisabled: false,
   },
 )
 
@@ -137,7 +144,13 @@ const actions = computed<readonly MessageAction[]>(
 const undoable = computed(() => ['user_message', 'tool_call', 'agent_response'].includes(props.message.message_type))
 const undoLevel = computed<'turn' | 'step'>(() => (props.message.message_type === 'user_message' ? 'turn' : 'step'))
 const canUndo = computed(
-  () => undoable.value && props.connected && Boolean(props.sessionId) && props.runnerAlive && !props.isOrchestration,
+  () =>
+    undoable.value &&
+    props.connected &&
+    Boolean(props.sessionId) &&
+    props.runnerAlive &&
+    !props.isOrchestration &&
+    !props.undoDisabled,
 )
 const hasActions = computed(() => actions.value.length > 0 || canUndo.value || Boolean(slots['message-actions']))
 

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, useSlots, watch } from 'vue'
 import type { Message, MessageFileRef } from '@broca/protocol'
-import { compareTurnOrder, turnEndTime } from '../../stores/turnsSlice.ts'
+import { compareTurnOrder, isTurnInProgress, turnEndTime } from '../../stores/turnsSlice.ts'
 import type { TurnSummary } from '../../stores/turnsSlice.ts'
 import type { DisplayMode } from '../../stores/preferences.ts'
 import { DEFAULT_TOOL_DISPLAY, DIFF_PREVIEW_LINES, LONG_RESPONSE_LINES, LONG_USER_CHARS } from './messageModel.ts'
@@ -79,6 +79,27 @@ const emit = defineEmits<{
 const slots = useSlots()
 const toolSlotNames = computed(() => Object.keys(slots).filter((name) => name.startsWith('tool-')))
 const isConcise = computed(() => props.displayMode === 'concise')
+
+// ====== Detail-mode undo gating: hide undo for messages of a running turn ======
+// Concise mode already gates undo on turn status (TurnCard only allows it for
+// completed/error turns). Detail mode renders one row per message and has no card
+// status to lean on, so it derived undo purely from connection context — a message
+// in a still-running turn showed an undo entry even though the turn had not settled.
+// Mirror TurnCard's rule: a message is undo-disabled while its owning turn is in
+// progress. `turns` (filtered summaries) is passed in every mode, and realtime
+// `turn_start` populates an active summary even when only detail history is loaded.
+const runningTurnIds = computed(() => {
+  const ids = new Set<string>()
+  for (const turn of props.turns) {
+    if (isTurnInProgress(turn)) ids.add(turn.turnId)
+  }
+  return ids
+})
+
+function isMessageInRunningTurn(message: Message): boolean {
+  const turnId = message.turn_id || message.data?.turn_id
+  return typeof turnId === 'string' && runningTurnIds.value.has(turnId)
+}
 
 // ====== Concise mode timeline (turns + standalone errors/system messages) ======
 // 这里必须定义在任何 scroll watch 之前：`itemCount` 以「实际渲染的条目数」为准，
@@ -628,6 +649,7 @@ onUnmounted(() => {
           :runner-alive="runnerAlive"
           :session-id="sessionId"
           :is-orchestration="isOrchestration"
+          :undo-disabled="isMessageInRunningTurn(message)"
           @action="(msg, action) => emit('action', msg, action)"
           @undo="onMessageUndo"
           @preview-file="(file) => emit('previewFile', file)"

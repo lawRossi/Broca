@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import type { VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import {
   LLM_DEFAULT_KEY,
@@ -33,6 +34,13 @@ beforeEach(() => {
   providePlatform(platform)
 })
 afterEach(() => resetPlatformForTests())
+
+/** 提供商卡片默认收起：编辑内部字段前先点开。 */
+async function expandProvider(wrapper: VueWrapper, providerId: string): Promise<void> {
+  if (wrapper.find(`[data-testid="llm-provider-body-${providerId}"]`).exists()) return
+  await wrapper.get(`[data-testid="llm-provider-toggle-${providerId}"]`).trigger('click')
+  await nextTick()
+}
 
 const general: GeneralConfig = { log_level: 'INFO', api_server_url: 'http://localhost:8000' }
 const openaiProvider: LLMProviderConfig = {
@@ -184,6 +192,7 @@ describe('shared settings panels (C10)', () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
     expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
+    await expandProvider(wrapper, 'openai')
     const apiKeyInput = wrapper.findAll('input[type="password"]')[0]
     if (!apiKeyInput) throw new Error('provider input not found')
     await apiKeyInput.setValue('changed')
@@ -197,9 +206,72 @@ describe('shared settings panels (C10)', () => {
     expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
   })
 
+  it('regression: 提供商卡片默认全部收起（不自动展开第一个）', async () => {
+    // 用户反馈：进设置页 LLM tab 时，第一个 provider 被默认展开，把清单挤没了。
+    const wrapper = mount(LLMConfigPanel, {
+      props: {
+        modelValue: {
+          openai: openaiProvider,
+          deepseek: {
+            base_url: 'https://api.deepseek.com',
+            api_key: 'k',
+            models: { chat: { model: 'deepseek-chat', meta: { modality: { text: '' } } } },
+          },
+          [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' },
+        } as LLMWireConfig,
+      },
+    })
+    expect(wrapper.findAll('[data-testid^="llm-provider-body-"]')).toHaveLength(0)
+    // 手点仍能展开。
+    await expandProvider(wrapper, 'openai')
+    expect(wrapper.findAll('[data-testid^="llm-provider-body-"]')).toHaveLength(1)
+    expect(wrapper.find('[data-testid="llm-provider-body-openai"]').exists()).toBe(true)
+  })
+
+  it('复制模型：点击复制新增一条与该行完全一致的配置（别名不冲突）', async () => {
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const source: LLMProviderConfig = {
+      base_url: 'https://api.openai.com/v1',
+      api_key: 'secret',
+      models: {
+        fast: {
+          model: 'gpt-4o-mini',
+          max_tokens: 4096,
+          meta: { modality: { text: '', image: {} }, context_window: 128000 },
+          extra_body: { thinking: { type: 'enabled' } },
+          temperature: 0.3,
+        },
+      },
+    }
+    const wrapper = mount(LLMConfigPanel, {
+      props: { modelValue: { openai: source, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } }, requestSave },
+    })
+    await expandProvider(wrapper, 'openai')
+
+    await wrapper.get('[data-testid="llm-copy-model-fast"]').trigger('click')
+    await nextTick()
+    // 新行原样出现，且不影响源行。
+    expect(wrapper.find('[data-testid="llm-model-alias-fast-copy"]').exists()).toBe(true)
+
+    // 再复制一次：别名顺延到 fast-copy2，不会覆盖已有的副本。
+    await wrapper.get('[data-testid="llm-copy-model-fast"]').trigger('click')
+    await nextTick()
+    expect(wrapper.find('[data-testid="llm-model-alias-fast-copy2"]').exists()).toBe(true)
+
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    const models = (saved.openai as LLMProviderConfig).models!
+    expect(Object.keys(models)).toEqual(['fast', 'fast-copy', 'fast-copy2'])
+    expect(models['fast-copy']).toEqual(models.fast)
+    expect(models['fast-copy2']).toEqual(models.fast)
+    // 深拷贝：副本必须是独立对象，改副本不会串改源行。
+    expect(models['fast-copy']).not.toBe(models.fast)
+  })
+
   it('renames a model alias, toggles modality and rejects an invalid permission value', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
+    await expandProvider(wrapper, 'openai')
     // 模型别名输入框失焦提交 → key 迁移（保持模型本身不变）。
     const aliasInput = wrapper.find('[data-testid="llm-model-alias-fast"] input')
     await aliasInput.setValue('fast-2')
