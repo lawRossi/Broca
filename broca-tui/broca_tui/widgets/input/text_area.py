@@ -90,7 +90,15 @@ class _ChatTextArea(TextArea):
         await super()._on_key(event)
 
     async def _on_paste(self, event: events.Paste) -> None:
-        """粘贴：整段都是真实文件路径 → 交给宿主变附件；否则按普通文本插入。"""
+        """粘贴：整段都是真实文件路径 → 交给宿主变附件；否则按普通文本插入。
+
+        ⚠️ 普通文本分支**必须**在 ``super()._on_paste()`` 之后 ``prevent_default()``：
+        Textual 的消息分发（``MessagePump._get_dispatch_methods``）会沿 MRO 依次调用
+        每个类自己定义的 ``_on_paste``。``TextArea._on_paste`` 本来就会被独立调用一次
+        负责插入文本，这里手动 ``super()`` 再调一次就把内容插了两遍（「粘贴重复两遍」
+        的根因）；而 ``TextArea._on_paste`` 又不像 ``_on_key`` 那样自己
+        ``prevent_default()``，所以得由我们补上，掐断后续那次重复分发。
+        """
         if (
             self._paste_text is not None
             and not self.read_only
@@ -103,3 +111,4 @@ class _ChatTextArea(TextArea):
             self.focus()
             return
         await super()._on_paste(event)
+        event.prevent_default()

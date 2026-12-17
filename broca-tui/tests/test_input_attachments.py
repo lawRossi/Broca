@@ -195,6 +195,29 @@ async def test_paste_plain_text_is_inserted(png_file: Path):
         assert not FakeFilesAPI.instances, "纯文本不该触发上传"
 
 
+async def test_paste_plain_text_inserted_once_via_real_dispatch():
+    """走**真实消息分发**粘贴普通文本只插一次（守「粘贴重复两遍」）。
+
+    历史 bug：``_ChatTextArea._on_paste`` 里调了 ``super()._on_paste()``，而 Textual
+    的 ``MessagePump._get_dispatch_methods`` 会沿 MRO 再独立调一次
+    ``TextArea._on_paste`` —— 于是文本被插两遍。上面那几个用例都是**直接**调
+    ``text_area._on_paste(...)``，绕过了分发循环，所以没能拦住它。
+
+    这里必须把 ``Paste`` 投给 App（走 ``App.on_event`` → 转发给聚焦的文本域 → MRO
+    分发），才能覆盖到那条真实路径。粘贴内容用「非路径文本」，确保走的是普通插入分支。
+    """
+    app = ChatInputApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        text_area = app.chat_input.query_one("#chat-input-field", _ChatTextArea)
+
+        app.post_message(events.Paste("帮我看下这段代码"))
+        await pilot.pause(0.2)
+
+        assert text_area.text == "帮我看下这段代码", (
+            f"粘贴内容重复或被吞：{text_area.text!r}"
+        )
+
+
 async def test_paste_unsupported_type_falls_back_to_path_text(tmp_path: Path):
     """不在白名单里的源码文件：不白跑一次必然 400 的上传，改为把路径插进正文。"""
     source = tmp_path / "main.py"

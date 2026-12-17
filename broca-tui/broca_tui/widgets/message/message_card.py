@@ -93,6 +93,7 @@ class MessageCard(Vertical):
         message: dict[str, Any] | None = None,
         agent_name_map: dict[str, str] | None = None,
         undo_enabled: bool = False,
+        undo_blocked: bool = False,
         current_agent_id: str = "",
         **kwargs,
     ):
@@ -102,6 +103,8 @@ class MessageCard(Vertical):
         # 是否允许撤销（四个前置条件的**合取**结果，由 MessageList 统一算，见
         # `message_list.set_undo_enabled`）。不可用时入口不出现，而不是灰掉。
         self._undo_enabled = undo_enabled
+        # 所属轮次运行中时也不显示撤销（对齐 TurnCard 只在终态暴露撤销）。
+        self._undo_blocked = bool(undo_blocked)
         # 「当前 agent」：决定用户消息是否渲染成 `You → @agent`（Web `currentAgentId`）
         self._current_agent_id = current_agent_id
         # 上一次渲染用的**源消息对象**（不是副本）：明细列表每次 store 变更都会把
@@ -110,15 +113,9 @@ class MessageCard(Vertical):
         self._source_message: dict[str, Any] | None = (
             message if isinstance(message, dict) else None
         )
-        # 当前生效的变体 class（`message-user` / `message-agent` / …）。
-        # 换 class 会触发 Textual 对**本节点及其所有后代**重算样式表（`set_class` →
-        # `update_node_styles` → `stylesheet.update_nodes`）。以前每张卡每次渲染都
-        # 无条件「移除旧变体 + 加回新变体」= 每卡 2 次样式重算 → N 张卡一帧是 O(N²)：
-        # 实测 120 张卡一次重绘 1433ms（其中 98% 花在样式表匹配上），流式输出时
-        # 一帧都画不完，页面底部就停在空白上。现在只在变体真的变了时才动 class，
-        # 并且**挂载前**就把它写进去（`update=False` 只记录 class、不触发样式重算）：
-        # 卡片本来就要随 `mount()` 付一次初始样式计算，再单独为「加 class」跑一次
-        # 「本节点 + 所有后代」的样式匹配纯属白烧。
+        # 当前生效的变体 class。换 class 会触发 Textual 对整棵子树重算样式表，因此
+        # 只在变体真的变了时才动，并且**挂载前**就写进去（`update=False` 只记录 class、
+        # 不触发样式重算）—— 否则 N 张卡一帧是 O(N²)，流式输出会直接卡住。
         initial_variant = message_kind(self._message)
         self._variant = (
             initial_variant if initial_variant in VARIANT_CLASSES else "other"
@@ -222,6 +219,14 @@ class MessageCard(Vertical):
         self._undo_enabled = bool(enabled)
         self._sync_undo_button()
 
+    def set_undo_blocked(self, blocked: bool) -> None:
+        """所属轮次「运行中」变化时刷新入口显隐（运行中不显示撤销）。"""
+        blocked = bool(blocked)
+        if blocked == self._undo_blocked:
+            return
+        self._undo_blocked = blocked
+        self._sync_undo_button()
+
     def set_current_agent(self, agent_id: str) -> None:
         """当前 agent 变化时重算用户消息的 ``You → @agent`` 标签。"""
         if agent_id == self._current_agent_id:
@@ -306,7 +311,8 @@ class MessageCard(Vertical):
         if button is None:
             return
         # 不可用时**不出现**（Web 的 v-if），不是 disabled
-        button.display = self._undo_enabled and message_undo_level(self._message) is not None
+        level = message_undo_level(self._message)
+        button.display = self._undo_enabled and not self._undo_blocked and level is not None
 
     def _set_section(self, section_id: str, visible: bool) -> None:
         block = self._widget(f"#{section_id}", Vertical)

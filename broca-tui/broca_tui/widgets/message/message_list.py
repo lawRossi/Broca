@@ -21,9 +21,11 @@ from textual.reactive import reactive
 from textual.widgets import Button, Label
 
 from broca_tui.core.models import TurnSummary
+from broca_tui.core.turn_order import is_turn_in_progress
 from broca_tui.widgets.common.events import UndoRequested
 from broca_tui.widgets.dialogs.undo_confirm_dialog import UndoConfirmDialog
 from broca_tui.widgets.message.message_card import MessageCard
+from broca_tui.widgets.message.message_card_model import message_turn_id
 from broca_tui.widgets.message.message_list_concise import MessageListConciseMixin
 from broca_tui.widgets.message.message_list_modes import MessageListModesMixin
 from broca_tui.widgets.message.message_list_scroll import MessageListScrollMixin
@@ -226,6 +228,27 @@ class MessageList(
         except Exception:
             pass
 
+    def _running_turn_ids(self) -> set[str]:
+        """进行中的轮次 id 集合（对齐 Web ``isTurnInProgress``）。"""
+        return {t.turn_id for t in self._turn_summaries if is_turn_in_progress(t)}
+
+    def _refresh_message_undo_blocked(self) -> None:
+        """把「所属轮次是否运行中」同步到已挂载的明细卡片上。
+
+        简洁模式的 TurnCard 只在终态暴露撤销；明细模式原先只看连接上下文，导致进行中
+        轮次的消息也出现撤销入口。这里在轮次状态变化时（``set_turn_summaries`` 每次都
+        会跑，即便明细渲染被推迟）刷新每张卡的撤销门禁。
+        """
+        if not self.is_mounted:
+            return
+        running = self._running_turn_ids()
+        try:
+            for card in self.query(MessageCard):
+                turn_id = message_turn_id(card.message)
+                card.set_undo_blocked(bool(turn_id) and turn_id in running)
+        except Exception:
+            pass
+
     def on_message_card_undo_requested(self, event: UndoRequested) -> None:
         """某条消息点了撤销 → 二次确认 → 回调 ChatScreen。"""
         event.stop()
@@ -271,6 +294,9 @@ class MessageList(
         # 避免 set_turn_summaries([]) 提前解锁 scroll 触发
         if turns:
             self._initial_loaded = True
+        # 轮次终态变化要让明细卡片的撤销门禁跟着变（即便下面的 render 被推迟到
+        # `set_messages` 那一次）。
+        self._refresh_message_undo_blocked()
         if not render:
             self._sync_list_header()
             return

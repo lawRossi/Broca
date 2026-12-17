@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from textual import events
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.reactive import reactive
@@ -340,6 +341,32 @@ class ChatInput(
         """
         if event.button.id == "btn-send":
             self._send_message()
+
+    def on_click(self, event: events.Click) -> None:
+        """点击输入区空白处时，把焦点交给文本域。
+
+        输入行（``Horizontal``）的高度由发送按钮撑到 3 行，而空输入时文本域只有 1
+        行高，于是文本域下方（以及上边框）那几行虽然看着是「输入框」，却落在不可聚焦
+        的容器上。Textual 的 focus-on-click 只在点到**可聚焦控件**时才 ``set_focus``
+        （点空白甚至不会把焦点清成 ``None``，而是保持原样），所以点这些空白 →
+        焦点不动、光标不出来，用户看到的就是「点了没反应」。
+
+        这里兜底：点击落在 ChatInput 内、且沿途没有可聚焦控件（文本域本身 / 发送 / 麦克风
+        按钮 / 补全列表都会各自拿到焦点），就把焦点交给文本域。
+        """
+        if self.disabled:
+            return
+        widget = event.widget
+        if widget is None:
+            return
+        # 点在文本域或任一可聚焦控件上时，Screen 的 focus-on-click 已经处理，别抢。
+        for node in widget.ancestors_with_self:
+            if node is self:
+                break
+            if node.focusable:
+                return
+        # 点的是输入区里不可聚焦的容器（空白 / 上边框）→ 兜底聚焦文本域。
+        self._focus_input()
 
     def on_mount(self) -> None:
         """Focus input on mount, mount the mic (if a plugin provides one), load commands."""

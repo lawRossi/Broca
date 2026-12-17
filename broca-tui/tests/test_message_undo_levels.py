@@ -342,6 +342,61 @@ async def test_undo_truncates_list_to_that_point_and_input_still_works(offline_b
         assert sent == ["撤销之后的新消息"]
 
 
+async def test_detail_running_turn_message_hides_undo(offline_backend):
+    """明细模式：运行中轮次的消息不显示撤销入口；轮次终态后恢复显示。
+
+    回归：明细模式的逐条撤销此前只按连接上下文判断可用性，运行中轮次的消息也暴露
+    撤销入口；而简洁模式（TurnCard）本就只在终态（completed/error）暴露撤销。
+    """
+    app = _ChatScreenHostApp()
+    async with app.run_test(size=(140, 40)) as pilot:
+        screen = app.screen
+        ml = await _enter_detail_with_undo_available(pilot, screen)
+        store = screen._chat_store
+
+        def undo_display() -> dict[str, bool]:
+            return {
+                child.message["message_id"]: child.query_one(
+                    "#btn-message-undo", Button
+                ).display
+                for child in ml.query_one("#turn-area").children
+                if isinstance(child, MessageCard)
+            }
+
+        # 两轮都终态：turn-1 的 msg-1/msg-2 与 turn-2 的 msg-3 都显示（msg-4 注入不可撤销）
+        assert undo_display() == {
+            "msg-1": True,
+            "msg-2": True,
+            "msg-3": True,
+            "msg-4": False,
+        }
+
+        # turn-2 变为运行中 → 它的消息（msg-3/msg-4）不得显示撤销，turn-1 保持不变
+        running = next(t for t in store.turn_summaries if t.turn_id == "turn-2")
+        running.is_active = True
+        running.status = "active"
+        screen._on_chat_change()
+        await _settle(pilot, lambda: undo_display()["msg-3"] is False)
+        assert undo_display() == {
+            "msg-1": True,
+            "msg-2": True,
+            "msg-3": False,
+            "msg-4": False,
+        }
+
+        # turn-2 终结 → msg-3 的撤销入口恢复
+        running.is_active = False
+        running.status = "completed"
+        screen._on_chat_change()
+        await _settle(pilot, lambda: undo_display()["msg-3"] is True)
+        assert undo_display() == {
+            "msg-1": True,
+            "msg-2": True,
+            "msg-3": True,
+            "msg-4": False,
+        }
+
+
 async def test_click_undo_button_opens_confirm_and_sends_step_undo(offline_backend):
     """端到端：点卡片上的「撤销」→ 二次确认弹窗 → 确定 → 发出 ``level="step"``。
 

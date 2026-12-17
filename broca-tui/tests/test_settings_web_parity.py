@@ -71,7 +71,9 @@ def _text(widget) -> str:
     return getattr(rendered, "plain", str(rendered))
 
 
-async def _open_panel(pilot, app: BrocaTUIApp, panel_id: str) -> ConfigFormPanel:
+async def _open_panel(
+    pilot, app: BrocaTUIApp, panel_id: str, *, expand_llm_providers: bool = True
+) -> ConfigFormPanel:
     await pilot.pause(0.05)
     await pilot.press("ctrl+comma")
     assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
@@ -81,7 +83,30 @@ async def _open_panel(pilot, app: BrocaTUIApp, panel_id: str) -> ConfigFormPanel
     panel = screen.query_one(f"#settings-panel-{panel_id}", ConfigFormPanel)
     assert await _wait_until(pilot, lambda: panel.ready), f"{panel_id} 分区没有渲染完"
     await pilot.pause(0.05)
+    if panel_id == "llm" and expand_llm_providers:
+        await _expand_llm_providers(pilot, panel)
     return panel
+
+
+async def _expand_llm_providers(pilot, panel) -> None:
+    """点开所有收起的提供商卡片。
+
+    提供商卡片默认**全部收起**（与 Web ``LLMConfigPanel.resetView`` 一致），要断言卡片
+    内部字段就得先点「展开」。
+    """
+    for _ in range(20):  # 防御：按一次必须少一张收起卡，否则立刻失败而不是死循环
+        collapsed = [
+            button
+            for button in panel.query(Button)
+            if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
+            and _text(button).strip() == "展开"
+        ]
+        if not collapsed:
+            return
+        collapsed[0].press()
+        assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
+        await pilot.pause(0.02)
+    raise AssertionError("提供商卡片一直点不开")
 
 
 def _select_ready(select) -> bool:
@@ -227,15 +252,61 @@ async def test_llm_panel_covers_every_web_editable_part(offline_backend):
         assert panel.has_control("deepseek-deepseek-v4-extra-body")
         assert panel.has_control("deepseek-deepseek-v4-params")
 
-        # 增删入口：添加提供商 / 添加模型 / 重命名 / 删除模型 / 删除提供商
+        # 增删入口：添加提供商 / 添加模型 / 重命名 / 复制 / 删除模型 / 删除提供商
         for key in (
             "add-provider",
             "add-model-deepseek",
             "rename-model-deepseek-deepseek-v4",
+            "copy-model-deepseek-deepseek-v4",
             "del-model-deepseek-deepseek-v4",
             "del-provider-deepseek",
         ):
             assert panel.has_control(key), f"LLM 分区缺少动作入口 {key}"
+
+
+@pytest.mark.asyncio
+async def test_llm_provider_cards_collapsed_by_default(offline_backend):
+    """提供商卡片默认**全部收起**（对齐 Web ``resetView``：不再自动展开第一个）。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm", expand_llm_providers=False)
+
+        assert panel.provider_ids, "夹具里应当有提供商"
+        for provider_id in panel.provider_ids:
+            assert not panel.is_provider_open(provider_id), f"{provider_id} 被默认展开了"
+            assert not panel.has_control(f"{provider_id}-base-url"), "收起态不该渲染卡片内部字段"
+
+        # 点「展开」后才渲染卡片内部（用户自己点，键盘路径不变）
+        await _expand_llm_providers(pilot, panel)
+        for provider_id in panel.provider_ids:
+            assert panel.is_provider_open(provider_id)
+            assert panel.has_control(f"{provider_id}-base-url")
+
+
+@pytest.mark.asyncio
+async def test_llm_copy_model_adds_identical_row(offline_backend):
+    """「复制」= 新增一条与源行完全一致的模型配置（别名自动避让，副本是深拷贝）。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+        source = panel._form["deepseek"]["models"]["deepseek-v4"]
+
+        panel.control("copy-model-deepseek-deepseek-v4").press()
+        assert await _wait_until(
+            pilot, lambda: "deepseek-v4-copy" in panel._form["deepseek"]["models"]
+        ), f"复制后没有出现新模型：{panel.model_aliases('deepseek')}"
+        assert await _wait_until(pilot, lambda: panel.has_control("deepseek-deepseek-v4-copy-model"))
+
+        models = panel._form["deepseek"]["models"]
+        assert models["deepseek-v4-copy"] == source, "副本与源行不一致"
+        assert models["deepseek-v4-copy"] is not source, "副本必须是深拷贝（不能共享同一对象）"
+
+        # 再复制一次：别名顺延，不覆盖已有副本
+        panel.control("copy-model-deepseek-deepseek-v4").press()
+        assert await _wait_until(
+            pilot, lambda: "deepseek-v4-copy2" in panel._form["deepseek"]["models"]
+        ), f"再次复制没有顺延别名：{panel.model_aliases('deepseek')}"
+        assert panel._form["deepseek"]["models"]["deepseek-v4-copy2"] == source
 
 
 @pytest.mark.asyncio

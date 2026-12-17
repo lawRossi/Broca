@@ -41,6 +41,11 @@ class ModelCardMixin:
                 on_press=lambda p=provider_id, a=alias: self.open_rename_model(p, a),
             ),
             self.action_button(
+                "复制",
+                key=f"copy-model-{provider_id}-{alias}",
+                on_press=lambda p=provider_id, a=alias: self.duplicate_model(p, a),
+            ),
+            self.action_button(
                 "删除模型",
                 key=f"del-model-{provider_id}-{alias}",
                 on_press=lambda p=provider_id, a=alias: self.remove_model(p, a),

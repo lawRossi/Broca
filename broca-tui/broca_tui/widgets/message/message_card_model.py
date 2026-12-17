@@ -37,6 +37,7 @@ __all__ = [
     "message_card_reasoning",
     "message_card_title",
     "message_card_variant",
+    "message_turn_id",
     "message_undo_confirm_text",
     "message_undo_level",
 ]
@@ -73,6 +74,16 @@ def message_undo_level(message: dict[str, Any]) -> str | None:
 def message_undo_confirm_text(level: str) -> str:
     """撤销确认文案（两种层级必须区分，见 G2 / F3）。"""
     return UNDO_CONFIRM_TEXTS.get(level, UNDO_CONFIRM_TEXTS["step"])
+
+
+def message_turn_id(message: dict[str, Any]) -> str:
+    """消息所属的轮次 id（顶层 ``turn_id`` 优先，回落到 ``data.turn_id``）。
+
+    对齐 Web ``MessageList.vue`` 的 ``isMessageInRunningTurn``：明细模式据此判断
+    这条消息是否属于「运行中」的一轮（运行中的轮次不得显示撤销入口）。
+    """
+    turn_id = message.get("turn_id") or (message.get("data") or {}).get("turn_id")
+    return str(turn_id) if turn_id else ""
 
 
 def message_card_variant(message: dict[str, Any]) -> str:

@@ -7,7 +7,7 @@
   expires_seconds）、删除提供商、添加提供商；
 * 模型：别名（重命名）、``model``、``max_tokens``、``context_window``、
   ``extra_body``（JSON）、多模态（text/image/audio/video 勾选 + 各自参数 JSON）、
-  额外参数（除保留字段外的所有键，整块 JSON）、删除模型、添加模型。
+  额外参数（除保留字段外的所有键，整块 JSON）、复制模型、删除模型、添加模型。
 
 两处与 Web 的形态差异（不是功能差异）：
 
@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import copy
+import re
 from typing import Any, Iterable, Optional
 
 from textual.containers import Horizontal, Vertical
@@ -61,13 +63,15 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
 
     def __init__(self, api: Any = None, **kwargs: Any) -> None:
         super().__init__(api=api, **kwargs)
-        #: 展开的提供商（默认展开第一个，与 Web ``resetView`` 一致）。
+        #: 展开的提供商（默认全部收起，与 Web ``resetView`` 一致）。
         self._open: set[str] = set()
 
     def on_config_loaded(self) -> None:
-        """首次拿到配置时展开第一个提供商（与 Web ``resetView`` 一致）。"""
-        if not self._open:
-            self._open = set(sorted(llm_providers(self._form))[:1])
+        """（重新）加载配置时把所有提供商卡片收起（与 Web ``resetView`` 一致）。
+
+        用户进设置页先看到提供商清单，想编辑哪一张再点开；「重置」也回到全收起。
+        """
+        self._open = set()
 
     # -- 组合 -------------------------------------------------------------
 
@@ -353,6 +357,37 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
         self._set_error("")
         self._rerender()
 
+    def model_table(self, provider_id: str) -> dict[str, Any]:
+        """取（必要时补建）某提供商的 ``models`` 表，保证是可写的 dict。"""
+        provider = self._form.get(provider_id)
+        if not isinstance(provider, dict):
+            return {}
+        raw = provider.get("models")
+        if not isinstance(raw, dict):
+            raw = provider["models"] = {}
+        return raw
+
+    def unique_copy_alias(self, provider_id: str, alias: str) -> str:
+        """生成不与现有别名冲突的复制别名（``fast`` → ``fast-copy`` → ``fast-copy2``）。"""
+        models = llm_models(self._form.get(provider_id, {}))
+        base = re.sub(r"-copy\d*$", "", alias)
+        candidate = f"{base}-copy"
+        index = 2
+        while candidate in models:
+            candidate = f"{base}-copy{index}"
+            index += 1
+        return candidate
+
+    def duplicate_model(self, provider_id: str, alias: str) -> None:
+        """复制一行模型配置：新增一条与源行完全一致的配置（同 Web「复制」）。"""
+        models = self.model_table(provider_id)
+        model = models.get(alias)
+        if not isinstance(model, dict):
+            return
+        models[self.unique_copy_alias(provider_id, alias)] = copy.deepcopy(model)
+        self._set_error("")
+        self._rerender()
+
     def remove_model(self, provider_id: str, alias: str) -> None:
         provider = self._form.get(provider_id)
         if not isinstance(provider, dict):
@@ -380,3 +415,7 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
 
     def model_aliases(self, provider_id: str) -> list[str]:
         return sorted(llm_models(self._form.get(provider_id, {})))
+
+    def is_provider_open(self, provider_id: str) -> bool:
+        """卡片是否展开（默认全部收起）。"""
+        return provider_id in self._open

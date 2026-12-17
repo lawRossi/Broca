@@ -28,8 +28,20 @@ class AgentSidebar(Widget):
         super().__init__(**kwargs)
         self._store = store or AgentStore()
         self._session_id: str = ""
+        # 当前会话的 workspace。Agent 字典本身**不含** workspace（后端 Agent DB
+        # 模型没有这个字段），而配置弹窗的 `/tools` `/skills` 取数必须带上它才能
+        # 并入 workspace 级自定义工具 / skill —— 由 ChatScreen 从会话信息里透传。
+        self._workspace: str = ""
         self._polling: bool = False
         self._poll_timer: Optional[Any] = None
+
+    def set_workspace(self, workspace: str) -> None:
+        """Set the session workspace (used to scope the config dialog's tool/skill lists).
+
+        Args:
+            workspace: Session workspace path (may be empty → no workspace scope)
+        """
+        self._workspace = workspace or ""
 
     def compose(self) -> ComposeResult:
         """Create the sidebar layout."""
@@ -199,9 +211,13 @@ class AgentSidebar(Widget):
 
         # `session_id` 必须带上：弹窗里「保存前重取最新服务端配置」和
         # `/tools` `/skills` 的取数都按 session 定位。
+        # `workspace` 也必须带上：Agent 字典本身不含 workspace（后端 Agent DB 模型
+        # 没有这个字段），缺了它 `/tools` `/skills` 就不带 `?workspace=`，workspace
+        # 级自定义工具与 skill（`{ws}/.broca/tools.py` / `{ws}/skills`）会从列表里消失。
         agent_with_config = {
             **agent,
             "session_id": agent.get("session_id") or self._session_id,
+            "workspace": agent.get("workspace") or self._workspace,
             "agent_config": agent_config,
         }
         dialog = AgentConfigDialog(agent_with_config)

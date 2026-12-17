@@ -14,6 +14,7 @@ from textual.containers import ScrollableContainer, Vertical
 from textual.widgets import Label
 
 from broca_tui.widgets.message.message_card import MessageCard
+from broca_tui.widgets.message.message_card_model import message_turn_id
 
 __all__ = ["MessageListModesMixin"]
 
@@ -150,12 +151,17 @@ class MessageListModesMixin:
             for card in survivors
             if card.message.get("message_id")
         }
+        # 运行中的轮次 id：其消息不得显示撤销入口（对齐简洁模式 TurnCard 只在终态暴露撤销）。
+        running_turn_ids = self._running_turn_ids()
         cursor = 0  # 下一个「留下来的卡片」在 survivors 里的下标
         for message in self._messages:
             message_id = message.get("message_id")
+            turn_id = message_turn_id(message)
+            undo_blocked = bool(turn_id) and turn_id in running_turn_ids
             card = by_id.get(message_id) if message_id else None
             if card is not None:
                 card.update_message(message, self._agent_name_map)
+                card.set_undo_blocked(undo_blocked)
                 cursor += 1
                 continue
             anchor = survivors[cursor] if cursor < len(survivors) else None
@@ -168,6 +174,7 @@ class MessageListModesMixin:
                     message=message,
                     agent_name_map=self._agent_name_map,
                     undo_enabled=getattr(self, "_undo_enabled", False),
+                    undo_blocked=undo_blocked,
                     current_agent_id=getattr(self, "_current_agent_id", ""),
                 ),
                 before=anchor,

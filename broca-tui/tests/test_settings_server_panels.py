@@ -175,7 +175,30 @@ async def _open_panel(pilot, app: BrocaTUIApp, panel_id: str) -> ConfigFormPanel
     assert await _wait_until(
         pilot, lambda: all(_select_ready(select) for select in panel.query(Select))
     ), f"{panel_id} 分区里还有下拉没挂载完成"
+    if panel_id == "llm":
+        await _expand_llm_providers(pilot, panel)
     return panel
+
+
+async def _expand_llm_providers(pilot, panel) -> None:
+    """点开所有收起的提供商卡片。
+
+    提供商卡片默认**全部收起**（与 Web ``LLMConfigPanel.resetView`` 一致），要操作卡片
+    内部字段（``<provider>-base-url`` / ``<provider>-<alias>-model`` …）得先点「展开」。
+    """
+    for _ in range(20):  # 防御：按一次必须少一张收起卡，否则立刻失败而不是死循环
+        collapsed = [
+            button
+            for button in panel.query(Button)
+            if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
+            and _text(button).strip() == "展开"
+        ]
+        if not collapsed:
+            return
+        collapsed[0].press()
+        assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
+        await pilot.pause(0.02)
+    raise AssertionError("提供商卡片一直点不开")
 
 
 def _set_field(panel: ConfigFormPanel, panel_id: str, field_id: str, value: str) -> None:
@@ -233,6 +256,30 @@ async def test_six_panels_order_matches_web(offline_backend):
             assert label in titles, f"{panel_id} 分区内容标题不是「{label}」：{titles}"
 
 
+@pytest.mark.asyncio
+async def test_llm_provider_cards_start_collapsed(offline_backend):
+    """LLM 分区的提供商卡片默认**全部收起**（对齐 Web ``resetView``，不自动展开第一个）。"""
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        screen = await _open_settings(pilot, app)
+        screen.select_panel("llm")
+        assert await _wait_until(pilot, lambda: bool(screen.query("#settings-panel-llm")))
+        panel = screen.query_one("#settings-panel-llm", ConfigFormPanel)
+        assert await _wait_until(pilot, lambda: panel.ready and panel.field_rows())
+
+        provider_ids = panel.provider_ids
+        assert provider_ids, "夹具里应当有提供商"
+        for provider_id in provider_ids:
+            assert not panel.is_provider_open(provider_id), f"{provider_id} 被默认展开了"
+            assert not panel.has_control(f"{provider_id}-base-url"), "收起态不该渲染卡片内部字段"
+
+        # 点「展开」才出现卡片内部字段
+        await _expand_llm_providers(pilot, panel)
+        for provider_id in provider_ids:
+            assert panel.is_provider_open(provider_id)
+            assert panel.has_control(f"{provider_id}-base-url")
+
+
 # ---------------------------------------------------------------------------
 # AC2：逐分区「改一项 → 保存 → 重开仍是新值」+ 重置不写盘
 # ---------------------------------------------------------------------------
@@ -275,6 +322,9 @@ async def test_server_panels_roundtrip_and_reset(panel_id, offline_backend):
         assert await _wait_until(pilot, lambda: "重置" in panel.status_text())
         puts_after = len([call for call in offline_backend.calls if call[0] == "PUT"])
         assert puts_after == puts_before, "重置按钮发出了 PUT（应只重读）"
+        if panel_id == "llm":
+            # 重置 = 重新加载配置 → 提供商卡片回到全收起态（同 Web），再点开才能读字段
+            await _expand_llm_providers(pilot, panel)
         assert panel.input_value(field_id) != temp, "重置没有把服务端值填回表单"
 
 

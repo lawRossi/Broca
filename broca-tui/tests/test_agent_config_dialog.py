@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from textual.app import ComposeResult
 from textual.widgets import (
     Button,
     Input,
@@ -27,7 +28,9 @@ from textual.widgets import (
 )
 
 from broca_tui.api.agent import AgentAPI
+from broca_tui.stores.agent_store import AgentStore
 from broca_tui.widgets.dialogs.agent_config import AgentConfigDialog
+from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
 from broca_tui.widgets.dialogs.agent_config_form import (
     apply_from_config,
     build_config_content,
@@ -394,6 +397,79 @@ async def test_tools_and_skills_requested_with_workspace(offline_backend):
         if path in ("/tools", "/skills")
     ]
     assert params and all(p and p.get("workspace") == "/tmp/ws-alpha" for p in params)
+
+
+class _ConfigSidebarApp(ThemedApp):
+    """只挂左栏的最小宿主，用来驱动 ``_show_config_dialog`` → 弹窗取数路径。
+
+    关键：Agent 字典**不含** ``workspace`` —— 这正是后端
+    ``GET /session/{id}/agents`` 的真实形状（Agent DB 模型没有 workspace 字段，
+    workspace 挂在 Session 上）。
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.store = AgentStore()
+        self.store.agents = [
+            {
+                "agent_id": "agent-main",
+                "name": "Broca",
+                "role": "main",
+                "session_id": "sess-alpha",
+                "agent_config": {},
+                # 注意：这里刻意没有 "workspace" 键（真实后端不返回它）
+            }
+        ]
+
+    def compose(self) -> ComposeResult:
+        yield AgentSidebar(store=self.store, id="agent-sidebar", classes="sidebar")
+
+
+async def _wait_for_dialog(pilot, app: Any) -> AgentConfigDialog:
+    """等 ``_show_config_dialog`` 把配置弹窗推到栈顶。"""
+    for _ in range(150):
+        if isinstance(app.screen, AgentConfigDialog):
+            return app.screen
+        await pilot.pause(0.05)
+    raise AssertionError("配置弹窗未在超时内出现")
+
+
+async def test_config_dialog_passes_sidebar_workspace_to_tools_and_skills(
+    offline_backend,
+):
+    """回归：Agent 字典不含 workspace 时，弹窗仍要用侧栏的 session workspace 取列表。
+
+    历史 bug：``AgentSidebar._show_config_dialog`` 只给 agent 字典补了
+    ``session_id``，**没补** ``workspace``；而 Agent 字典（后端
+    ``GET /session/{id}/agents`` 的真实形状）根本没有 workspace 字段。
+    于是弹窗里 ``self._agent.get("workspace")`` 恒为 ``None`` → ``/tools`` ``/skills``
+    不带 ``?workspace=`` → workspace 级自定义工具 / skill 从列表里消失。
+    """
+    app = _ConfigSidebarApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        sidebar = app.query_one("#agent-sidebar", AgentSidebar)
+        # ChatScreen 会从会话信息里取出 workspace 透传给侧栏
+        # （见 chat_connection._connect）
+        sidebar.set_workspace("/tmp/ws-alpha")
+
+        # 走真实交互路径：点 Agent 卡片 → run_worker(_show_config_dialog)
+        app.run_worker(sidebar._show_config_dialog(app.store.agents[0]))
+        dialog = await _wait_for_dialog(pilot, app)
+        await _open(pilot, app, dialog)
+
+        # 关掉弹窗让 `_show_config_dialog` 的 push_screen_wait 返回
+        dialog.dismiss({"action": "cancel"})
+        await pilot.pause()
+
+    params = [
+        call_params
+        for _method, path, call_params, _data in offline_backend.calls
+        if path in ("/tools", "/skills")
+    ]
+    assert params, "弹窗没有请求 /tools 或 /skills"
+    assert all(
+        p and p.get("workspace") == "/tmp/ws-alpha" for p in params
+    ), f"tools/skills 取数没带上侧栏的 workspace: {params}"
 
 
 # ---------------------------------------------------------------------------

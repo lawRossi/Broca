@@ -46,6 +46,9 @@ class ChatConnectionMixin:
         header.is_agent_orchestration = is_orch
         message_list.set_session(self._session_id)
         info_sidebar.set_session(self._session_id, workspace=workspace)
+        # Agent 配置弹窗的 `/tools` `/skills` 取数要带 workspace（Agent 字典本身
+        # 不含它）：把会话 workspace 透传给侧栏，由侧栏放进弹窗的 agent 字典。
+        agent_sidebar.set_workspace(workspace)
         if not is_orch:
             # 将 workspace 传给 ChatInput 作为 # 路径补全根目录（空串 → 后端回退 cwd）
             chat_input.set_workspace(workspace)
