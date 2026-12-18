@@ -8,7 +8,7 @@ export default [
     {
       // Task 3.1: 内置扩展与共享包同一套规则（显式 any / no-undef 等），
       // 否则 `extensions/` 会成为绕过 strict lint 的通道。
-      files: ['packages/**/*.ts', 'extensions/**/*.ts'],
+      files: ['packages/**/*.ts', 'extensions/**/*.ts', 'broca-desktop-voice/src/**/*.ts'],
       ...js.configs.recommended,
       languageOptions: {
         parser: tsParser,

@@ -230,7 +230,7 @@ const extensionProjects = extensionIds.map((id) => ({
   test: {
     name: `ext-${id}`,
     root: PROJECT_ROOT,
-    include: [`extensions/${id}/src/**/*.test.ts`],
+    include: [`extensions/${id}/src/**/*.test.ts`, `extensions/${id}/vscode/**/*.test.ts`],
     environment: 'jsdom' as const,
     css: true,
     setupFiles,
@@ -349,6 +349,19 @@ export default defineConfig({
           environment: 'node',
           setupFiles,
           env: cwdEnv('./'),
+          clearMocks: true,
+        },
+      },
+      {
+        // 桌面语音悬浮球应用（Electron）的 node 环境单元测试：
+        // 配置唯一来源 / 四态合并 / 选择 / 球色状态机 / 配置 IPC。
+        test: {
+          name: 'desktop-voice',
+          root: PROJECT_ROOT,
+          include: ['broca-desktop-voice/src/**/*.test.ts'],
+          environment: 'node',
+          setupFiles,
+          env: cwdEnv('./broca-desktop-voice/'),
           clearMocks: true,
         },
       },

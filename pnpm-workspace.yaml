@@ -3,8 +3,10 @@ packages:
   - 'extensions/*'
   - 'broca-web/frontend'
   - 'broca-vscode'
+  - 'broca-desktop-voice'
 
 allowBuilds:
   esbuild: true
   msw: true
   vue-demi: true
+  electron: true

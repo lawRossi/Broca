@@ -4,6 +4,7 @@ Broca CLI - Command Line Interface Entry Point
 用法:
   Broca                     启动 TUI 界面
   Broca web [...]           Web 服务 (开发模式)
+  Broca voice               桌面语音悬浮球 (Electron)
   Broca service install     一键安装
   Broca service start       启动生产服务
   Broca service stop        停止生产服务
@@ -324,6 +325,77 @@ def run_backend_only(host="127.0.0.1", port=9001, reload=False):
 
 
 # ======================================================================
+# Desktop Voice Companion (Electron 悬浮球)
+# ======================================================================
+
+
+def get_desktop_voice_path():
+    """Get the desktop voice companion directory path.
+
+    优先按源码树相对位置解析（仓库内 / editable 安装）；若 broca 是 pip 拷贝安装
+    （位于 site-packages），回退读 ``~/.broca/install.json`` 里记录的 ``project_root``。
+    """
+    candidate = Path(__file__).parent.parent.parent / "broca-desktop-voice"
+    if candidate.exists():
+        return candidate
+    try:
+        import json
+
+        install_json = Path.home() / ".broca" / "install.json"
+        info = json.loads(install_json.read_text(encoding="utf-8"))
+        project_root = info.get("project_root")
+        if project_root:
+            from_install = Path(project_root) / "broca-desktop-voice"
+            if from_install.exists():
+                return from_install
+    except Exception:
+        pass
+    return candidate
+
+
+def cmd_voice(args):
+    """启动桌面语音悬浮球（Electron）。
+
+    默认：构建 + 启动（electron-vite preview）；
+    --dev：开发模式（改代码自动重建/热更新）；
+    --no-build：跳过构建，直接用已有 out/ 启动。
+    """
+    voice_path = get_desktop_voice_path()
+    if not voice_path.exists():
+        print(f"Error: desktop voice app not found at {voice_path}")
+        sys.exit(1)
+
+    if not check_pnpm():
+        print("Error: pnpm is not installed. Please install pnpm first.")
+        print("Visit: https://pnpm.io/installation")
+        sys.exit(1)
+
+    if not (voice_path / "node_modules").exists():
+        print("错误：尚未安装桌面端依赖。请先执行：")
+        print(f"  cd {voice_path} && pnpm install")
+        sys.exit(1)
+
+    if getattr(args, "dev", False):
+        cmd = ["pnpm", "dev"]
+        print("以开发模式启动桌面语音悬浮球（改代码自动重建）...")
+    elif getattr(args, "no_build", False):
+        cmd = ["pnpm", "exec", "electron", "."]
+        print("启动桌面语音悬浮球（使用已有构建产物）...")
+    else:
+        cmd = ["pnpm", "start"]  # electron-vite preview：构建 + 启动
+        print("构建并启动桌面语音悬浮球...")
+
+    print("提示：退出应用请用屏幕顶栏图标菜单 → 「退出应用」，或按 Ctrl+C。")
+    try:
+        subprocess.run(cmd, cwd=str(voice_path), check=False)
+    except KeyboardInterrupt:
+        print("\n已停止。")
+    except FileNotFoundError as e:
+        print(f"Error: {e}")
+        sys.exit(1)
+
+
+# ======================================================================
 # Service Management (基于 supervisor 的生产环境服务管理)
 # ======================================================================
 
@@ -617,6 +689,7 @@ def create_parser():
 examples:
   Broca                          Launch the TUI interface
   Broca web                      Start all web services (dev mode)
+  Broca voice                    Start the desktop voice companion (Electron floating ball)
   Broca service install          One-click installation
   Broca service start            Start production services
   Broca service stop             Stop production services
@@ -681,6 +754,25 @@ examples:
     backend_sub.add_argument("--host", default="127.0.0.1", help="Backend host address")
     backend_sub.add_argument("--port", type=int, default=9001, help="Backend port number")
     backend_sub.add_argument("--no-reload", action="store_true", help="Disable backend auto-reload")
+
+    # ---- voice command (desktop voice companion / Electron floating ball) ----
+    voice_sub = sub.add_parser(
+        "voice",
+        help="Start the desktop voice companion (Electron floating ball)",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+examples:
+  Broca voice              Build and start the desktop voice companion
+  Broca voice --dev        Dev mode (rebuild + hot reload on change)
+  Broca voice --no-build   Start the existing build (skip build)
+""",
+    )
+    voice_sub.add_argument(
+        "--dev", action="store_true", help="Dev mode: rebuild and reload on change"
+    )
+    voice_sub.add_argument(
+        "--no-build", action="store_true", help="Skip build, launch the existing out/ build"
+    )
 
     # ---- run command (crew orchestration) ----
     run_sub = sub.add_parser(
@@ -917,6 +1009,10 @@ def main():
     # ---- create-user command ----
     elif command == "create-user":
         cmd_create_user(args)
+
+    # ---- voice command (desktop voice companion / Electron floating ball) ----
+    elif command == "voice":
+        cmd_voice(args)
 
     # ---- tui command ----
     elif command == "tui":

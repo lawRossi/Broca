@@ -1,0 +1,28 @@
+{
+  "name": "broca-desktop-voice",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Broca 桌面语音交互悬浮球应用（Electron）",
+  "main": "out/main/index.js",
+  "scripts": {
+    "prepare:vad": "node scripts/copy-vad-assets.mjs",
+    "dev": "node scripts/copy-vad-assets.mjs && electron-vite dev",
+    "build": "node scripts/copy-vad-assets.mjs && electron-vite build",
+    "start": "node scripts/copy-vad-assets.mjs && electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config ../vitest.config.ts --project desktop-voice"
+  },
+  "dependencies": {
+    "@andresaya/edge-tts": "^1.9.2",
+    "@broca/protocol": "workspace:*",
+    "@ricky0123/vad-web": "0.0.31",
+    "socket.io-client": "^4.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.13",
+    "electron": "^45.0.0",
+    "electron-vite": "^6.0.0",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1"
+  }
+}

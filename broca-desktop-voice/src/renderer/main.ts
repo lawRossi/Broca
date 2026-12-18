@@ -1,0 +1,1481 @@
+import './styles.css'
+import { getDefaultConfig, type VoiceConfig } from '../shared/config'
+import type { VoiceApi } from '../shared/ipcTypes'
+import { computeBallColor } from '../shared/connectionState'
+import {
+  applyTurnEnd,
+  applyTurnStart,
+  mergeAgentRunStates,
+  type AgentRunState,
+} from '../shared/agentStatusMerge'
+import { abbreviateSessionId, hasMoreSessions, nextSessionSkip, pickDefaultAgent } from '../shared/selection'
+import {
+  deleteSession,
+  fetchAgents,
+  fetchSessions,
+  restartRunner,
+  stopRunner,
+  type AgentSummary,
+  type SessionSummary,
+} from './rest'
+import {
+  canStartRunner,
+  canStopRunner,
+  normalizeRunnerStatus,
+  sessionStatusClass,
+  sessionStatusLabel,
+} from '../shared/sessionStatus'
+import { RealtimeConnection } from './socket'
+import { LocalVad } from './vad'
+import { asrWsUrlFromRest, transcribeSegment } from './asr'
+import { appendText, clearText } from '../shared/textBuffer'
+import { planAutoSend, planManualSend, shouldAutoSend } from '../shared/sendMode'
+import { canAbort } from '../shared/abort'
+import {
+  belongsToSelection,
+  classifyAgentMessage,
+  compactText,
+  feedDisplayText,
+  parseAgentResponseData,
+  shouldShowFeed,
+  type FeedItem,
+  type RawAgentMessage,
+} from '../shared/messageFeed'
+import { pickLastReplyText, shouldSpeak, toSpeakable, type ReplyFragment } from '../shared/ttsReply'
+import { voiceSelectOptions, normalizeVoiceOptions, type VoiceOption } from '../shared/ttsVoices'
+import { shouldBargeIn } from '../shared/bargein'
+import { shouldSuppressVad } from '../shared/echoGuard'
+import {
+  activeRequest,
+  classifyPermissionSpeech,
+  dialogExpiryMs,
+  enqueueRequest,
+  parseAgentQuery,
+  parsePermissionRequest,
+  parseRequestResolved,
+  permissionChoices,
+  removeRequest,
+  removeRequestsByAgent,
+  requestAnnouncement,
+  type PendingRequest,
+  type RawInteractionMessage,
+} from '../shared/interaction'
+import { TtsController } from './tts'
+
+declare global {
+  interface Window {
+    voiceApi: VoiceApi
+  }
+}
+
+// ---------- state ----------
+let config: VoiceConfig
+let sessions: SessionSummary[] = []
+let sessionsTotal = 0
+let sessionsSkip = 0
+let sessionsLimit = 20
+let sessionsKeyword = ''
+// 删除确认：第一次点击「删除」→ 按钮变「确认删除?」，再次点击才真正删除；超时自动复位
+let pendingDeleteId: string | null = null
+let pendingDeleteTimer: ReturnType<typeof setTimeout> | null = null
+let selectedSessionId: string | null = null
+let agents: AgentSummary[] = []
+let selectedAgentId: string | null = null
+let agentMenuOpen = false // 选择面板里点击 session 后才展开 agent 二级菜单
+let agentMenuTop = 0 // 二级联动菜单的定位（视口坐标，对齐点击的 session 行）
+let agentMenuLeft = 0
+let agentStates: Record<string, AgentRunState> = {}
+let socketConnected = false
+let isSpeaking = false // 由本地 VAD 驱动（Task 2.1）
+let selectionNotice = ''
+let pendingText = '' // 识别文本缓冲区（Task 2.2 / 2.3）
+let latestFeedItem: FeedItem | null = null // 最新一条实时消息（只展示最新一个，覆盖式，复用状态展示区）
+let turnFragments: ReplyFragment[] = [] // 当前 turn 的 agent_response 分片（TTS，Task 3.2.1）
+// 未决的交互请求队列（ask_user / 权限），FIFO 只展示队首，多余以「还有 N 个」提示
+let pendingRequests: PendingRequest[] = []
+const requestTimers = new Map<string, ReturnType<typeof setTimeout>>()
+// 当前渲染中的 ask 弹窗对应的 requestId（用于按需重建选项列表/清空输入框）
+let renderedAskId: string | null = null
+// 悬浮球拖动状态（区分点击/拖动；拖动期间不切换指针穿透、抑制误触点击）
+let ballDragging = false
+let ballDragMoved = 0
+const clientId: string =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `dv-${Date.now()}`
+
+const localVad = new LocalVad()
+
+const tts = new TtsController({
+  onDegrade: (message) => showBanner(message, 'warn'),
+  onSpeakingChange: () => render(),
+})
+
+const realtime = new RealtimeConnection({
+  onConnect: () => {
+    socketConnected = true
+    render()
+    maybeResendBuffer() // 发送通道恢复 → auto 模式补发暂存文本（G3/F15）
+  },
+  onDisconnect: () => {
+    socketConnected = false
+    // 断线：所有 agent 视为未连接
+    for (const id of Object.keys(agentStates)) agentStates[id] = 'disconnected'
+    render()
+  },
+  onConnectError: () => {
+    socketConnected = false
+    render()
+  },
+  onTurnStart: (agentId) => {
+    agentStates = applyTurnStart(agentStates, agentId)
+    if (agentId === selectedAgentId) {
+      turnFragments = []
+      tts.stop() // 新一轮开始 → 上一轮播报立即停止（不朗读旧回复残句）
+      latestFeedItem = null // 新一轮开始 → 徽标回显「运行中」，等新活动覆盖
+    }
+    render()
+  },
+  onTurnEnd: (agentId) => {
+    agentStates = applyTurnEnd(agentStates, agentId)
+    // 该 agent 的 turn 已结束 → 它自己的未决交互请求都已失效（应答/超时）；
+    // 只清这个 agent 的，不能清掉其它（非选中）agent 仍在等待的弹窗。
+    dropRequestsForAgent(agentId)
+    if (agentId === selectedAgentId) {
+      triggerTts() // 只播报本轮最终回复（句子级流水线朗读）
+      latestFeedItem = null // 一轮结束 → 徽标回显最终状态（空闲/暂停）
+    }
+    render()
+  },
+  onAgentMessage: (message) => {
+    handleAgentMessage(message)
+  },
+  onAgentQuery: (message) => {
+    const raw = message as RawInteractionMessage
+    const req = parseAgentQuery(raw)
+    if (!req) return
+    // 订阅的是整个 session：ask_user 来自该会话任意 agent 都要响应（回执仍发给发起 agent）
+    if (!isInteractionForSession(raw)) return
+    enqueueInteraction(req)
+  },
+  onPermissionRequest: (message) => {
+    const raw = message as RawInteractionMessage
+    const req = parsePermissionRequest(raw)
+    if (!req) return
+    // 同一会话任意 agent 的权限请求都要响应
+    if (!isInteractionForSession(raw)) return
+    enqueueInteraction(req)
+  },
+  onRequestResolved: (message) => {
+    const raw = message as RawInteractionMessage
+    const resolved = parseRequestResolved(raw)
+    if (!resolved) return
+    // request_resolved 的 sender_id 是应答端/服务端（非 agent），只按 session 过滤
+    if (!isInteractionForSession(raw)) return
+    dropRequest(resolved.requestId)
+  },
+  onError: (message) => {
+    handleErrorMessage(message)
+  },
+})
+
+// ---------- DOM helpers ----------
+const $ = <T extends HTMLElement>(sel: string): T => document.querySelector(sel) as T
+const ballEl = () => $<HTMLDivElement>('#ball')
+const badgeEl = () => $<HTMLDivElement>('#badge')
+const bannerEl = () => $<HTMLDivElement>('#banner')
+const sessionListEl = () => $<HTMLUListElement>('#session-list')
+const agentListEl = () => $<HTMLUListElement>('#agent-list')
+const selectionPanelEl = () => $<HTMLElement>('#selection-panel')
+const configPopupEl = () => $<HTMLElement>('#config-popup')
+
+function showBanner(text: string, kind: 'warn' | 'error' = 'warn'): void {
+  const el = bannerEl()
+  el.className = `banner ${kind === 'error' ? 'error' : ''}`
+  el.textContent = ''
+  const span = document.createElement('span')
+  span.className = 'banner-text'
+  span.textContent = text
+  const close = document.createElement('button')
+  close.className = 'banner-close'
+  close.textContent = '×'
+  close.title = '关闭'
+  close.setAttribute('data-hit', '')
+  close.addEventListener('click', (e) => {
+    e.stopPropagation()
+    hideBanner()
+  })
+  el.appendChild(span)
+  el.appendChild(close)
+}
+
+/** 隐藏横幅（关闭按钮 / 联动操作）。 */
+function hideBanner(): void {
+  const el = bannerEl()
+  el.className = 'banner hidden'
+  el.textContent = ''
+}
+
+const STATE_TEXT: Record<AgentRunState, string> = {
+  disconnected: '未连接',
+  running: '运行中',
+  paused: '暂停',
+  idle: '空闲',
+}
+
+// ---------- orb 能量（音量驱动 Siri 式光球脉动）----------
+/** 设置光球能量（0..1）——驱动 .orb 缩放脉动；由本地 VAD 帧的 RMS 更新。 */
+function setEnergy(v: number): void {
+  const e = Math.max(0, Math.min(1, v))
+  ballEl().style.setProperty('--energy', e.toFixed(3))
+}
+
+function pushRms(rms: number): void {
+  setEnergy(rms * 6)
+}
+
+// ---------- render ----------
+function render(): void {
+  const selectedStatus = selectedAgentId ? agentStates[selectedAgentId] : undefined
+  const color = computeBallColor({ socketConnected, selectedAgentStatus: selectedStatus, isSpeaking })
+  ballEl().className = color
+  if (!isSpeaking) setEnergy(0)
+
+  const badgeState: AgentRunState = selectedAgentId ? (selectedStatus ?? 'disconnected') : 'disconnected'
+  const badge = badgeEl()
+  badge.dataset.state = badgeState
+  // 实时消息复用状态展示区（徽标）：有最新活动时覆盖显示（思考中 / 工具调用），否则显示状态文案
+  const badgeText = document.querySelector<HTMLElement>('#badge-text')
+  const showLatest = shouldShowFeed(config.showMessages) && latestFeedItem !== null
+  if (badgeText) {
+    if (showLatest && latestFeedItem) {
+      badgeText.textContent = latestFeedItem.text
+      badge.dataset.feed = latestFeedItem.kind
+    } else {
+      badgeText.textContent = STATE_TEXT[badgeState]
+      delete badge.dataset.feed
+    }
+  }
+
+  // 打断按钮在状态展示区末尾，仅选中 agent「运行中 / 暂停」时展示并可用（G3/F10）
+  const abortBtn = document.querySelector<HTMLButtonElement>('#btn-abort')
+  if (abortBtn) {
+    const canAb = canAbort(selectedStatus)
+    abortBtn.classList.toggle('hidden', !canAb)
+    abortBtn.disabled = !canAb
+  }
+
+  renderSessions()
+  renderAgents()
+  renderVoiceBar()
+  renderControls()
+}
+
+/** 手动控制按钮（录音开关 / 停止播报）的外观同步。 */
+function renderControls(): void {
+  const micBtn = document.querySelector<HTMLButtonElement>('#btn-mic')
+  if (micBtn) {
+    const running = localVad.isRunning
+    micBtn.textContent = running ? '🎤' : '🔇'
+    micBtn.title = running ? '暂停录音（麦克风）' : '恢复录音（麦克风）'
+    micBtn.classList.toggle('muted', !running)
+  }
+  const ttsBtn = document.querySelector<HTMLButtonElement>('#btn-tts-stop')
+  if (ttsBtn) {
+    const speaking = tts.isSpeaking
+    // 停止播报按钮仅在正在播报时展示（不播报时隐藏，避免占位/误触）
+    ttsBtn.classList.toggle('hidden', !speaking)
+    ttsBtn.disabled = !speaking
+  }
+}
+
+function renderSessions(): void {
+  const list = sessionListEl()
+  list.innerHTML = ''
+  for (const s of sessions) {
+    const li = document.createElement('li')
+    li.className = 'session-row'
+    if (s.session_id === selectedSessionId) li.classList.add('selected')
+
+    // 主文本（session_id · description），可截断
+    const main = document.createElement('span')
+    main.className = 'session-main'
+    // session_id 折叠（前面折叠，保留尾部），description 完整展示不截断
+    const idSpan = document.createElement('span')
+    idSpan.className = 'session-id'
+    idSpan.textContent = abbreviateSessionId(s.session_id)
+    idSpan.title = s.session_id
+    main.appendChild(idSpan)
+    if (s.description) {
+      const desc = document.createElement('span')
+      desc.className = 'session-desc'
+      desc.textContent = s.description
+      desc.title = s.description
+      main.appendChild(desc)
+    }
+    li.appendChild(main)
+
+    // 状态徽标（runner_status 归一）
+    const status = normalizeRunnerStatus(s.runner_status)
+    const badge = document.createElement('span')
+    badge.className = `session-status ${sessionStatusClass(status)}`
+    badge.textContent = sessionStatusLabel(status)
+    badge.title = `Runner 状态：${s.runner_status ?? 'none'}`
+    li.appendChild(badge)
+
+    // 启停按钮：运行中/启动中→停止；已停止/异常/未知→启动；停止中禁用
+    const toggleBtn = document.createElement('button')
+    toggleBtn.className = 'session-act session-toggle'
+    const canStop = canStopRunner(status)
+    const canStart = canStartRunner(status)
+    toggleBtn.textContent = canStop ? '停止' : canStart ? '启动' : '…'
+    toggleBtn.title = canStop ? '停止 Runner 进程' : canStart ? '启动 Runner 进程' : '状态切换中'
+    toggleBtn.disabled = !canStop && !canStart
+    toggleBtn.addEventListener('click', (e) => {
+      e.stopPropagation() // 不触发选中会话
+      void handleToggleRunner(s)
+    })
+    li.appendChild(toggleBtn)
+
+    // 删除按钮（两段式确认，避免误删 / 原生弹窗）
+    const delBtn = document.createElement('button')
+    delBtn.className = 'session-act session-del'
+    const confirming = pendingDeleteId === s.session_id
+    if (confirming) delBtn.classList.add('confirming')
+    delBtn.textContent = confirming ? '确认删除?' : '删除'
+    delBtn.title = confirming ? '再次点击确认删除该会话' : '删除会话'
+    delBtn.addEventListener('click', (e) => {
+      e.stopPropagation()
+      void handleDeleteClick(s)
+    })
+    li.appendChild(delBtn)
+
+    li.addEventListener('click', () => {
+      agentMenuOpen = true // 点击 session → 展开右侧 agent 联动菜单
+      const rect = li.getBoundingClientRect()
+      agentMenuTop = Math.round(rect.top)
+      agentMenuLeft = Math.round(rect.right + 8)
+      void selectSession(s.session_id)
+    })
+    list.appendChild(li)
+  }
+  const start = sessionsTotal === 0 ? 0 : sessionsSkip + 1
+  const end = sessionsSkip + sessions.length
+  $('#session-pageinfo').textContent = `${start}-${end} / 共 ${sessionsTotal}`
+  const prev = $<HTMLButtonElement>('#session-prev')
+  const next = $<HTMLButtonElement>('#session-next')
+  prev.disabled = sessionsSkip <= 0
+  next.disabled = !hasMoreSessions(sessionsTotal, sessionsSkip, sessionsLimit)
+}
+
+/** 启动/停止某会话的 Runner，成功后刷新列表（并延迟再刷一次以反映异步状态过渡）。 */
+async function handleToggleRunner(s: SessionSummary): Promise<void> {
+  const status = normalizeRunnerStatus(s.runner_status)
+  try {
+    if (canStopRunner(status)) {
+      await stopRunner(config.backend.restUrl, s.session_id)
+    } else if (canStartRunner(status)) {
+      await restartRunner(config.backend.restUrl, s.session_id)
+    } else {
+      return
+    }
+    await loadSessions()
+    // 后端 start/stop 是异步的（starting / stopping），稍后再拉一次拿到稳态
+    setTimeout(() => void loadSessions(), 1500)
+  } catch (e) {
+    showBanner(`操作失败：${(e as Error).message}`, 'error')
+  }
+}
+
+/** 删除按钮点击：先进入确认态，再次点击才真正删除。 */
+async function handleDeleteClick(s: SessionSummary): Promise<void> {
+  if (pendingDeleteId !== s.session_id) {
+    setPendingDelete(s.session_id)
+    return
+  }
+  setPendingDelete(null)
+  try {
+    await deleteSession(config.backend.restUrl, s.session_id)
+    if (selectedSessionId === s.session_id) {
+      // 删的是当前选中会话 → 清空选中态并退订
+      selectedSessionId = null
+      selectedAgentId = null
+      agents = []
+      latestFeedItem = null
+      clearAllRequests()
+      realtime.subscribe('')
+    }
+    await loadSessions()
+  } catch (e) {
+    showBanner(`删除失败：${(e as Error).message}`, 'error')
+  }
+}
+
+/** 设置/清除「待确认删除」的会话 id，并刷新列表（含超时自动复位）。 */
+function setPendingDelete(sessionId: string | null): void {
+  if (pendingDeleteTimer) {
+    clearTimeout(pendingDeleteTimer)
+    pendingDeleteTimer = null
+  }
+  pendingDeleteId = sessionId
+  if (sessionId) {
+    pendingDeleteTimer = setTimeout(() => {
+      pendingDeleteId = null
+      pendingDeleteTimer = null
+      renderSessions()
+    }, 4000)
+  }
+  renderSessions()
+}
+
+function renderAgents(): void {
+  const menu = document.querySelector<HTMLElement>('#agent-menu')
+  const panelOpen = !selectionPanelEl().classList.contains('hidden')
+  // 二级联动菜单：仅在面板打开且点击过 session 后、浮在会话行右侧显示
+  if (!menu || !agentMenuOpen || !panelOpen) {
+    menu?.classList.add('hidden')
+    return
+  }
+  menu.classList.remove('hidden')
+  menu.style.top = `${agentMenuTop}px`
+  menu.style.left = `${agentMenuLeft}px`
+  const list = agentListEl()
+  list.innerHTML = ''
+  // main-agent 排在最前，其余保持后端原顺序
+  const ordered = [...agents].sort(
+    (a, b) => (b.role === 'main-agent' ? 1 : 0) - (a.role === 'main-agent' ? 1 : 0)
+  )
+  for (const a of ordered) {
+    const li = document.createElement('li')
+    // 只展示 agent 名字（name，如 Broca / explorer；缺失回落 agent_id）
+    li.textContent = a.name || a.agent_id
+    if (a.agent_id === selectedAgentId) li.classList.add('selected')
+    li.addEventListener('click', () => void selectAgent(a.agent_id))
+    list.appendChild(li)
+  }
+  $('#agent-notice').textContent = selectionNotice
+}
+
+/** 收起 agent 二级联动菜单。 */
+function resetAgentMenu(): void {
+  agentMenuOpen = false
+  document.querySelector<HTMLElement>('#agent-menu')?.classList.add('hidden')
+}
+
+// ---------- selection ----------
+async function loadSessions(): Promise<void> {
+  try {
+    const page = await fetchSessions(config.backend.restUrl, {
+      skip: sessionsSkip,
+      limit: sessionsLimit,
+      keyword: sessionsKeyword || undefined,
+    })
+    sessions = page.sessions
+    sessionsTotal = page.total
+    render()
+  } catch (e) {
+    showBanner(`拉取会话失败：${(e as Error).message}`, 'error')
+  }
+}
+
+async function selectSession(sessionId: string): Promise<void> {
+  selectedSessionId = sessionId
+  selectionNotice = ''
+  latestFeedItem = null
+  turnFragments = []
+  clearAllRequests() // 切换会话 → 旧会话的未决交互弹窗作废
+  tts.stop()
+  realtime.subscribe(sessionId)
+  try {
+    agents = await fetchAgents(config.backend.restUrl, sessionId)
+  } catch (e) {
+    agents = []
+    showBanner(`拉取 agent 失败：${(e as Error).message}`, 'error')
+  }
+  // 默认 agent：优先沿用 config 里持久化的（若仍存在），否则 role=main-agent / 退化为首个
+  const persisted =
+    config.selection.sessionId === sessionId && config.selection.agentId &&
+    agents.some((a) => a.agent_id === config.selection.agentId)
+      ? config.selection.agentId
+      : null
+  if (persisted) {
+    selectedAgentId = persisted
+  } else {
+    const pick = pickDefaultAgent(agents.map((a) => ({ agent_id: a.agent_id, role: a.role })))
+    selectedAgentId = pick.agentId
+    if (pick.reason === 'no-agent') selectionNotice = '该会话没有可用的 agent'
+    else if (pick.degraded) selectionNotice = '该会话无 main-agent，已退化到首个可用 agent'
+  }
+  // 用 REST 结果初始化四态
+  agentStates = mergeAgentRunStates(agents, agentStates)
+  await persistSelection()
+  render()
+}
+
+async function selectAgent(agentId: string): Promise<void> {
+  selectedAgentId = agentId
+  selectionNotice = ''
+  latestFeedItem = null
+  turnFragments = []
+  clearAllRequests() // 切换 agent → 旧 agent 的未决交互弹窗作废
+  tts.stop()
+  await persistSelection()
+  render()
+}
+
+async function persistSelection(): Promise<void> {
+  const next: VoiceConfig = {
+    ...config,
+    selection: {
+      ...(selectedSessionId ? { sessionId: selectedSessionId } : {}),
+      ...(selectedAgentId ? { agentId: selectedAgentId } : {}),
+    },
+  }
+  const ack = await window.voiceApi.saveConfig(next)
+  if (ack.ok) config = ack.config
+}
+
+// ---------- 本地 VAD（Task 2.1）----------
+let deviceLostPending = false
+let vadBusy = false
+
+function stopSpeaking(): void {
+  if (isSpeaking) {
+    isSpeaking = false
+    render()
+  }
+}
+
+async function startVad(): Promise<void> {
+  if (localVad.isRunning || vadBusy) return
+  vadBusy = true
+  try {
+    await localVad.start(config.vad, {
+    onSpeechRealStart: () => {
+      if (echoSuppress()) return
+      if (shouldBargeIn({ speaking: true, ttsPlaying: tts.isSpeaking })) tts.stop() // 播报可打断（barge-in）
+      isSpeaking = true
+      render()
+    },
+    onSpeechEnd: (segment) => {
+      if (echoSuppress()) return
+      isSpeaking = false
+      render()
+      enqueueRecognize(segment) // 一段语音 → 送 ASR（Task 2.2）
+    },
+    onVadMisfire: () => {
+      if (echoSuppress()) return
+      stopSpeaking()
+    },
+    onFrameProcessed: (rms) => {
+      if (echoSuppress()) return
+      pushRms(rms)
+    },
+    onError: (error) => {
+      stopSpeaking()
+      // 权限被拒 / 无设备 / 资产加载失败 → 可见提示，不崩溃（G3/F7/F14）
+      showBanner(`麦克风不可用：${error.message}`, 'error')
+    },
+    onDeviceLost: (error) => {
+      stopSpeaking()
+      deviceLostPending = true
+      showBanner(`${error.message}，请重新接入麦克风`, 'error')
+    },
+  })
+  // 回音保护退化提示：AEC 不生效时朗读期间静默 VAD（不可打断，G5/F5）
+  if (localVad.isRunning && !localVad.aecEffective) {
+    showBanner('回声消除不可用，朗读时将静默麦克风（不支持语音打断）', 'warn')
+  }
+  } finally {
+    vadBusy = false
+  }
+  render()
+}
+
+/** 手动暂停/恢复录音（本地 VAD 采集）。 */
+async function toggleMic(): Promise<void> {
+  if (vadBusy) return
+  if (localVad.isRunning) {
+    stopSpeaking()
+    await localVad.stop()
+  } else {
+    await startVad()
+  }
+  render()
+}
+
+/** 手动停止当前播报（TTS）。 */
+function handleStopTts(): void {
+  tts.stop()
+  render()
+}
+
+/** 回音保护：朗读中且回采无法被 AEC 消掉 → 静默 VAD（半双工退化，G5/F5）。 */
+function echoSuppress(): boolean {
+  return shouldSuppressVad({
+    ttsPlaying: tts.isSpeaking,
+    aecEffective: localVad.aecEffective,
+    ttsEchoCancelable: tts.echoCancelable,
+  })
+}
+
+// ---------- ask_user / 权限 交互闭环 ----------
+
+/** 请求/广播是否属于当前选中会话（订阅整个 session → 不按 agent 过滤）。 */
+function isInteractionForSession(raw: RawInteractionMessage): boolean {
+  if (!selectedSessionId) return false
+  return raw.subscription === selectedSessionId || raw.room === selectedSessionId
+}
+
+/** 把请求入队，并（若成为队首）TTS 朗读。 */
+function enqueueInteraction(req: PendingRequest): void {
+  const before = pendingRequests.length
+  pendingRequests = enqueueRequest(pendingRequests, req)
+  if (pendingRequests.length === before) return // 同 request_id 已存在 → 忽略
+  // 本地兜底定时器：服务端超时 + 5s 宽限后自动关窗（对齐 Web armTimer）
+  const existing = requestTimers.get(req.requestId)
+  if (existing) clearTimeout(existing)
+  requestTimers.set(
+    req.requestId,
+    setTimeout(() => dropRequest(req.requestId), dialogExpiryMs(req.timeout)),
+  )
+  const active = activeRequest(pendingRequests)
+  if (active && active.requestId === req.requestId) announceRequest(req)
+  renderInteraction()
+}
+
+/** 从队列移除某请求；若移除的是队首，则播报/展示下一个。 */
+function dropRequest(requestId: string): void {
+  const wasActive = activeRequest(pendingRequests)?.requestId === requestId
+  const timer = requestTimers.get(requestId)
+  if (timer) clearTimeout(timer)
+  requestTimers.delete(requestId)
+  pendingRequests = removeRequest(pendingRequests, requestId)
+  if (wasActive) {
+    const next = activeRequest(pendingRequests)
+    if (next) announceRequest(next)
+  }
+  renderInteraction()
+}
+
+/** 清空所有未决请求（切换会话/agent、turn 结束时调用）。 */
+function clearAllRequests(): void {
+  for (const timer of requestTimers.values()) clearTimeout(timer)
+  requestTimers.clear()
+  pendingRequests = []
+  renderInteraction()
+}
+
+/** 移除某个 agent 的未决请求（该 agent 的 turn 结束时其请求都已失效）。 */
+function dropRequestsForAgent(agentId: string): void {
+  const removed = pendingRequests.filter((r) => r.agentId === agentId)
+  if (removed.length === 0) return
+  const wasActiveId = activeRequest(pendingRequests)?.requestId
+  for (const r of removed) {
+    const t = requestTimers.get(r.requestId)
+    if (t) clearTimeout(t)
+    requestTimers.delete(r.requestId)
+  }
+  pendingRequests = removeRequestsByAgent(pendingRequests, agentId)
+  // 队首被移除 → 播报新的队首（若是其它 agent 的请求）
+  const newActive = activeRequest(pendingRequests)
+  if (newActive && newActive.requestId !== wasActiveId) announceRequest(newActive)
+  renderInteraction()
+}
+
+/** TTS 朗读请求（TTS 开启时）；用户可打断（barge-in）后语音作答。 */
+function announceRequest(req: PendingRequest): void {
+  if (!config?.tts?.enabled) return
+  const speakable = toSpeakable(requestAnnouncement(req))
+  if (!speakable) return
+  tts.speak(speakable, { voiceName: config.tts.voice })
+}
+
+/** 回答 ask_user（回执 user_answer）；成功后关闭该弹窗。 */
+function answerAsk(answer: string): void {
+  const active = activeRequest(pendingRequests)
+  if (!active || active.kind !== 'ask') return
+  const text = answer.trim()
+  if (!text) return
+  const emitted = realtime.sendUserAnswer({
+    receiverId: active.agentId,
+    subscription: selectedSessionId ?? '',
+    senderId: clientId,
+    requestId: active.requestId,
+    answer: text,
+    onAckError: (m) => showBanner(`回答发送失败：${m}`, 'error'),
+  })
+  if (!emitted) {
+    showBanner('回答未发出：发送通道未连接，弹窗保留', 'warn')
+    return
+  }
+  const input = document.querySelector<HTMLInputElement>('#ask-input')
+  if (input) input.value = ''
+  dropRequest(active.requestId)
+}
+
+/** 应答权限请求（回执 permission_response）；成功后关闭该弹窗。 */
+function respondPermission(granted: boolean, sessionAction?: 'allow' | 'forbid'): void {
+  const active = activeRequest(pendingRequests)
+  if (!active || active.kind !== 'permission') return
+  const emitted = realtime.sendPermissionResponse({
+    receiverId: active.agentId,
+    subscription: selectedSessionId ?? '',
+    senderId: clientId,
+    requestId: active.requestId,
+    granted,
+    sessionAction,
+    onAckError: (m) => showBanner(`权限响应发送失败：${m}`, 'error'),
+  })
+  if (!emitted) {
+    showBanner('权限响应未发出：发送通道未连接，弹窗保留', 'warn')
+    return
+  }
+  dropRequest(active.requestId)
+}
+
+/**
+ * 语音文本路由：有未决交互请求时，把 ASR 文本当成应答而不是普通用户消息。
+ * 返回 true 表示已消费（调用方不再走自动发送/累加待发送）。
+ */
+function routeVoiceToInteraction(text: string): boolean {
+  const active = activeRequest(pendingRequests)
+  if (!active) return false
+  if (active.kind === 'ask') {
+    answerAsk(text)
+    return true
+  }
+  const decision = classifyPermissionSpeech(text)
+  if (decision === 'grant') {
+    respondPermission(true)
+    return true
+  }
+  if (decision === 'deny') {
+    respondPermission(false)
+    return true
+  }
+  showBanner('没听清是否允许，请说「允许」或「拒绝」，或点按钮', 'warn')
+  return true
+}
+
+function renderInteraction(): void {
+  const active = activeRequest(pendingRequests)
+  const rest = pendingRequests.length - 1
+  renderAskDialog(active && active.kind === 'ask' ? active : null, rest)
+  renderPermissionDialog(active && active.kind === 'permission' ? active : null, rest)
+}
+
+function setQueueCount(sel: string, rest: number): void {
+  const el = document.querySelector<HTMLElement>(sel)
+  if (!el) return
+  if (rest > 0) {
+    el.textContent = `还有 ${rest} 个待处理`
+    el.classList.remove('hidden')
+  } else {
+    el.classList.add('hidden')
+  }
+}
+
+function renderAskDialog(req: PendingRequest | null, rest: number): void {
+  const el = document.querySelector<HTMLElement>('#ask-dialog')
+  if (!el) return
+  if (!req || req.kind !== 'ask') {
+    el.classList.add('hidden')
+    renderedAskId = null
+    return
+  }
+  el.classList.remove('hidden')
+  setQueueCount('#ask-queue', rest)
+  document.querySelector<HTMLElement>('#ask-question')!.textContent = req.question
+  if (renderedAskId === req.requestId) return // 同一请求不重建（避免打断输入）
+  renderedAskId = req.requestId
+  const list = document.querySelector<HTMLUListElement>('#ask-options')!
+  list.innerHTML = ''
+  for (const opt of req.options) {
+    const li = document.createElement('li')
+    const btn = document.createElement('button')
+    btn.className = 'ask-option'
+    const name = document.createElement('span')
+    name.className = 'opt-name'
+    name.textContent = opt.name
+    btn.appendChild(name)
+    if (opt.description) {
+      const desc = document.createElement('span')
+      desc.className = 'opt-desc'
+      desc.textContent = opt.description
+      btn.appendChild(desc)
+    }
+    btn.addEventListener('click', () => answerAsk(opt.name))
+    li.appendChild(btn)
+    list.appendChild(li)
+  }
+  const input = document.querySelector<HTMLInputElement>('#ask-input')
+  if (input) {
+    input.value = ''
+    input.focus()
+  }
+}
+
+function renderPermissionDialog(req: PendingRequest | null, rest: number): void {
+  const el = document.querySelector<HTMLElement>('#perm-dialog')
+  if (!el) return
+  if (!req || req.kind !== 'permission') {
+    el.classList.add('hidden')
+    return
+  }
+  el.classList.remove('hidden')
+  setQueueCount('#perm-queue', rest)
+  document.querySelector<HTMLElement>('#perm-message')!.textContent = req.message
+  const actions = document.querySelector<HTMLElement>('#perm-actions')!
+  actions.innerHTML = ''
+  for (const choice of permissionChoices(req.requestType)) {
+    const btn = document.createElement('button')
+    btn.className = `perm-choice ${choice.granted ? 'grant' : 'deny'}`
+    const label = document.createElement('span')
+    label.className = 'perm-label'
+    label.textContent = choice.label
+    btn.appendChild(label)
+    const desc = document.createElement('span')
+    desc.className = 'perm-desc'
+    desc.textContent = choice.description
+    btn.appendChild(desc)
+    btn.addEventListener('click', () => respondPermission(choice.granted, choice.sessionAction))
+    actions.appendChild(btn)
+  }
+}
+
+// ---------- ASR（Task 2.2）----------
+let asrChain: Promise<void> = Promise.resolve()
+
+/** 串行化每段识别（保序，避免并发段文本交错）。 */
+function enqueueRecognize(segment: Float32Array): void {
+  asrChain = asrChain.then(() => recognizeSegment(segment)).catch(() => {})
+}
+
+async function recognizeSegment(segment: Float32Array): Promise<void> {
+  try {
+    const text = await transcribeSegment(asrWsUrlFromRest(config.backend.restUrl), segment)
+    if (!text) return
+    // 有未决的 ask_user / 权限请求 → 语音文本当作应答（交互闭环），不按普通消息发送
+    if (routeVoiceToInteraction(text)) return
+    if (shouldAutoSend(config.sendMode)) {
+      handleAutoSend(text)
+    } else {
+      pendingText = appendText(pendingText, text)
+      renderVoiceBar()
+    }
+  } catch (e) {
+    // 后端 ASR 报错 / 服务不可用 / 端点缺失 → 可见错误提示、不崩溃（G3/F8）
+    showBanner(`识别失败：${(e as Error).message}`, 'error')
+  }
+}
+
+function canSendToAgent(): boolean {
+  return Boolean(selectedAgentId && selectedSessionId && realtime.connected)
+}
+
+function trySend(content: string): boolean {
+  if (!selectedAgentId || !selectedSessionId) return false
+  return realtime.sendUserMessage({
+    receiverId: selectedAgentId,
+    subscription: selectedSessionId,
+    content,
+    senderId: clientId,
+    onAckError: (m) => showBanner(`发送失败：${m}`, 'error'),
+  })
+}
+
+function handleAutoSend(segmentText: string): void {
+  const available = canSendToAgent()
+  const plan = planAutoSend(pendingText, segmentText, available)
+  if (plan.toSend !== null) {
+    if (trySend(plan.toSend)) {
+      pendingText = plan.nextBuffer // 发送成功 → 清空（同段只发一次，G3/F4）
+    } else {
+      pendingText = appendText(pendingText, segmentText) // 竞态失败 → 保留
+      showBanner('发送失败，识别文本已暂存', 'warn')
+    }
+  } else {
+    pendingText = plan.nextBuffer
+    if (!available) showBanner('发送通道未连接，识别文本已暂存，连接恢复后可发送', 'warn')
+  }
+  renderVoiceBar()
+}
+
+function handleManualSend(): void {
+  const available = canSendToAgent()
+  const plan = planManualSend(pendingText, available)
+  if (plan.toSend !== null) {
+    if (trySend(plan.toSend)) {
+      pendingText = plan.nextBuffer // 清空待发送文本
+      document.querySelector<HTMLTextAreaElement>('#voice-text')?.blur()
+    } else {
+      showBanner('发送失败，文本已暂存', 'warn')
+    }
+  } else if (!available && pendingText) {
+    showBanner('发送通道未连接，文本已暂存', 'warn')
+  }
+  renderVoiceBar()
+}
+
+/** 发送通道恢复后，auto 模式补发暂存文本（G3/F15）。 */
+function maybeResendBuffer(): void {
+  if (!pendingText) return
+  if (!config || !shouldAutoSend(config.sendMode)) return
+  if (trySend(pendingText)) {
+    pendingText = ''
+    renderVoiceBar()
+  }
+}
+
+/** 向选中 agent 发送打断（G3/F9-F11）：运行中/暂停可用，只作用于选中会话/agent。 */
+function handleAbort(): void {
+  const status = selectedAgentId ? agentStates[selectedAgentId] : undefined
+  if (!canAbort(status)) return
+  if (!selectedAgentId || !selectedSessionId) return
+  const emitted = realtime.sendAbort({
+    receiverId: selectedAgentId,
+    subscription: selectedSessionId,
+    senderId: clientId,
+    onAckError: (m) => showBanner(`打断失败：${m}`, 'error'),
+  })
+  if (!emitted) showBanner('打断失败：发送通道未连接', 'error')
+}
+
+const VOICE_TEXT_MAX_HEIGHT = 64
+
+/** 让 ASR 文本框按内容自动增高（自动换行后完整展示，超过上限再内部滚动）。 */
+function autoGrowVoiceText(el: HTMLTextAreaElement): void {
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, VOICE_TEXT_MAX_HEIGHT)}px`
+}
+
+function renderVoiceBar(): void {
+  const bar = document.querySelector<HTMLElement>('#voice-bar')
+  const textEl = document.querySelector<HTMLTextAreaElement>('#voice-text')
+  if (!bar || !textEl) return
+  // 仅在内容不同步时写入，避免用户在编辑时被重置光标/输入
+  if (textEl.value !== pendingText) textEl.value = pendingText
+  // 输入框聚焦时即便暂时清空也保持可见，避免正在编辑时被隐藏
+  const focused = document.activeElement === textEl
+  const hidden = !pendingText && !focused
+  bar.classList.toggle('hidden', hidden)
+  // 先显示再量高（隐藏态 scrollHeight 为 0）
+  if (!hidden) autoGrowVoiceText(textEl)
+}
+
+// ---------- 实时消息（复用状态展示区徽标，只展示最新一个，覆盖式；Task 3.1）----------
+function pushFeedMessage(raw: unknown): void {
+  if (!shouldShowFeed(config.showMessages)) return
+  const msg = raw as RawAgentMessage
+  if (
+    !belongsToSelection(msg, {
+      sessionId: selectedSessionId,
+      agentId: selectedAgentId,
+    })
+  )
+    return
+  const classified = classifyAgentMessage(msg)
+  if (!classified) return
+  // 展示策略：思考→「思考中」；工具调用→具体工具名；回复→不展示
+  const text = feedDisplayText(classified)
+  if (text === null) return
+  // 只保留最新一条，覆盖上一条（不再累积成列表）
+  latestFeedItem = {
+    id: classified.id,
+    kind: classified.kind,
+    text: compactText(text),
+    mergeKey: classified.mergeKey,
+  }
+  render()
+}
+
+function handleAgentMessage(raw: unknown): void {
+  const msg = raw as RawAgentMessage
+  pushFeedMessage(msg)
+  collectTtsFragment(msg)
+}
+
+/** 取非空字符串字段（trim 后）。 */
+function nonEmptyStr(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : ''
+}
+
+/**
+ * 错误消息（server / agent 发出）→ 横幅展示（横幅带 × 可手动关闭）。
+ * - 带会话字段的消息必须属于当前会话；server 直发（无会话字段）总是展示；
+ * - server 错误（sender_id 为 'server'/空）总是展示；agent 错误只响应选中 agent。
+ */
+function handleErrorMessage(raw: unknown): void {
+  const msg = raw as {
+    sender_id?: string
+    agent_id?: string
+    subscription?: string
+    room?: string
+    data?: unknown
+  }
+  const sender = msg.sender_id
+  const isServer = !sender || sender === 'server'
+  const hasSession = typeof msg.subscription === 'string' || typeof msg.room === 'string'
+  if (
+    hasSession &&
+    (!selectedSessionId ||
+      (msg.subscription !== selectedSessionId && msg.room !== selectedSessionId))
+  ) {
+    return
+  }
+  if (
+    !isServer &&
+    (!selectedAgentId || (sender !== selectedAgentId && msg.agent_id !== selectedAgentId))
+  ) {
+    return
+  }
+  const data = (typeof msg.data === 'object' && msg.data !== null ? msg.data : {}) as Record<
+    string,
+    unknown
+  >
+  const content = nonEmptyStr(data.content) || nonEmptyStr(data.message) || '发生未知错误'
+  const code = nonEmptyStr(data.error_code) || nonEmptyStr(data.code)
+  showBanner(code ? `错误：${content}（${code}）` : `错误：${content}`, 'error')
+}
+
+/** 收集选中 agent 的 agent_response 分片（供 turn_end 时按 index 拼完整回复，Task 3.2.1）。 */
+function collectTtsFragment(msg: RawAgentMessage): void {
+  if (msg.message_type !== 'agent_response') return
+  if (
+    !belongsToSelection(msg, {
+      sessionId: selectedSessionId,
+      agentId: selectedAgentId,
+    })
+  )
+    return
+  const parsed = parseAgentResponseData(msg.data)
+  if (!parsed) return
+  turnFragments.push({
+    message_id: typeof msg.message_id === 'string' ? msg.message_id : undefined,
+    content: parsed.content,
+    reasoning_content: parsed.reasoning_content,
+    index: parsed.index,
+  })
+}
+
+/** turn_end 触发：取本轮最后一条回复文本，清洗后按句流水线朗读（只播报最终回复，G5）。 */
+function triggerTts(): void {
+  const fragments = turnFragments
+  turnFragments = []
+  if (!shouldSpeak(config.tts.enabled)) return
+  const text = pickLastReplyText(fragments)
+  if (!text) return
+  const speakable = toSpeakable(text)
+  if (!speakable) return
+  tts.speak(speakable, { voiceName: config.tts.voice })
+}
+
+// 设备重新接入后恢复聆听（G3/F16）：devicechange 时若因掉线停了 VAD 则重试
+function setupDeviceRecovery(): void {
+  navigator.mediaDevices?.addEventListener?.('devicechange', () => {
+    if (deviceLostPending && !localVad.isRunning) {
+      void startVad().then(() => {
+        if (localVad.isRunning) {
+          deviceLostPending = false
+          showBanner('麦克风已恢复', 'warn')
+        }
+      })
+    }
+  })
+}
+
+// ---------- periodic refresh（paused / disconnected，G2/F8）----------
+async function periodicRefresh(): Promise<void> {
+  if (!selectedSessionId) return
+  try {
+    agents = await fetchAgents(config.backend.restUrl, selectedSessionId)
+    agentStates = mergeAgentRunStates(agents, agentStates)
+    render()
+  } catch {
+    // 网络抖动：忽略（连接态由 socket 反映）
+  }
+}
+
+// ---------- config change（广播订阅，G6/F1、G6/F5）----------
+function onConfigChanged(next: VoiceConfig): void {
+  const prev = config
+  config = next
+  if (prev.backend.socketUrl !== next.backend.socketUrl) {
+    realtime.reconnectTo(next.backend.socketUrl)
+  }
+  if (prev.backend.restUrl !== next.backend.restUrl) {
+    void loadSessions().then(() => {
+      if (selectedSessionId) return selectSession(selectedSessionId)
+    })
+  }
+  // VAD 配置（阈值/时长）即时生效（G3/F1）
+  if (JSON.stringify(prev.vad) !== JSON.stringify(next.vad)) {
+    localVad.updateOptions(next.vad)
+  }
+  // TTS 开关关闭 → 立即中止当前朗读（G5/F1）
+  if (prev.tts.enabled && !next.tts.enabled) {
+    tts.stop()
+  }
+  render()
+}
+
+// ---------- config popup ----------
+const CFG_FIELDS: Array<{
+  path: string
+  label: string
+  type: 'text' | 'number' | 'bool' | 'select'
+  options?: Array<string | VoiceOption>
+}> = [
+  { path: 'backend.restUrl', label: '后端 REST 地址', type: 'text' },
+  { path: 'backend.socketUrl', label: '后端 Socket 地址', type: 'text' },
+  { path: 'vad.minSilenceMs', label: 'VAD 静音阈值 (ms)', type: 'number' },
+  { path: 'vad.minSpeechMs', label: 'VAD 最短语音 (ms)', type: 'number' },
+  { path: 'vad.threshold', label: 'VAD 阈值 (0-1)', type: 'number' },
+  { path: 'sendMode', label: '发送模式', type: 'select', options: ['auto', 'enter'] },
+  { path: 'showMessages', label: '展示消息', type: 'bool' },
+  { path: 'tts.enabled', label: 'TTS 播报', type: 'bool' },
+  { path: 'tts.voice', label: 'TTS 音色（Edge）', type: 'select' },
+]
+
+function getPath(obj: unknown, path: string): unknown {
+  return path.split('.').reduce<unknown>((o, k) => (o as Record<string, unknown>)?.[k], obj)
+}
+function setPath(obj: Record<string, unknown>, path: string, value: unknown): void {
+  const keys = path.split('.')
+  let cur = obj
+  for (let i = 0; i < keys.length - 1; i++) {
+    if (typeof cur[keys[i]] !== 'object' || cur[keys[i]] === null) cur[keys[i]] = {}
+    cur = cur[keys[i]] as Record<string, unknown>
+  }
+  cur[keys[keys.length - 1]] = value
+}
+
+function buildConfigForm(cfg: VoiceConfig): void {
+  const form = $('#config-form')
+  form.innerHTML = ''
+  for (const f of CFG_FIELDS) {
+    const wrap = document.createElement('div')
+    wrap.className = f.type === 'bool' ? 'field field-bool' : 'field'
+    const label = document.createElement('label')
+    label.textContent = f.label
+    wrap.appendChild(label)
+    const val = getPath(cfg, f.path)
+    let input: HTMLElement
+    if (f.type === 'bool') {
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.checked = Boolean(val)
+      cb.dataset.path = f.path
+      cb.dataset.kind = 'bool'
+      input = cb
+    } else if (f.type === 'select') {
+      const sel = document.createElement('select')
+      const opts =
+        f.path === 'tts.voice'
+          ? voiceSelectOptions(typeof val === 'string' ? val : undefined)
+          : normalizeVoiceOptions(f.options)
+      const curVal = val === undefined ? '' : String(val)
+      for (const opt of opts) {
+        const o = document.createElement('option')
+        o.value = opt.value
+        o.textContent = opt.label
+        if (curVal === opt.value) o.selected = true
+        sel.appendChild(o)
+      }
+      sel.dataset.path = f.path
+      sel.dataset.kind = 'select'
+      input = sel
+    } else {
+      const inp = document.createElement('input')
+      inp.type = 'text'
+      inp.value = val === undefined ? '' : String(val)
+      inp.dataset.path = f.path
+      inp.dataset.kind = f.type
+      input = inp
+    }
+    wrap.appendChild(input)
+    form.appendChild(wrap)
+  }
+}
+
+function readConfigForm(): Record<string, unknown> {
+  const out: Record<string, unknown> = structuredClone(config) as unknown as Record<string, unknown>
+  const inputs = document.querySelectorAll<HTMLElement>('#config-form [data-path]')
+  inputs.forEach((el) => {
+    const path = el.dataset.path as string
+    const kind = el.dataset.kind
+    if (kind === 'bool') {
+      setPath(out, path, (el as HTMLInputElement).checked)
+    } else if (kind === 'select') {
+      const value = (el as HTMLSelectElement).value
+      if (path === 'tts.voice' && value === '') {
+        // 选「默认」= 不指定音色
+        const tts = out.tts as Record<string, unknown>
+        delete tts.voice
+      } else {
+        setPath(out, path, value)
+      }
+    } else if (kind === 'number') {
+      const raw = (el as HTMLInputElement).value.trim()
+      const num = raw === '' ? Number.NaN : Number(raw)
+      setPath(out, path, num)
+    } else {
+      const raw = (el as HTMLInputElement).value
+      if (path === 'tts.voice' && raw.trim() === '') {
+        // 置空 = 不指定音色
+        const tts = out.tts as Record<string, unknown>
+        delete tts.voice
+      } else {
+        setPath(out, path, raw)
+      }
+    }
+  })
+  return out
+}
+
+async function saveConfigFromPopup(): Promise<void> {
+  const raw = readConfigForm()
+  const ack = await window.voiceApi.saveConfig(raw)
+  const errEl = $('#config-errors')
+  if (!ack.ok) {
+    errEl.textContent = ack.errors.join('\n')
+    errEl.classList.remove('hidden')
+    return
+  }
+  errEl.classList.add('hidden')
+  config = ack.config
+  closeConfigPopup()
+  render()
+}
+
+function openConfigPopup(): void {
+  buildConfigForm(config)
+  $('#config-errors').classList.add('hidden')
+  configPopupEl().classList.remove('hidden')
+  selectionPanelEl().classList.add('hidden')
+  resetAgentMenu()
+}
+function closeConfigPopup(): void {
+  configPopupEl().classList.add('hidden')
+}
+
+// ---------- pointer passthrough ----------
+function setupPointerPassthrough(): void {
+  const sideEl = document.querySelector<HTMLElement>('#side')
+  const rowEl = document.querySelector<HTMLElement>('#ball-row')
+  const setHover = (on: boolean): void => {
+    sideEl?.classList.toggle('hover', on)
+  }
+  window.addEventListener('mousemove', (e) => {
+    if (ballDragging) return // 拖动中保持可交互、不切穿透/不抖动
+    const el = document.elementFromPoint(e.clientX, e.clientY)
+    const interactive = Boolean(el && el.closest('[data-hit]'))
+    window.voiceApi.setIgnoreMouse(!interactive)
+    // 鼠标 hover 到悬浮球 / 状态区 → 展示按钮行；移出 → 隐藏
+    const r = rowEl?.getBoundingClientRect()
+    const inRow = Boolean(
+      r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
+    )
+    setHover(inRow)
+  })
+  window.addEventListener('mouseleave', () => {
+    if (ballDragging) return
+    window.voiceApi.setIgnoreMouse(true)
+    setHover(false)
+  })
+}
+
+// ---------- 悬浮球拖动（手动实现，兼容指针穿透）----------
+function setupBallDrag(): void {
+  const ball = ballEl()
+  let lastScreenX = 0
+  let lastScreenY = 0
+
+  ball.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return
+    ballDragging = true
+    ballDragMoved = 0
+    lastScreenX = e.screenX
+    lastScreenY = e.screenY
+    try {
+      ball.setPointerCapture(e.pointerId)
+    } catch {
+      /* ignore */
+    }
+    ball.style.cursor = 'grabbing'
+    window.voiceApi.setIgnoreMouse(false) // 拖动期间保持可交互
+    e.preventDefault()
+  })
+
+  ball.addEventListener('pointermove', (e) => {
+    if (!ballDragging) return
+    const dx = e.screenX - lastScreenX
+    const dy = e.screenY - lastScreenY
+    if (dx === 0 && dy === 0) return
+    lastScreenX = e.screenX
+    lastScreenY = e.screenY
+    ballDragMoved += Math.abs(dx) + Math.abs(dy)
+    window.voiceApi.moveWindowBy(dx, dy)
+  })
+
+  const endDrag = (e: PointerEvent): void => {
+    if (!ballDragging) return
+    ballDragging = false
+    try {
+      ball.releasePointerCapture(e.pointerId)
+    } catch {
+      /* ignore */
+    }
+    ball.style.cursor = ''
+  }
+  ball.addEventListener('pointerup', endDrag)
+  ball.addEventListener('pointercancel', endDrag)
+}
+
+// ---------- wiring ----------
+function wireEvents(): void {
+  ballEl().addEventListener('click', () => {
+    // 拖动结束后的 click 不当作点击（避免拖动后误触打开选择面板）
+    if (ballDragMoved > 4) {
+      ballDragMoved = 0
+      return
+    }
+    toggleSelectionPanel()
+  })
+  $('#btn-select').addEventListener('click', () => toggleSelectionPanel())
+  $('#sel-close').addEventListener('click', () => {
+    selectionPanelEl().classList.add('hidden')
+    resetAgentMenu()
+  })
+  $('#btn-config').addEventListener('click', () => openConfigPopup())
+  $('#btn-abort').addEventListener('click', () => handleAbort())
+  $('#btn-mic').addEventListener('click', () => void toggleMic())
+  $('#btn-tts-stop').addEventListener('click', () => handleStopTts())
+  $('#voice-clear').addEventListener('click', () => {
+    pendingText = clearText()
+    renderVoiceBar()
+  })
+  // ask_user 弹窗：点「回答」或按 Enter 提交当前输入框文本
+  const askInput = document.querySelector<HTMLInputElement>('#ask-input')
+  $('#ask-send').addEventListener('click', () => answerAsk(askInput?.value ?? ''))
+  askInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      answerAsk(askInput.value)
+    }
+  })
+  // 非自动发送模式：识别文本可在文本框内编辑，编辑结果实时同步回缓冲区
+  const voiceText = document.querySelector<HTMLTextAreaElement>('#voice-text')
+  voiceText?.addEventListener('input', () => {
+    pendingText = voiceText.value
+    autoGrowVoiceText(voiceText)
+  })
+  voiceText?.addEventListener('keydown', (e) => {
+    // Enter 发送；Shift+Enter 换行（编辑多行）
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      handleManualSend()
+    }
+  })
+  $('#cfg-close').addEventListener('click', () => closeConfigPopup())
+  $('#cfg-cancel').addEventListener('click', () => closeConfigPopup())
+  $('#cfg-save').addEventListener('click', () => void saveConfigFromPopup())
+
+  $('#session-search-btn').addEventListener('click', () => {
+    sessionsKeyword = $<HTMLInputElement>('#session-search').value.trim()
+    sessionsSkip = 0
+    void loadSessions()
+  })
+  $('#session-prev').addEventListener('click', () => {
+    sessionsSkip = Math.max(0, sessionsSkip - sessionsLimit)
+    void loadSessions()
+  })
+  $('#session-next').addEventListener('click', () => {
+    sessionsSkip = nextSessionSkip(sessionsSkip, sessionsLimit)
+    void loadSessions()
+  })
+
+  // 手动发送：按 Enter 发送整段待发送文本（enter 模式；G3）
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return
+    const t = e.target as HTMLElement | null
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
+    e.preventDefault()
+    handleManualSend()
+  })
+}
+
+function toggleSelectionPanel(): void {
+  selectionPanelEl().classList.toggle('hidden')
+  configPopupEl().classList.add('hidden')
+  const open = !selectionPanelEl().classList.contains('hidden')
+  resetAgentMenu() // 切换面板时收起 agent 联动菜单，点击 session 后再展开
+  render()
+  if (open) void loadSessions()
+}
+
+/** VAD 自检（仅 BROCA_VAD_SELFTEST 时）：验证资产加载 + ORT + worklet + 首帧处理。 */
+async function runVadSelfTest(): Promise<void> {
+  const vad = new LocalVad()
+  let done = false
+  const finish = (msg: string): void => {
+    if (done) return
+    done = true
+    console.log(`[vadselftest] ${msg}`)
+    void vad.stop()
+  }
+  const timer = setTimeout(() => finish('TIMEOUT no frame within 15s'), 15000)
+  await vad.start(getDefaultConfig().vad, {
+    onSpeechRealStart: () => {},
+    onSpeechEnd: () => {},
+    onVadMisfire: () => {},
+    onFrameProcessed: (rms) => {
+      clearTimeout(timer)
+      finish(`FRAME_OK rms=${rms.toFixed(4)}`)
+    },
+    onError: (e) => {
+      clearTimeout(timer)
+      finish(`ERROR ${e.message}`)
+    },
+    onDeviceLost: (e) => {
+      clearTimeout(timer)
+      finish(`DEVICE_LOST ${e.message}`)
+    },
+  })
+}
+
+async function init(): Promise<void> {
+  // 自检模式：只验证 VAD 初始化（不连后端、不读配置）
+  if (new URLSearchParams(window.location.search).get('vadselftest') === '1') {
+    await runVadSelfTest()
+    return
+  }
+
+  const initState = await window.voiceApi.getWindowInit()
+  config = initState.config
+  if (initState.warnings.length > 0) {
+    showBanner(initState.warnings.join('\n'), 'warn')
+  }
+  wireEvents()
+  setupPointerPassthrough()
+  setupBallDrag()
+  setupDeviceRecovery()
+
+  window.voiceApi.onConfigChanged(onConfigChanged)
+  realtime.connect(config.backend.socketUrl)
+
+  // 恢复上次选择（G2）
+  if (config.selection.sessionId) {
+    await selectSession(config.selection.sessionId)
+  }
+  render()
+
+  // 开始本地 VAD 聆听（Task 2.1）
+  await startVad()
+
+  // 周期刷新 paused/disconnected（G2/F8）
+  setInterval(() => void periodicRefresh(), 5000)
+}
+
+void init()

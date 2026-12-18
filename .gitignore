@@ -588,3 +588,9 @@ alembic/versions
 # The Playwright config next to it *is* versioned: the gate needs it.
 scripts/visual/snapshots/
 reports/
+# Broca desktop-voice：VAD 资产（silero onnx / onnxruntime wasm / worklet）不入库。
+# 它们是第三方包文件（@ricky0123/vad-web / onnxruntime-web 的 node_modules 产物，共 ~16MB），
+# 由 broca-desktop-voice/scripts/copy-vad-assets.mjs 在 dev/build/start 前拷入
+# src/renderer/public/vad/（Vite 会把它拷进 out/renderer/vad/）。
+# 注意：上面 Gatsby 的 `public` 规则已覆盖该目录，这里显式再写一遍以免误提交。
+broca-desktop-voice/src/renderer/public/

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Broca 桌面语音</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="ball-row">
+        <div id="ball" data-hit title="点击打开会话选择">
+          <div class="orb">
+            <span class="blob blob1"></span>
+            <span class="blob blob2"></span>
+            <span class="blob blob3"></span>
+            <span class="orb-gloss"></span>
+          </div>
+        </div>
+        <div id="side">
+          <div id="badge" data-hit title="agent 运行状态（运行中时显示最新活动：思考中 / 工具调用）">
+            <button id="btn-abort" data-hit title="打断当前执行" class="hidden">■</button>
+            <span id="badge-text">未连接</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-mic" data-hit title="暂停录音（麦克风）">🎤</button>
+            <button id="btn-tts-stop" data-hit title="停止播报" class="hidden" disabled>⏹</button>
+            <button id="btn-config" data-hit title="打开配置">⚙</button>
+            <button id="btn-select" data-hit title="选择会话 / agent">☰</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="banner" class="banner hidden"></div>
+
+      <div id="voice-bar" class="voice-bar hidden" data-hit>
+        <textarea id="voice-text" class="voice-text" rows="1" placeholder="识别文本（可编辑，Enter 发送）"></textarea>
+        <button id="voice-clear" title="清除待发送文本">清除</button>
+      </div>
+
+      <section id="selection-panel" class="panel hidden" data-hit>
+        <header>
+          <strong>选择会话</strong>
+          <button id="sel-close" class="x">×</button>
+        </header>
+        <div class="search-row">
+          <input id="session-search" type="text" placeholder="关键词搜索会话…" />
+          <button id="session-search-btn">搜索</button>
+        </div>
+        <ul id="session-list"></ul>
+        <div class="pager">
+          <button id="session-prev">上一页</button>
+          <span id="session-pageinfo"></span>
+          <button id="session-next">下一页</button>
+        </div>
+      </section>
+
+      <div id="agent-menu" class="agent-flyout hidden" data-hit>
+        <ul id="agent-list"></ul>
+        <div id="agent-notice" class="notice"></div>
+      </div>
+
+      <section id="config-popup" class="panel hidden" data-hit>
+        <header>
+          <strong>配置</strong>
+          <button id="cfg-close" class="x">×</button>
+        </header>
+        <div id="config-form"></div>
+        <div id="config-errors" class="errors hidden"></div>
+        <div class="cfg-actions">
+          <button id="cfg-save">保存</button>
+          <button id="cfg-cancel">取消</button>
+        </div>
+      </section>
+
+      <!-- ask_user 提问弹窗（agent_query → 回执 user_answer）-->
+      <section id="ask-dialog" class="panel interaction-dialog hidden" data-hit>
+        <header>
+          <strong>Agent 提问</strong>
+          <span id="ask-queue" class="queue-count hidden"></span>
+        </header>
+        <div id="ask-question" class="dialog-message"></div>
+        <ul id="ask-options" class="ask-options"></ul>
+        <div class="ask-input-row">
+          <input id="ask-input" type="text" placeholder="输入回答，Enter 提交（也可直接语音回答）" />
+          <button id="ask-send">回答</button>
+        </div>
+      </section>
+
+      <!-- 权限请求弹窗（permission_request → 回执 permission_response）-->
+      <section id="perm-dialog" class="panel interaction-dialog hidden" data-hit>
+        <header>
+          <strong>权限请求</strong>
+          <span id="perm-queue" class="queue-count hidden"></span>
+        </header>
+        <div id="perm-message" class="dialog-message"></div>
+        <div id="perm-actions" class="perm-actions"></div>
+      </section>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
