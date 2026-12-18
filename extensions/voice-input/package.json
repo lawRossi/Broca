@@ -6,7 +6,8 @@
   "main": "./src/frontend/index.ts",
   "types": "./src/frontend/index.ts",
   "exports": {
-    ".": "./src/frontend/index.ts"
+    ".": "./src/frontend/index.ts",
+    "./vscode": "./vscode/index.ts"
   },
   "scripts": {
     "build": "vite build --config vite.config.ts",
@@ -17,11 +18,13 @@
   },
   "dependencies": {
     "@broca/protocol": "workspace:*",
-    "@broca/ui": "workspace:*"
+    "@broca/ui": "workspace:*",
+    "ws": "^8.22.0"
   },
   "devDependencies": {
     "@broca/features": "workspace:*",
     "@types/node": "^24.19.4",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-vue": "^6.0.4",
     "@vue/test-utils": "^2.6.0",
     "jsdom": "^30.1.3",

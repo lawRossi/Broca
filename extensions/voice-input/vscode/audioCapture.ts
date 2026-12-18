@@ -1,13 +1,17 @@
 /**
- * Extension Host 麦克风音频采集
+ * Extension Host 麦克风音频采集（**VOICE-INPUT 扩展的 VS Code 宿主实现**）
  *
  * 由于 VSCode webview CSP 限制，无法在 webview 中使用 getUserMedia。
  * 在 Extension Host (Node.js) 中通过系统音频工具（sox/ffmpeg/arecord）采集麦克风音频。
  *
  * 输出格式：16kHz / 16-bit / mono PCM（原始字节流）
+ *
+ * 落位：本文件属于 `extensions/voice-input/vscode/`（该扩展的 VS Code 宿主侧实现），
+ * 由 `broca-vscode/src/extension/chatWebView.ts` 通过 `@broca/ext-voice-input/vscode` 引入。
+ * 与 `tui/`（TUI 宿主实现）、`src/frontend/`（Web / webview 共享前端）并列。
  */
 
-import { spawn, ChildProcess, execFileSync } from 'child_process'
+import { spawn, execFileSync, type ChildProcess } from 'child_process'
 import * as os from 'os'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -52,10 +56,42 @@ export interface AudioCaptureOptions {
 }
 
 /**
- * 128ms 帧大小：16000 Hz × 2 bytes/sample × 0.128s = 4096 samples × 2 = 8192 bytes
+ * 128ms 帧大小：16000 Hz × 0.128s = 2048 samples × 2 bytes/sample = 4096 bytes
  * 与 Web 版 AudioWorklet 的 ACCUMULATE_TARGET_MS=128 保持一致。
+ * （曾误写为 8192 —— 那是 256ms，会让流式识别平白多一帧延迟。）
  */
-const FRAME_SIZE = 8192
+const FRAME_SIZE = 4096
+
+/**
+ * sox 实时滤波链：去直流/低频 + 动态范围压缩（AGC）。
+ *
+ * `compand 0.05,0.2 6:-70,-60,-20 -3 -90 0.05`：
+ *   - 0.05,0.2        attack 50ms / decay 200ms（响应足够快，又不会随噪声乱抖）
+ *   - 6:-70,-60,-20   6dB soft-knee 的压缩曲线：-70dB 以下不动（压住底噪），
+ *                     -60→0dB 的 60dB 动态范围压到 20dB（3:1）——即"自动增益"的效果
+ *   - -3              输出增益 -3dB（避免峰值削波）
+ *   - -90             初始音量 -90dB（起音为静音时不会一开始就把增益顶满）
+ *   - 0.05            50ms lookahead（远小于 Web 端整体延迟，感知无感）
+ * 取自 SoX man page `compand` 官方示例的实时化调参。
+ */
+const SOX_AUDIO_EFFECTS = ['highpass', '100', 'compand', '0.05,0.2', '6:-70,-60,-20', '-3', '-90', '0.05']
+
+/**
+ * ffmpeg 实时滤波链：语音频带 + FFT 降噪 + 动态范围压缩（AGC）+ 限幅。
+ *
+ *   - highpass=f=100,lowpass=f=8000   语音频带（去低频轰鸣 / 高频嘶声）
+ *   - afftdn=nr=12:nf=-40            FFT 自适应降噪（无需噪声样本，512 采样窗口≈32ms 延迟）
+ *   - acompressor=...                动态范围压缩（≈ AGC）：阈值 0.1、3:1、makeup 2 倍
+ *   - alimiter=limit=0.9             前瞻限幅，防削波失真
+ * 全部是短窗口/前瞻滤波，不缓冲整段（区别于会引入秒级延迟的 dynaudnorm / loudnorm）。
+ *
+ * 注意：**回声消除（AEC）无法在命令行工具里实时实现**（需要回放参考信号）。外放时若出现
+ * ASR 重字，请戴耳机 / 关外放 —— 这是 sox/ffmpeg 方案相对浏览器 getUserMedia（自带 AEC）的
+ * 固有短板，属已知限制。
+ */
+const FFMPEG_AUDIO_FILTER =
+  'highpass=f=100,lowpass=f=8000,afftdn=nr=12:nf=-40,' +
+  'acompressor=threshold=0.1:ratio=3:attack=5:release=50:makeup=2,alimiter=limit=0.9'
 
 class AudioCapture {
   private process: ChildProcess | null = null
@@ -91,7 +127,8 @@ class AudioCapture {
    */
   async start(options: AudioCaptureOptions): Promise<void> {
     if (this._isCapturing) {
-      this.stop()
+      // fire-and-forget：不等旧进程退出（stop() 会自己 SIGKILL 释放麦克风），保持启动延迟
+      void this.stop()
     }
 
     const platform = os.platform()
@@ -145,37 +182,65 @@ class AudioCapture {
 
       this._isCapturing = true
       console.log(`[AudioCapture] Started: ${command} ${args.join(' ')}`)
-    } catch (err: any) {
+    } catch (err) {
       this._isCapturing = false
       this.process = null
-      throw new Error(`音频采集启动失败: ${err.message}`)
+      const message = err instanceof Error ? err.message : String(err)
+      throw new Error(`音频采集启动失败: ${message}`)
     }
   }
 
-  /** 停止采集，终止子进程 */
-  stop(): void {
+  /**
+   * 停止采集：终止子进程并**等待它真正退出**（释放麦克风设备）。
+   *
+   * 先 SIGTERM；200ms 内没退就 SIGKILL —— `ffmpeg` 会拦截 SIGTERM 做「优雅收尾」，而对着
+   * 持续采集的麦克风 + stdout 管道它可能卡住不退，导致系统麦克风指示灯一直亮（旧的 1000ms
+   * 兜底太长）。1s 后再兜底结算，保证调用方绝不悬挂。
+   *
+   * @returns 子进程退出（或兜底超时）后 resolve —— 调用方 `await` 它即可确保麦克风已释放。
+   */
+  stop(): Promise<void> {
     this._isCapturing = false
     this._frameBuffer = Buffer.alloc(0)
-    if (this.process) {
-      try {
-        this.process.kill('SIGTERM')
-        // 给进程一点时间优雅退出
-        const proc = this.process
-        setTimeout(() => {
-          if (proc.exitCode === null && proc.signalCode === null) {
-            try {
-              proc.kill('SIGKILL')
-            } catch {
-              /* already dead */
-            }
-          }
-        }, 1000)
-      } catch {
-        /* already dead */
-      }
-      this.process = null
-    }
+    const proc = this.process
+    this.process = null
     console.log('[AudioCapture] Stopped')
+    if (!proc) return Promise.resolve()
+
+    return new Promise<void>((resolve) => {
+      // 已经退出 → 无需再 kill
+      if (proc.exitCode !== null || proc.signalCode !== null) {
+        resolve()
+        return
+      }
+      let settled = false
+      let escalateTimer: ReturnType<typeof setTimeout> | undefined
+      let hardTimer: ReturnType<typeof setTimeout> | undefined
+      const done = (): void => {
+        if (settled) return
+        settled = true
+        if (escalateTimer) clearTimeout(escalateTimer)
+        if (hardTimer) clearTimeout(hardTimer)
+        resolve()
+      }
+      proc.once('exit', done)
+      try {
+        proc.kill('SIGTERM')
+      } catch {
+        done()
+        return
+      }
+      escalateTimer = setTimeout(() => {
+        if (proc.exitCode === null && proc.signalCode === null) {
+          try {
+            proc.kill('SIGKILL')
+          } catch {
+            /* already dead */
+          }
+        }
+      }, 200)
+      hardTimer = setTimeout(done, 1000)
+    })
   }
 
   /** 根据平台构建采集命令，按优先级选择第一个可用的工具 */
@@ -183,14 +248,15 @@ class AudioCapture {
     const candidates: Array<{ command: string; args: string[] }> = []
 
     // 音频滤波（必须全部使用实时/零延迟滤波器，否则流式 ASR 会有明显延迟）：
-    //   sox:   highpass 100 (去直流/低频) + gain 3 (固定提升 3dB)
-    //   ffmpeg: highpass=f=100,lowpass=f=8000 (语音频带) + volume=2 (固定 2 倍增益)
-    // 注意：不能用 dynaudnorm（1s 窗口）或 gain -n（需全局峰值），它们会缓冲导致延迟
+    //   sox:   highpass + compand（AGC/压缩）
+    //   ffmpeg: highpass + lowpass + afftdn（降噪）+ acompressor（AGC）+ alimiter（限幅）
+    // 注意：不能用 dynaudnorm（1s 窗口）或 gain -n（需全局峰值），它们会缓冲导致延迟。
+    // arecord 直接吐裸 PCM（无滤波）——Linux 上它排第一，故 Linux 无 AGC/降噪，属已知取舍。
     if (platform === 'darwin') {
       // macOS: sox → ffmpeg
       candidates.push({
         command: 'sox',
-        args: ['-d', '-r', '16000', '-c', '1', '-b', '16', '-t', 'raw', '-', 'highpass', '100', 'gain', '3'],
+        args: ['-d', '-r', '16000', '-c', '1', '-b', '16', '-t', 'raw', '-', ...SOX_AUDIO_EFFECTS],
       })
       // ffmpeg on macOS uses avfoundation for audio input
       candidates.push({
@@ -206,7 +272,7 @@ class AudioCapture {
           '-ac',
           '1',
           '-af',
-          'highpass=f=100,lowpass=f=8000,volume=2',
+          FFMPEG_AUDIO_FILTER,
           '-f',
           's16le',
           '-',
@@ -220,7 +286,7 @@ class AudioCapture {
       })
       candidates.push({
         command: 'sox',
-        args: ['-d', '-r', '16000', '-c', '1', '-b', '16', '-t', 'raw', '-', 'highpass', '100', 'gain', '3'],
+        args: ['-d', '-r', '16000', '-c', '1', '-b', '16', '-t', 'raw', '-', ...SOX_AUDIO_EFFECTS],
       })
       candidates.push({
         command: 'ffmpeg',
@@ -235,7 +301,7 @@ class AudioCapture {
           '-ac',
           '1',
           '-af',
-          'highpass=f=100,lowpass=f=8000,volume=2',
+          FFMPEG_AUDIO_FILTER,
           '-f',
           's16le',
           '-',
@@ -256,7 +322,7 @@ class AudioCapture {
           '-ac',
           '1',
           '-af',
-          'highpass=f=100,lowpass=f=8000,volume=2',
+          FFMPEG_AUDIO_FILTER,
           '-f',
           's16le',
           '-',

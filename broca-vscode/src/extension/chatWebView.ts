@@ -7,8 +7,7 @@ import { ApiClient } from './api'
 import { SocketClient } from './socket'
 import { extractErrorMessage, showErrorNotification } from './errors'
 import { resolveWorkspacePath } from './workspace'
-import { AudioCapture, audioCapture } from './audioCapture'
-import { asrClient } from './asrClient'
+import { AudioCapture, audioCapture, asrClient } from '@broca/ext-voice-input/vscode'
 import type { ExtensionToWebView } from './types'
 import { createHostMessageRouter, type HostMessageRouter, type HostOverrides } from './bridge'
 import { injectFirstFrameTheme, postThemeChanged } from './theme'
@@ -448,7 +447,7 @@ export class ChatWebViewManager {
         return null
       },
       stopVoiceInput: () => {
-        this.handleStopVoiceInput(panel)
+        void this.handleStopVoiceInput(panel)
         return null
       },
       // 抽屉里切换会话：面板与会话 1:1，宿主据此换面板并把「上次会话」写进 globalState。
@@ -1810,6 +1809,13 @@ export class ChatWebViewManager {
   private disposeSession(sessionId: string) {
     this.stopRunnerPolling(sessionId)
 
+    // 录音中面板被关掉 / 切会话：必须停掉原生采集进程，否则 ffmpeg/sox 继续持有麦克风
+    // → 系统麦克风指示灯一直亮（此前漏清，是「关掉面板仍在录音」的根因）。
+    if (audioCapture.isCapturing) {
+      void audioCapture.stop()
+      asrClient.disconnect()
+    }
+
     // 先取消订阅（引用计数归零），再断开连接
     const unsub = this.socketUnsubs.get(sessionId)
     if (unsub) {
@@ -2173,9 +2179,9 @@ export class ChatWebViewManager {
 
   /** 启动语音输入：连接 ASR WS + 启动音频采集 */
   private async handleStartVoiceInput(panel: vscode.WebviewPanel) {
-    // 如果已在录音，先停止
+    // 如果已在录音，先停止（等它 flush 完再重新开始，避免状态串台）
     if (audioCapture.isCapturing) {
-      this.handleStopVoiceInput(panel)
+      await this.handleStopVoiceInput(panel)
     }
 
     try {
@@ -2205,7 +2211,7 @@ export class ChatWebViewManager {
     } catch (error: any) {
       console.error('[ChatWebView] Failed to start voice input:', error.message)
       // 清理已启动的资源
-      audioCapture.stop()
+      void audioCapture.stop()
       asrClient.disconnect()
       this.postToPanel(panel, {
         type: 'asrEvent',
@@ -2214,9 +2220,18 @@ export class ChatWebViewManager {
     }
   }
 
-  /** 停止语音输入 */
-  private handleStopVoiceInput(panel: vscode.WebviewPanel) {
-    audioCapture.stop()
+  /** 停止语音输入：先 flush 服务端 VAD 残余尾段，再断开（避免丢最后一句）。 */
+  private async handleStopVoiceInput(panel: vscode.WebviewPanel) {
+    // 先终止采集并等子进程真正退出（释放麦克风设备 → 系统麦克风指示灯熄灭）。
+    await audioCapture.stop()
+    // 非流式引擎下，用户停止录音时若还没静音满端点阈值，最后一句会滞留在服务端 VAD 缓冲里；
+    // 先发 {"type":"stop"} 让服务端把尾段作为 final 吐出，再断开——与 Web 前端
+    // `extensions/voice-input/src/frontend/adapter.ts::stop` 完全一致。
+    try {
+      await asrClient.finish()
+    } catch {
+      // finish 失败不影响释放链路
+    }
     asrClient.disconnect()
     console.log('[ChatWebView] Voice input stopped')
     this.postToPanel(panel, { type: 'voiceInputStopped' } as ExtensionToWebView)
@@ -2230,7 +2245,7 @@ export class ChatWebViewManager {
     this.panels.clear()
     this.webviewAwayTimestamps.clear()
     // Cleanup voice input resources
-    audioCapture.stop()
+    void audioCapture.stop()
     asrClient.disconnect()
     // Cleanup window state listener
     if (this._windowStateDisposable) {

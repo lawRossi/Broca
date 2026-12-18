@@ -20,7 +20,7 @@ export default mergeConfig(
       ...sharedTest,
       name: 'ext-voice-input',
       root: fileURLToPath(new URL('.', import.meta.url)),
-      include: ['src/**/*.test.ts'],
+      include: ['src/**/*.test.ts', 'vscode/**/*.test.ts'],
       environment: 'jsdom',
       css: true,
     },

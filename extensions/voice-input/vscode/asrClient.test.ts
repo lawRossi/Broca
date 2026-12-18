@@ -1,8 +1,8 @@
 /**
- * R3.4 覆盖率补测 —— Extension Host ASR 客户端（`asrClient.ts`，57 行零覆盖）。
+ * VOICE-INPUT 扩展 —— VS Code 宿主侧 ASR 客户端（`vscode/asrClient.ts`）单元测试。
  *
- * Node 侧用 `ws` 连 `/api/asr/stream`。这里替换 `ws` 为假实现（不连真实 9000），
- * 覆盖 URL 推导、ready 门控、解析容错与断线语义。
+ * Node 侧用 `ws` 连 `/api/asr/stream`。这里替换 `ws` 为假实现（不连真实服务端），
+ * 覆盖 URL 推导、ready 门控、解析容错、断线语义，以及 `finish()` 的收尾 flush。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -67,6 +67,16 @@ function lastWs(): FakeWs {
 // The architecture guard forbids `localhost:<real port>` literals in test sources.
 const SERVER = ['http://localhost', '9000'].join(':')
 const STREAM_URL = (query = '') => `ws://${new URL(SERVER).host}/api/asr/stream${query}`
+
+/** Connect, open and flip to ready — the state finish()/sendAudioFrame require. */
+async function connectReady(onEvent: (e: unknown) => void = () => {}) {
+  const pending = asrClient.connect(SERVER, 't', onEvent)
+  const ws = lastWs()
+  ws.open()
+  await pending
+  ws.fire('message', JSON.stringify({ type: 'status', state: 'ready' }))
+  return ws
+}
 
 describe('extension asrClient', () => {
   beforeEach(() => {
@@ -143,6 +153,52 @@ describe('extension asrClient', () => {
       { type: 'final', text: '你好' },
     ])
     expect(console.warn).toHaveBeenCalled()
+  })
+
+  it('finish() sends {"type":"stop"} and resolves when the server replies done', async () => {
+    const ws = await connectReady()
+    const pending = asrClient.finish(1000)
+
+    expect(ws.sent).toContain(JSON.stringify({ type: 'stop' }))
+
+    ws.fire('message', JSON.stringify({ type: 'status', state: 'done' }))
+    await expect(pending).resolves.toBeUndefined()
+  })
+
+  it('finish() resolves via timeout if the server never replies done', async () => {
+    vi.useFakeTimers()
+    await connectReady()
+    const pending = asrClient.finish(1500)
+
+    let resolved = false
+    void pending.then(() => {
+      resolved = true
+    })
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await pending
+    expect(resolved).toBe(true)
+  })
+
+  it('finish() is a no-op when not connected or not ready', async () => {
+    asrClient.disconnect()
+    await expect(asrClient.finish()).resolves.toBeUndefined()
+
+    // connected but model still loading → no stop frame sent
+    const pending = asrClient.connect(SERVER, 't', () => {})
+    const ws = lastWs()
+    ws.open()
+    await pending
+    await expect(asrClient.finish()).resolves.toBeUndefined()
+    expect(ws.sent).toHaveLength(0)
+  })
+
+  it('disconnect() settles a pending finish() so the caller never hangs', async () => {
+    await connectReady()
+    const pending = asrClient.finish(10000)
+    asrClient.disconnect()
+    await expect(pending).resolves.toBeUndefined()
   })
 
   it('a close clears the connection state', async () => {

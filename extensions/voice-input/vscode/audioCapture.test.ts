@@ -1,5 +1,5 @@
 /**
- * R3.4 覆盖率补测 —— Extension Host 麦克风采集（`audioCapture.ts`，84 行零覆盖）。
+ * VOICE-INPUT 扩展 —— VS Code 宿主侧麦克风采集（`vscode/audioCapture.ts`）单元测试。
  *
  * 该模块通过 sox/ffmpeg/arecord 拉 PCM 流。测试把 `child_process` / `os` / `fs`
  * 全部打桩（不 spawn 真实进程、不读系统 PATH），覆盖工具探测、分帧、错误与退出语义。
@@ -18,10 +18,10 @@ vi.mock('child_process', () => {
 })
 
 const platform = { current: 'darwin' }
-const existsSync = vi.fn(() => false)
+const existsSync = vi.fn<(candidate: string) => boolean>(() => false)
 vi.mock('os', () => ({ platform: () => platform.current }))
 vi.mock('fs', () => ({
-  existsSync: (...args: unknown[]) => existsSync(...args),
+  existsSync: (candidate: string) => existsSync(candidate),
 }))
 
 const { AudioCapture } = await import('./audioCapture.ts')
@@ -35,7 +35,7 @@ class FakeProcess extends EventEmitter {
   kill = vi.fn<(signal: string) => boolean>(() => true)
 }
 
-const FRAME_SIZE = 8192
+const FRAME_SIZE = 4096
 
 /** Make `command -v <tool>` answer like a shell would: only the requested tool resolves. */
 function onlyTool(available: string[]) {
@@ -132,22 +132,46 @@ describe('AudioCapture streaming', () => {
     onError: (message: string) => errors.push(message),
   })
 
-  it('spawns the resolved sox command with the 16kHz raw filter chain', async () => {
+  it('spawns the resolved sox command with the 16kHz raw compand filter chain', async () => {
     await capture.start(options())
 
     expect(capture.isCapturing).toBe(true)
     expect(spawn).toHaveBeenCalledWith(
       'sox',
-      ['-d', '-r', '16000', '-c', '1', '-b', '16', '-t', 'raw', '-', 'highpass', '100', 'gain', '3'],
+      [
+        '-d',
+        '-r',
+        '16000',
+        '-c',
+        '1',
+        '-b',
+        '16',
+        '-t',
+        'raw',
+        '-',
+        'highpass',
+        '100',
+        'compand',
+        '0.05,0.2',
+        '6:-70,-60,-20',
+        '-3',
+        '-90',
+        '0.05',
+      ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
   })
 
-  it('falls back to ffmpeg when sox is missing on macOS', async () => {
+  it('falls back to ffmpeg with the denoise+AGC chain when sox is missing on macOS', async () => {
     onlyTool(['ffmpeg'])
     await capture.start(options())
     expect(spawn.mock.calls[0]![0]).toBe('ffmpeg')
-    expect(spawn.mock.calls[0]![1]).toContain('avfoundation')
+    const args = spawn.mock.calls[0]![1] as string[]
+    expect(args).toContain('avfoundation')
+    const filter = args[args.indexOf('-af') + 1]
+    expect(filter).toContain('afftdn')
+    expect(filter).toContain('acompressor')
+    expect(filter).toContain('alimiter')
   })
 
   it('uses arecord first on linux and ffmpeg/dshow on windows', async () => {
@@ -232,20 +256,37 @@ describe('AudioCapture streaming', () => {
     expect(first.kill).toHaveBeenCalledWith('SIGTERM')
   })
 
-  it('stop sends SIGTERM then escalates to SIGKILL if the process lingers', async () => {
+  it('stop sends SIGTERM then escalates to SIGKILL after 200ms if the process lingers', async () => {
     await capture.start(options())
     child.exitCode = null
     child.signalCode = null
-    capture.stop()
+    const stopping = capture.stop()
     expect(child.kill).toHaveBeenCalledWith('SIGTERM')
     expect(capture.isCapturing).toBe(false)
 
-    await vi.advanceTimersByTimeAsync(1000)
+    await vi.advanceTimersByTimeAsync(200)
     expect(child.kill).toHaveBeenCalledWith('SIGKILL')
+    // 兜底：子进程始终不退时 1s 也要结算，不悬挂调用方
+    await vi.advanceTimersByTimeAsync(800)
+    await expect(stopping).resolves.toBeUndefined()
   })
 
-  it('stop is a no-op when nothing is running and tolerates a dead process', () => {
+  it('stop resolves as soon as the child exits so the mic is released', async () => {
+    await capture.start(options())
+    child.exitCode = null
+    child.signalCode = null
+    const stopping = capture.stop()
+    expect(child.kill).toHaveBeenCalledWith('SIGTERM')
+
+    // 子进程退出事件到达 → stop() 立即结算（不必等到兜底超时）
+    child.exitCode = 0
+    child.emit('exit', 0)
+    await expect(stopping).resolves.toBeUndefined()
+  })
+
+  it('stop is a no-op when nothing is running and tolerates a dead process', async () => {
     expect(() => capture.stop()).not.toThrow()
+    await expect(capture.stop()).resolves.toBeUndefined()
     expect(capture.isCapturing).toBe(false)
   })
 })
