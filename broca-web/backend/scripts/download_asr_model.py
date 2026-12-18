@@ -1,37 +1,41 @@
 #!/usr/bin/env python3
-"""Download Sherpa-ONNX ASR model files (INT8 models only).
+"""Download the voice-input ASR models: **SenseVoiceSmall (ONNX)** + **Silero VAD**.
 
-Usage:
-    python download_asr_model.py [--model MODEL_NAME]
+语音输入扩展固定使用「SenseVoiceSmall 非流式 ONNX + Silero VAD」：
+  - SenseVoice 模型：``model.int8.onnx``（轻量量化版，~239 MB）+ ``tokens.txt``
+  - VAD 模型：``silero_vad.onnx``（~640 KB，轻量端点检测）
 
-Available models:
-    sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30        (default, ~168 MB)
-    sherpa-onnx-streaming-zipformer-zh-xlarge-int8-2025-06-30 (xlarge, ~400 MB)
+用法：
+    python download_asr_model.py [--force]
 
-Downloads via hf-mirror.com (HuggingFace China mirror) by default,
-falls back to official huggingface.co if the mirror is unavailable.
-Model files are saved to ~/.broca/models/asr/{model_name}/.
+下载源：默认走 **ModelScope**（国内快，实测 30+ MB/s）；失败回退 hf-mirror → 官方
+huggingface.co。VAD 模型取自 k2-fsa/sherpa-onnx 的 GitHub release（仅 ~640KB）。
+
+文件落在 ``~/.broca/models/asr/``：
+    sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/{model.int8.onnx,tokens.txt}
+    silero_vad.onnx
 """
 
 import argparse
 import os
 import sys
+import urllib.request
 from pathlib import Path
 
-# HuggingFace repos (official source)
-HF_MODEL_IDS = {
-    "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30":
-        "csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30",
-    "sherpa-onnx-streaming-zipformer-zh-xlarge-int8-2025-06-30":
-        "csukuangfj/sherpa-onnx-streaming-zipformer-zh-xlarge-int8-2025-06-30",
-}
+#: SenseVoiceSmall 模型（扩展默认 model_name）
+SENSEVOICE_MODEL = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 
-# 国内镜像
-HF_MIRROR_ENDPOINT = "https://hf-mirror.com"
-# 官方源（回退）
-HF_OFFICIAL_ENDPOINT = "https://huggingface.co"
+#: SenseVoice 的下载源（按优先级）。每个条目 = (显示名, 基础下载函数) 在下方构造。
+MODELSCOPE_REPO = "WEAAEW/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+HF_REPO = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
 
-DEFAULT_MODEL = "sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30"
+#: SenseVoice 需要拉的文件（ModelScope/HF 仓库里的相对路径）
+SENSEVOICE_FILES = ("model.int8.onnx", "tokens.txt")
+
+#: Silero VAD 模型（k2-fsa/sherpa-onnx GitHub release，~640KB）
+VAD_URLS = (
+    "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx",
+)
 
 MODEL_DIR = Path.home() / ".broca" / "models" / "asr"
 
@@ -40,97 +44,102 @@ def _log(msg: str) -> None:
     print(f"[ASR Download] {msg}", flush=True)
 
 
-def _snapshot_download(repo_id: str, local_dir: str, endpoint: str) -> bool:
-    """Try to download from the given endpoint. Returns True on success."""
+def _download_file(url: str, dest: Path, timeout: int = 60) -> bool:
+    """把 url 下到 dest（带粗略进度）。返回 True 表示成功且大小 > 0。"""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
     try:
-        from huggingface_hub import snapshot_download
-        # 通过环境变量切换端点
-        os.environ["HF_ENDPOINT"] = endpoint
-        snapshot_download(
-            repo_id,
-            local_dir=local_dir,
-            allow_patterns=["*.onnx", "tokens.txt", "bpe.model"],
-            max_workers=4,
-        )
-        return True
-    except ImportError:
-        _log("ERROR: 'huggingface_hub' is not installed.")
-        _log("Install it with: pip install huggingface_hub")
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            total = int(resp.headers.get("Content-Length") or 0)
+            done = 0
+            last_report = 0
+            with open(tmp, "wb") as fh:
+                while True:
+                    chunk = resp.read(1 << 20)  # 1 MiB
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if total and done - last_report >= 16 << 20:  # 每 ~16MB 报一次
+                        last_report = done
+                        _log(f"  {dest.name}: {done / 1e6:.0f}/{total / 1e6:.0f} MB")
+        tmp.replace(dest)
+        return dest.is_file() and dest.stat().st_size > 0
+    except Exception as exc:  # noqa: BLE001 - 下载失败要能回退到下一个源
+        _log(f"  下载失败 {url}: {exc}")
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
         return False
-    except Exception as e:
-        _log(f"Download from {endpoint} failed: {e}")
-        return False
 
 
-def download_model(model_name: str) -> None:
-    """Download model files for the given model."""
-    if model_name not in HF_MODEL_IDS:
-        _log(f"ERROR: Unknown model '{model_name}'")
-        _log(f"Available models: {', '.join(HF_MODEL_IDS.keys())}")
-        raise SystemExit(1)
-
-    repo_id = HF_MODEL_IDS[model_name]
-    dest_dir = MODEL_DIR / model_name
+def _download_sensevoice(dest_dir: Path, force: bool) -> bool:
+    """下载 SenseVoice 模型文件（ModelScope → hf-mirror → 官方 HF）。"""
     dest_dir.mkdir(parents=True, exist_ok=True)
+    needed = [f for f in SENSEVOICE_FILES if force or not (dest_dir / f).is_file()]
+    if not needed:
+        _log(f"SenseVoice 已存在：{dest_dir}（无需下载）")
+        return True
 
-    # Check if model is already fully downloaded
-    required = {
-        "encoder": list(dest_dir.glob("encoder*.onnx")),
-        "decoder": list(dest_dir.glob("decoder*.onnx")),
-        "joiner": list(dest_dir.glob("joiner*.onnx")),
-        "tokens": list(dest_dir.glob("tokens.txt")),
-    }
-    if all(required[k] for k in required):
-        _log(f"Model '{model_name}' already exists in {dest_dir}. Nothing to do.")
-        return
+    # 每个文件依次尝试的 URL 列表
+    def sources_for(name: str) -> list[str]:
+        return [
+            f"https://modelscope.cn/api/v1/models/{MODELSCOPE_REPO}/repo?Revision=master&FilePath={name}",
+            f"https://hf-mirror.com/{HF_REPO}/resolve/main/{name}",
+            f"https://huggingface.co/{HF_REPO}/resolve/main/{name}",
+        ]
 
-    missing = [k for k, v in required.items() if not v]
-    _log(f"Model: {model_name}")
-    _log(f"Source:  {repo_id}")
-    _log(f"Missing: {', '.join(missing)}")
-    _log(f"Target:  {dest_dir}")
+    ok = True
+    for name in needed:
+        _log(f"SenseVoice: 下载 {name} …")
+        downloaded = False
+        for url in sources_for(name):
+            if _download_file(url, dest_dir / name):
+                downloaded = True
+                break
+        if not downloaded:
+            _log(f"ERROR: {name} 所有源均下载失败")
+            ok = False
+    return ok
 
-    # 优先使用国内镜像，失败后回退到官方源
-    downloaded = _snapshot_download(repo_id, str(dest_dir), HF_MIRROR_ENDPOINT)
-    if not downloaded:
-        _log("Fallback to official HuggingFace...")
-        downloaded = _snapshot_download(repo_id, str(dest_dir), HF_OFFICIAL_ENDPOINT)
 
-    if not downloaded:
-        _log("ERROR: Failed to download from both mirror and official source.")
-        _log(f"  Mirror:   {HF_MIRROR_ENDPOINT}")
-        _log(f"  Official: {HF_OFFICIAL_ENDPOINT}")
-        _log(f"You can also try manually:  hf download {repo_id} "
-             f'--include "*.onnx" "tokens.txt" "bpe.model" '
-             f"--local-dir {dest_dir}")
-        raise SystemExit(1)
-
-    # Verify (re-glob after download)
-    verified = {
-        "encoder": list(dest_dir.glob("encoder*.onnx")),
-        "decoder": list(dest_dir.glob("decoder*.onnx")),
-        "joiner": list(dest_dir.glob("joiner*.onnx")),
-        "tokens": list(dest_dir.glob("tokens.txt")),
-    }
-    failed = [k for k, v in verified.items() if not v]
-    if failed:
-        _log(f"ERROR: {', '.join(failed)} file(s) not found after download!")
-        raise SystemExit(1)
-    _log(f"✅ Model '{model_name}' ready in {dest_dir}")
+def _download_vad(force: bool) -> bool:
+    """下载 Silero VAD 模型到 ``<model_dir>/silero_vad.onnx``。"""
+    dest = MODEL_DIR / "silero_vad.onnx"
+    if dest.is_file() and not force and dest.stat().st_size > 0:
+        _log(f"VAD 已存在：{dest}（无需下载）")
+        return True
+    _log("VAD: 下载 silero_vad.onnx …")
+    for url in VAD_URLS:
+        if _download_file(url, dest):
+            return True
+    _log("ERROR: silero_vad.onnx 所有源均下载失败")
+    return False
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Download Sherpa-ONNX INT8 ASR model (via hf-mirror.com)",
+        description="下载 voice-input 的 SenseVoiceSmall（ONNX）+ Silero VAD 模型",
     )
     parser.add_argument(
-        "--model",
-        default=DEFAULT_MODEL,
-        choices=list(HF_MODEL_IDS.keys()),
-        help=f"Model name (default: {DEFAULT_MODEL})",
+        "--force",
+        action="store_true",
+        help="已存在也强制重新下载",
     )
     args = parser.parse_args()
-    download_model(args.model)
+
+    dest_dir = MODEL_DIR / SENSEVOICE_MODEL
+    ok_sv = _download_sensevoice(dest_dir, args.force)
+    ok_vad = _download_vad(args.force)
+
+    if ok_sv and ok_vad:
+        _log(f"✅ 完成：SenseVoice → {dest_dir}，VAD → {MODEL_DIR / 'silero_vad.onnx'}")
+    else:
+        _log("ERROR: 部分模型下载失败，请检查网络后重试")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

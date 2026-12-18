@@ -75,7 +75,7 @@ LLM_EXTRA: dict[str, str] = {
     "model": "Web 模型表格的「实际模型名 (model)」列",
     "max_tokens": "Web 模型表格的 Max Tokens 列",
     "meta.context_window": "Web 模型表格的「上下文窗口」列（存于 meta.context_window）",
-    "extra_body": "Web 模型表格的 extra_body（JSON）列",
+    "extra_body": "Web 模型表格的 extra_body（JSON）列（Web 点该列入口按钮在弹窗里编辑）",
 }
 
 

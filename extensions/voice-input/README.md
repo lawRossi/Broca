@@ -1,7 +1,9 @@
 # 语音输入扩展（`voice-input`）
 
-麦克风录音 → 流式 ASR 识别。**Web 与 VS Code webview 共用同一份组件**：宿主有原生 ASR
-就用宿主的（VS Code），否则用本扩展自带的 Web 实现（`AsrClient` + `AudioRecorder`）。
+麦克风录音 → **SenseVoiceSmall（非流式 ONNX）** 识别 + **Silero VAD** 端点检测：静音默认
+**350ms** 就切断当前语音段送 ASR，识别文本逐段**拼接**进输入框。**Web 与 VS Code webview
+共用同一份组件**：宿主有原生 ASR 就用宿主的（VS Code），否则用本扩展自带的 Web 实现
+（`AsrClient` + `AudioRecorder`）。
 
 本扩展负责的功能整体（Phase 3 迁移完成后的边界）：
 
@@ -11,9 +13,24 @@
 | 适配器选择（宿主 ASR 优先） | `src/frontend/adapter.ts` |
 | ASR WebSocket 客户端 | `src/frontend/asrClient.ts` |
 | 浏览器音频采集（16k / Int16 / 单声道） | `src/frontend/audioRecorder.ts`（AudioWorklet 源码内联成 Blob URL） |
-| 流式识别 | `backend/asr_service.py`（Sherpa-ONNX 懒加载单例） |
+| 非流式识别 + VAD 切段 | `backend/asr_service.py`（SenseVoice + Silero VAD，懒加载单例） |
 | ASR 参数配置 | `backend/asr_config.py` → `~/.broca/configs/extensions/voice-input/configs.json` |
 | REST + WS 路由 | `backend/extension.py` |
+
+### 识别链路
+
+```
+麦克风帧(16k s16le) → VoiceActivityDetector(Silero VAD，轻量)
+   → 静音达 vad_min_silence_ms（默认 350ms）→ 切出一个语音段
+   → OfflineRecognizer.from_sense_voice 识别该段 → 文本
+   → 逐段 final 下发 → 前端把文本拼接进输入框
+```
+
+SenseVoiceSmall 是非自回归 CTC、整段一次出字，所以每个语音段只产出一个 `final`
+（**不产生 `partial`**，状态条在切段前显示「正在聆听…」）。WS 下行协议
+（`status` / `partial` / `final` / `error`）与旧流式实现**完全一致**，三端客户端无需改动；
+停止录音时客户端先发 `{"type":"stop"}`，服务端 flush VAD 把尾段作为 `final` 吐出再回
+`{"type":"status","state":"done"}`，避免「还没静音 350ms 就停止」时丢最后一句。
 
 ## 组件契约（`AudioInput`）
 
@@ -46,12 +63,17 @@
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `model_dir` | `~/.broca/models/asr` | 模型根目录 |
-| `model_name` | `sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30` | 模型子目录名 |
+| `model_name` | `sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17` | SenseVoice 模型子目录名 |
 | `num_threads` | `0` | `0` = 按 CPU 核心数推导 |
 | `provider` | `cpu` | ONNX Runtime execution provider |
-| `sample_rate` | `16000` | 流式模型固定 16 kHz |
-| `decoding_method` | `modified_beam_search` | 或 `greedy_search`（写错会退回默认值并 warning） |
-| `noise_gate_rms` | `0.005` | 低于该 RMS 的帧当静音；`0` 关闭 |
+| `sample_rate` | `16000` | 固定 16 kHz |
+| `language` | `auto` | SenseVoice 语言：`auto`/`zh`/`en`/`ja`/`ko`/`yue`（写错退回 `auto` 并 warning） |
+| `use_itn` | `true` | 逆文本正则化（加标点 / 数字规整） |
+| `vad_model` | `""` | VAD 模型路径；留空 = `<model_dir>/silero_vad.onnx` |
+| `vad_threshold` | `0.5` | VAD 语音概率阈值（越高越保守） |
+| `vad_min_silence_ms` | `350` | **静音多久切断送 ASR**（需求默认 350ms） |
+| `vad_min_speech_ms` | `250` | 短于该时长判为噪声丢弃 |
+| `vad_max_speech_s` | `20.0` | 单个语音段最长时长（秒），超过强制切断 |
 
 改完**重启后端**生效（配置在模型首次加载时读取一次；`GET /api/voice-input/status` 回报的是当前文件值）。
 
@@ -66,8 +88,8 @@
 
 | 端点 | 说明 |
 |---|---|
-| `GET /api/voice-input/status` | `{model_name, decoding_method, noise_gate_rms, model_dir, model_present, loaded, config_path}` |
-| `WS /api/asr/stream` | 上行 16-bit LE PCM 帧；下行 `status` / `partial` / `final` / `error` |
+| `GET /api/voice-input/status` | `{model_name, language, use_itn, vad_min_silence_ms, model_dir, model_present, vad_model, vad_present, loaded, config_path}` |
+| `WS /api/asr/stream` | 上行 16-bit LE PCM 帧（+ 文本控制帧 `config`/`stop`）；下行 `status` / `partial` / `final` / `error` |
 
 `/api/asr/stream` **不带** `backend.prefix`：`ws_router` 固定挂 `/api`（客户端硬编码了这条路径，
 见 `broca-vscode/src/extension/asrClient.ts` 与 `@broca/protocol` 的 `ASR_STREAM_PATH`）。
@@ -79,8 +101,11 @@ HTTPBearer 与 WebSocket 握手不兼容）。
 
 - `sherpa-onnx` / `onnxruntime`：后端主依赖（`broca-web/backend/pyproject.toml`），未装时本扩展
   的 WS 端点会在加载模型时报错并回 `{"type":"error"}`。
-- 模型文件不在仓库里，需要放到 `model_dir`（`encoder*.onnx` / `decoder*.onnx` /
-  `joiner*.onnx` / `tokens.txt`）。
+- 模型文件不在仓库里，用 `broca-web/backend/scripts/download_asr_model.py` 下载（默认走
+  ModelScope，快；回退 hf-mirror / 官方 HF）：
+  - `model_dir/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/`：`model.int8.onnx`（或
+    `model.onnx`）+ `tokens.txt`
+  - `model_dir/silero_vad.onnx`：Silero VAD 轻量模型（~640KB）
 
 ## 停用即消失
 
@@ -104,24 +129,29 @@ HTTPBearer 与 WebSocket 握手不兼容）。
 | 点了没反应 / 一直「正在聆听…」 | `WS /api/asr/stream` 没连上：远端访问必须带 `?token=<jwt>`（loopback 免 token）；后端日志看 `broca.asr.ws` |
 | 第一次能识别，停止后再点只显示「正在聆听…」 | 已修：`stop()` 曾顺手注销了适配器订阅（`AudioInput.vue`），第二次录音的服务端事件全被丢弃；现在订阅只在卸载时退订 |
 | 关掉录音后浏览器 tab 还显示录音中 | 已修：`AudioRecorder.stop()` 现在会 stop 掉 `MediaStream` tracks（以前为了复用故意留着 live track） |
-| `GET /api/voice-input/status` → `model_present:false` | 模型没放对位置：`model_dir`/`model_name` 拼出的目录里必须有 `encoder*.onnx`/`decoder*.onnx`/`joiner*.onnx`/`tokens.txt` |
+| `GET /api/voice-input/status` → `model_present:false` | 模型没放对位置：`model_dir`/`model_name` 拼出的目录里必须有 `model*.onnx` + `tokens.txt`（用 `download_asr_model.py` 下载） |
+| `status` → `vad_present:false` | 缺 `silero_vad.onnx`（应在 `model_dir/silero_vad.onnx`，或 `vad_model` 指到正确路径） |
 | 说一句话要等 1~3 秒才出字 | `status.loaded:false` = 本进程首次加载模型，属正常冷启动 |
-| 识别结果多字 / 把环境噪音转出来 | 调大 `noise_gate_rms`（例如 `0.01`）；`0` 关闭噪声门 |
+| 说完一句话要等一会儿才出字 | 正常：非流式 SenseVoice + VAD，要等静音达 `vad_min_silence_ms`（默认 350ms）才切段送 ASR |
+| 说的话被切成两段 / 断句太碎 | 调大 `vad_min_silence_ms`（如 `500`）或 `vad_min_speech_ms` |
+| 识别结果多字 / 把环境噪音转出来 | 调大 `vad_threshold`（如 `0.6`）或 `vad_min_speech_ms` |
 | 设了 `BROCA_ASR_*` 但没生效 | **已定案移除**：只认 `voice-input/configs.json`；后端启动日志会打一条 warning 指路 |
 | 设置页找不到「语音识别」分组 | 已随扩展迁出核心（`configs.json` 没有 `asr` 键），调参改 `voice-input/configs.json` 后重启后端 |
 
 ## 验收命令
 
 ```bash
-# 前端单测（包级 vitest.config.ts；51 用例）
+# 前端单测（包级 vitest.config.ts；55 用例）
 pnpm --filter @broca/ext-voice-input test
 # 同一批用例走根配置（CI 用的那份，project 名 ext-voice-input）
 npx vitest run --config vitest.config.ts --project ext-voice-input
-# 后端单测（含 ws_router 挂载、鉴权、env 失效、配置落盘）
+# 后端单测（含 VAD 切段逻辑、ws_router 挂载、鉴权、env 失效、配置落盘）
 poetry run pytest extensions/voice-input/backend/tests -q
 # 运行中的后端（dev 端口 9001）
 curl -s localhost:9001/api/voice-input/status | jq
 ```
 
-真实麦克风演示（需要人工）：打开聊天页 → 点麦克风 → 说「你好」→ 输入框出现文字 →
-再点一次停止 → 说「测试」→ 等待片刻，残句应落到输入框。
+真实麦克风演示（需要人工）：打开聊天页 → 点麦克风 → 说「你好」→ **停顿约 0.35 秒**（静音
+达 `vad_min_silence_ms`）→ 输入框出现文字 → 再说「世界」→ 停顿 → 文本**拼接**在「你好」后
+面。若说完立刻点停止（未到 350ms 静音），客户端会发 `stop` 让服务端 flush 尾段，最后一句
+仍会落进输入框。

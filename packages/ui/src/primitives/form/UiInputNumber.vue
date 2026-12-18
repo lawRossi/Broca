@@ -163,6 +163,11 @@ defineExpose({ focus })
   position: relative;
 }
 .ui-input-number__input {
+  /* 必须自己声明：Web 的全局 reset 在 `web-base.css`（Web-only），VS Code webview
+     不加载它 —— 少了这条，`width: 100%` 是 content-box，再叠上 padding + border
+     就比容器宽 42px，在模型表这种定宽网格里会直接压到隔壁列上
+     （回归：webview 里「上下文窗口」输入框盖住「extra_body」列的按钮）。 */
+  box-sizing: border-box;
   width: 100%;
   min-width: 60px;
   min-height: var(--broca-touch-min);

@@ -29,9 +29,21 @@ class DefaultAgentFactory(AgentFactoryABC):
     now guarantees a single instance.
     """
 
-    def _resolve_agent_config_dir(self) -> str:
-        """获取 Agent 配置目录，优先级: configs.json > ~/.broca > 包默认"""
-        # 1. 从 configs.json 读取
+    def _resolve_agent_config_dir(self, workspace: str | None = None) -> str:
+        """获取 Agent 配置目录。
+
+        优先级:
+        1. workspace/.broca/agents/（存在且含 .md 配置时，完全替代默认来源）
+        2. configs.json 的 agents_config_dir
+        3. ~/.broca/configs/agents/
+        4. 包内默认路径
+        """
+        # 1. workspace 级覆盖：workspace/.broca/agents/
+        if workspace:
+            ws_dir = Path(workspace) / ".broca" / "agents"
+            if ws_dir.is_dir() and any(ws_dir.glob("*.md")):
+                return str(ws_dir)
+        # 2. 从 configs.json 读取
         try:
             from broca.configs import get_configs
             cfg_dir = get_configs().agents_config_dir
@@ -39,11 +51,11 @@ class DefaultAgentFactory(AgentFactoryABC):
                 return cfg_dir
         except Exception:
             pass
-        # 2. ~/.broca/configs/agents/
+        # 3. ~/.broca/configs/agents/
         user_dir = str(Path.home() / ".broca" / "configs" / "agents")
         if os.path.isdir(user_dir):
             return user_dir
-        # 3. 包内默认路径（editable 安装时指向项目，非 editable 时指向 site-packages）
+        # 4. 包内默认路径（editable 安装时指向项目，非 editable 时指向 site-packages）
         return str(Path(__file__).parent.parent / "configs" / "agents")
 
     def __init__(self):
@@ -122,7 +134,7 @@ class DefaultAgentFactory(AgentFactoryABC):
         if category == "agent-orchestration":
             configs = self._load_orchestration_configs(workspace)
         else:
-            configs = self._load_agent_configs(self._resolve_agent_config_dir())
+            configs = self._load_agent_configs(self._resolve_agent_config_dir(workspace))
             bootstrap_dir = Path(os.getcwd()) / ".agents/agents"
             configs.extend(self._load_agent_configs(str(bootstrap_dir)))
 
@@ -188,7 +200,7 @@ class DefaultAgentFactory(AgentFactoryABC):
         self, session_manager, workspace=None, provider=None, model=None
     ) -> list[Agent]:
         """初始化普通会话的 Agent（内置 + 自定义）"""
-        agent_configs = self._load_agent_configs(self._resolve_agent_config_dir())
+        agent_configs = self._load_agent_configs(self._resolve_agent_config_dir(workspace))
         boostrap_config_dir = Path(os.getcwd()) / ".agents/agents"
         agent_configs.extend(self._load_agent_configs(boostrap_config_dir))
 

@@ -146,6 +146,8 @@ function onKeydown(event: KeyboardEvent): void {
 .ui-drawer {
   /* 宽度走自定义属性：`size` 一律允许百分比/`min()`（如 `min(50%, 720px)`）。
      不用内联 `width` 是为了让下面的窄屏媒体查询能直接覆盖它（无需提权）。 */
+  /* `width` 是外尺寸：边框不能额外加出去（VS Code webview 没有全局 border-box reset）。 */
+  box-sizing: border-box;
   width: var(--ui-drawer-size, 480px);
   max-width: 100%;
   /* 整页风格：贴合**可视**视口。`100%`（= 初始包含块）在 iOS Safari 工具栏收放时

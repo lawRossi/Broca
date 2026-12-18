@@ -39,6 +39,9 @@ function onKeydown(event: KeyboardEvent): void {
   border-top: 1px solid var(--broca-color-border);
 }
 .ui-collapse-item__header {
+  /* `width: 100%` + 左右 padding：webview 没有全局 border-box reset，不声明就会
+     比容器宽 2×space-3。 */
+  box-sizing: border-box;
   width: 100%;
   min-height: var(--broca-touch-min);
   padding: var(--broca-space-2) var(--broca-space-3);

@@ -234,6 +234,28 @@ async def test_ctrl_comma_opens_settings(offline_backend):
 
 
 @pytest.mark.asyncio
+async def test_settings_header_keeps_one_blank_line_above(offline_backend):
+    """设置屏页头文字顶部空一行（与四个管理屏的 ``.work-header`` 一致）。
+
+    历史 bug：``#settings-title`` 只是个 1 行高的 Label，在 3 行高的 header 里默认
+    贴顶渲染 —— 标题顶在第 0 行没有呼吸感；右侧「关闭」按钮（``min-height: 3``）
+    却落在第 1 行，两者还错开一行。修法是让标题撑满 header 并垂直居中。
+    """
+    app = _make_app(prefs=Preferences(theme_mode=THEME_DARK, detected_theme=THEME_DARK))
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _settle(pilot)
+        await pilot.press("ctrl+comma")
+        assert await _wait_until(pilot, lambda: isinstance(app.screen, SettingsScreen))
+        await pilot.pause(0.05)
+
+        strips = app.screen._compositor.render_strips()
+        assert strips[0].text.strip() == "", "页头之上的第 0 行必须留白"
+        top_line = strips[1].text
+        assert "设置" in top_line, top_line
+        assert "关闭" in top_line, "标题与「关闭」按钮应落在同一行（不低一行）"
+
+
+@pytest.mark.asyncio
 async def test_settings_screen_is_reachable_while_modal_open(offline_backend):
     """弹窗打开时 ``ctrl+,`` 依然可达（全局快捷键，不被模态屏吞掉）。"""
     app = _make_app(prefs=Preferences(theme_mode=THEME_DARK, detected_theme=THEME_DARK))

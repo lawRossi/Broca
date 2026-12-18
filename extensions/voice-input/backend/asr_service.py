@@ -1,24 +1,29 @@
-"""ASR service core — lazy-loading singleton wrapping Sherpa-ONNX OnlineRecognizer.
+"""ASR service core —— 懒加载单例，包装 **SenseVoiceSmall（offline）** + **Silero VAD**。
 
-迁移自 ``broca-web/backend/app/asr/service.py``（逻辑**未改**），只有一处 import 变化：
+识别链路从「流式 zipformer」改为「非流式 SenseVoice + 轻量 VAD 端点检测」：
 
-    # 迁移前
-    from app.asr.config import ASRConfig, get_asr_config
-    # 迁移后（``app/asr/`` 已删除，配置搬进本扩展的兄弟模块）
-    _asr_config = load_sibling_module(__file__, "asr_config")
+    mic 帧 → VoiceActivityDetector（Silero，轻量）
+           → 静音达到 ``vad_min_silence_ms``（默认 350ms）→ 切出一个语音段
+           → OfflineRecognizer.from_sense_voice 识别该段 → 文本
+           → 逐段 ``final`` 下发，前端把文本**拼接**进输入框
 
-Logger 名沿用 ``broca.asr`` / ``broca.asr.ws``：后端的日志配置是按名字挂 handler 的，
-改名会让「ASR: model loaded in 1.9s」这类既有排障线索从日志里消失。
+为什么不用流式：SenseVoiceSmall 是**非自回归 CTC**、整段一次出字（不产生 partial），
+所以每个语音段只产出一个 ``final``。VAD 负责「什么时候算一句话说完」，替代原来
+transducer 的内置 endpoint 检测。
 
-Provides streaming speech recognition with:
-  - Lazy model loading (on first ensure_loaded() call)
-  - Per-connection session isolation (each WebSocket gets its own OnlineStream)
-  - Endpoint detection with auto-reset for continuous speech
+与旧实现的契约保持一致（WS 端点与三端客户端都**不用改协议**）：
+  - ``ensure_loaded()`` 懒加载（首次连接时才加载模型）；
+  - ``create_session()`` 每个 WebSocket 连接一个独立会话（含独立 VAD，互不干扰）；
+  - ``process_audio(session, samples) -> (text, is_final)``；
+  - ``finish_session(session) -> str``（flush VAD，吐出尾段文本）。
+
+Logger 名沿用 ``broca.asr`` / ``broca.asr.ws``（后端日志配置按名字挂 handler）。
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
-import math
 import time
 from typing import List, Optional, Tuple
 
@@ -34,13 +39,25 @@ get_asr_config = _asr_config.get_asr_config
 logger = logging.getLogger("broca.asr")
 
 
-class ASRService:
-    """Process-level singleton that manages the Sherpa-ONNX streaming recognizer.
+class ASRSession:
+    """一次 WebSocket 连接的识别会话：独立 VAD（有状态）+ 复用进程级 recognizer。
 
-    The underlying OnlineRecognizer is lazily loaded on the first call to
-    ``ensure_loaded()``.  Each WebSocket connection creates its own
-    ``OnlineStream`` via :meth:`create_session` so that concurrent users
-    do not interfere with each other.
+    VAD 会按 ``window_size`` 内部缓冲、累积静音时长判定端点，所以每个连接必须有自己的
+    实例；recognizer 是无状态的（每次 ``create_stream()`` 新建流），可全局共享。
+    """
+
+    __slots__ = ("vad", "sample_rate")
+
+    def __init__(self, vad: "sherpa_onnx.VoiceActivityDetector", sample_rate: int) -> None:
+        self.vad = vad
+        self.sample_rate = sample_rate
+
+
+class ASRService:
+    """Process-level singleton that manages the SenseVoice recognizer + VAD factory.
+
+    ``OfflineRecognizer`` 与 VAD 模型都在首次 ``ensure_loaded()`` 时懒加载。每个 WebSocket
+    连接通过 :meth:`create_session` 拿到带独立 VAD 的会话。
     """
 
     _instance: Optional["ASRService"] = None
@@ -48,7 +65,7 @@ class ASRService:
 
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
-        self._recognizer: Optional[sherpa_onnx.OnlineRecognizer] = None
+        self._recognizer: Optional[sherpa_onnx.OfflineRecognizer] = None
         self._loading = False
         self._config: Optional[ASRConfig] = None
 
@@ -65,33 +82,27 @@ class ASRService:
     # Lazy loading
     # ------------------------------------------------------------------
     async def ensure_loaded(self) -> None:
-        """Lazily initialise the OnlineRecognizer.
+        """Lazily initialise the SenseVoice recognizer.
 
-        Safe to call from multiple coroutines concurrently — only the first
-        call performs the actual (blocking) model load; all others await the
-        same lock and return immediately once loading is done.
+        Safe to call from multiple coroutines concurrently — only the first call performs the
+        actual (blocking) model load; others await the same lock and return once loaded.
         """
         if self._recognizer is not None:
             return
 
         async with self._lock:
-            # Double-check after acquiring the lock
             if self._recognizer is not None:
                 return
 
             self._loading = True
             self._config = get_asr_config()
             cfg = self._config
-            logger.info("ASR: loading model '%s' …", cfg.model_name)
+            logger.info("ASR: loading SenseVoice model '%s' …", cfg.model_name)
 
             try:
                 t0 = time.monotonic()
-
-                # Build the recognizer via the factory method.
-                # This is a *blocking* call (model load takes ~1-3 s), so we
-                # offload it to a thread to keep the event loop responsive.
+                # 阻塞式加载（~1-3s），放到线程里，别卡事件循环。
                 self._recognizer = await asyncio.to_thread(_build_recognizer, cfg)
-
                 elapsed = time.monotonic() - t0
                 logger.info("ASR: model '%s' loaded in %.2fs", cfg.model_name, elapsed)
             except Exception:
@@ -107,93 +118,128 @@ class ASRService:
     # ------------------------------------------------------------------
     # Session management
     # ------------------------------------------------------------------
-    def create_session(self) -> sherpa_onnx.OnlineStream:
-        """Create an independent OnlineStream for a WebSocket connection."""
+    def create_session(self) -> ASRSession:
+        """Create an independent VAD-backed session for a WebSocket connection."""
         if self._recognizer is None:
             raise RuntimeError("ASR model not loaded. Call ensure_loaded() first.")
-        return self._recognizer.create_stream()
+        cfg = self._config or get_asr_config()
+        vad = _build_vad(cfg)
+        return ASRSession(vad, cfg.sample_rate)
 
     # ------------------------------------------------------------------
     # Audio processing
     # ------------------------------------------------------------------
     def process_audio(
         self,
-        stream: sherpa_onnx.OnlineStream,
+        session: ASRSession,
         samples: List[float],
     ) -> Tuple[str, bool]:
-        """Feed audio samples into the stream and return the recognition state.
+        """Feed audio samples into the session's VAD and recognise any completed segment(s).
 
         Returns:
             (text, is_final)
-            - ``text``: current partial (or final) recognition text
-            - ``is_final``: True when endpoint detection fired (speech pause)
+            - ``text``: 本帧内切出的语音段识别文本（多段则拼接），没有则为 ``""``；
+            - ``is_final``: True 表示这是一个已切断的完整语音段（应作为 ``final`` 下发）。
         """
         if self._recognizer is None:
             return ("", False)
 
-        rec = self._recognizer
-        sample_rate = self._config.sample_rate if self._config else 16000
-        cfg = self._config
-
-        # --- Noise gate: replace very quiet frames with silence ---
-        if cfg and cfg.noise_gate_rms > 0:
-            rms = _compute_rms(samples)
-            if rms < cfg.noise_gate_rms:
-                samples = [0.0] * len(samples)
-
-        # Feed audio into the stream
-        stream.accept_waveform(sample_rate, samples)
-
-        # Decode all ready chunks
-        while rec.is_ready(stream):
-            rec.decode_stream(stream)
-
-        # Endpoint detection → final result for this utterance
-        if rec.is_endpoint(stream):
-            text = _dedup_consecutive(rec.get_result(stream))
-            rec.reset(stream)  # reset so the stream can accept the next utterance
+        session.vad.accept_waveform(samples)
+        text = self._drain_segments(session)
+        if text:
             if logger.isEnabledFor(logging.DEBUG):
-                logger.debug("ASR: endpoint fired, final=%r", text)
+                logger.debug("ASR: segment cut → final=%r", text)
             return (text, True)
-
-        # Otherwise, return the current partial hypothesis
-        text = _dedup_consecutive(rec.get_result(stream))
-        return (text, False)
+        return ("", False)
 
     # ------------------------------------------------------------------
-    # Session teardown
+    # Session teardown / flush
     # ------------------------------------------------------------------
-    def finish_session(self, stream: sherpa_onnx.OnlineStream) -> str:
-        """End a session: flush remaining audio, return final text, release stream."""
+    def finish_session(self, session: ASRSession) -> str:
+        """Flush remaining audio (VAD), recognise the trailing segment, return its text."""
         if self._recognizer is None:
             return ""
+        session.vad.flush()
+        return self._drain_segments(session)
 
+    # ------------------------------------------------------------------
+    # Internal
+    # ------------------------------------------------------------------
+    def _drain_segments(self, session: ASRSession) -> str:
+        """把 VAD 里已完成的语音段全部识别出来，拼成一段文本。"""
+        texts: List[str] = []
+        vad = session.vad
+        while not vad.empty():
+            segment = vad.front  # 引用在下一次调用前有效
+            seg_samples = list(segment.samples)
+            vad.pop()
+            if not seg_samples:
+                continue
+            text = _dedup_consecutive(self._decode(seg_samples, session.sample_rate))
+            if text:
+                texts.append(text)
+        return "".join(texts)
+
+    def _decode(self, samples: List[float], sample_rate: int) -> str:
+        """Run the offline recognizer on a single speech segment."""
         rec = self._recognizer
-        stream.input_finished()
-
-        while rec.is_ready(stream):
-            rec.decode_stream(stream)
-
-        text = rec.get_result(stream)
-        # The stream is garbage-collected once no more references exist.
-        return text
+        if rec is None:
+            return ""
+        stream = rec.create_stream()
+        stream.accept_waveform(sample_rate, samples)
+        rec.decode_stream(stream)
+        return stream.result.text
 
 
-def _compute_rms(samples: List[float]) -> float:
-    """Compute RMS energy of a sample list."""
-    if not samples:
-        return 0.0
-    return math.sqrt(sum(s * s for s in samples) / len(samples))
+def _build_recognizer(cfg: ASRConfig) -> sherpa_onnx.OfflineRecognizer:
+    """Blocking helper that creates the SenseVoice OfflineRecognizer (runs in a thread)."""
+    logger.info(
+        "ASR: sense_voice model=%s language=%s use_itn=%s num_threads=%s provider=%s",
+        cfg.model_onnx_path,
+        cfg.language,
+        cfg.use_itn,
+        cfg.num_threads,
+        cfg.provider,
+    )
+    return sherpa_onnx.OfflineRecognizer.from_sense_voice(
+        model=str(cfg.model_onnx_path),
+        tokens=str(cfg.tokens_path),
+        num_threads=cfg.num_threads,
+        sample_rate=cfg.sample_rate,
+        language=cfg.language,
+        use_itn=cfg.use_itn,
+        provider=cfg.provider,
+        debug=False,
+    )
+
+
+def _build_vad(cfg: ASRConfig) -> sherpa_onnx.VoiceActivityDetector:
+    """Create a Silero VoiceActivityDetector for one session."""
+    silero = sherpa_onnx.SileroVadModelConfig(
+        model=str(cfg.vad_model_path),
+        threshold=cfg.vad_threshold,
+        min_silence_duration=cfg.vad_min_silence_ms / 1000.0,
+        min_speech_duration=cfg.vad_min_speech_ms / 1000.0,
+        window_size=512,
+        max_speech_duration=cfg.vad_max_speech_s,
+    )
+    vad_config = sherpa_onnx.VadModelConfig(
+        silero_vad=silero,
+        sample_rate=cfg.sample_rate,
+        num_threads=1,
+        provider=cfg.provider,
+        debug=False,
+    )
+    return sherpa_onnx.VoiceActivityDetector(vad_config, buffer_size_in_seconds=30)
 
 
 #: 连续重复字符的最大允许次数（超过则截断）。
-#: 中文里同一字连续出现 4 次以上几乎不可能是真实语音，
-#: 绝大多数情况是 transducer 解码器"卡住"产生的重复。
+#: 中文里同一字连续出现 5 次以上几乎不可能是真实语音，作为兜底防解码「卡住」。
 _MAX_CONSECUTIVE_REP = 4
 
 
 def _dedup_consecutive(text: str) -> str:
-    """截断连续重复字符，防止模型解码卡住导致 '哈' x N 的情况。"""
+    """截断连续重复字符，防止解码卡住导致 '哈' x N 的情况。"""
     if not text:
         return text
     result: list[str] = []
@@ -209,28 +255,3 @@ def _dedup_consecutive(text: str) -> str:
             run_count = 1
         result.append(ch)
     return "".join(result)
-
-
-def _build_recognizer(cfg: ASRConfig) -> sherpa_onnx.OnlineRecognizer:
-    """Blocking helper that creates the OnlineRecognizer (runs in a thread)."""
-    logger.info(
-        "ASR: decoding_method=%s, noise_gate_rms=%s, num_threads=%s",
-        cfg.decoding_method,
-        cfg.noise_gate_rms,
-        cfg.num_threads,
-    )
-    return sherpa_onnx.OnlineRecognizer.from_transducer(
-        tokens=str(cfg.tokens_path),
-        encoder=str(cfg.encoder_path),
-        decoder=str(cfg.decoder_path),
-        joiner=str(cfg.joiner_path),
-        num_threads=cfg.num_threads,
-        sample_rate=cfg.sample_rate,
-        provider=cfg.provider,
-        enable_endpoint_detection=True,
-        rule1_min_trailing_silence=2.4,
-        rule2_min_trailing_silence=1.2,
-        rule3_min_utterance_length=20.0,
-        decoding_method=cfg.decoding_method,
-        debug=False,
-    )

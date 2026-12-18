@@ -286,6 +286,9 @@ function onBackdrop(): void {
   pointer-events: auto;
 }
 .ui-dialog {
+  /* `width` prop 写的是**外尺寸**：不能靠 Web-only 的全局 reset 兜底
+     （VS Code webview 不加载 web-base.css），否则边框会把弹窗撑宽 2px。 */
+  box-sizing: border-box;
   position: relative;
   display: flex;
   flex-direction: column;

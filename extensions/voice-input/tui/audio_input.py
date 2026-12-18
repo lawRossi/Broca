@@ -390,6 +390,13 @@ class MicButton(Horizontal):
 
         client, self._client = self._client, None
         if client is not None:
+            # 非流式引擎：先让服务端 flush 残余语音段（尾部 final），再关连接，避免丢最后一句。
+            finish = getattr(client, "finish", None)
+            if finish is not None:
+                try:
+                    await finish()
+                except Exception:  # pragma: no cover - 收尾失败不影响释放
+                    logger.debug("ASR flush 失败", exc_info=True)
             try:
                 await client.close()
             except Exception:  # pragma: no cover - 已断开

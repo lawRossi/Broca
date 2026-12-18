@@ -148,6 +148,54 @@ describe('AsrClient', () => {
     ])
   })
 
+  it('finish sends a stop frame and resolves when the server replies done', async () => {
+    const AsrClient = await importClient()
+    const client = new AsrClient()
+    const connecting = client.connect(() => {})
+    const socket = lastSocket()
+    socket.fireOpen()
+    await connecting
+    socket.fireMessage(JSON.stringify({ type: 'status', state: 'ready' }))
+
+    const finishing = client.finish()
+    expect(socket.sent).toEqual([JSON.stringify({ type: 'stop' })])
+    socket.fireMessage(JSON.stringify({ type: 'status', state: 'done' }))
+    await finishing
+  })
+
+  it('finish resolves immediately when the client is not ready', async () => {
+    const AsrClient = await importClient()
+    const client = new AsrClient()
+    const connecting = client.connect(() => {})
+    const socket = lastSocket()
+    socket.fireOpen()
+    await connecting
+    // 模型未 ready → 不发送 stop、立即结算
+    await client.finish()
+    expect(socket.sent).toHaveLength(0)
+  })
+
+  it('finish falls back to a timeout when no done arrives', async () => {
+    vi.useFakeTimers()
+    const AsrClient = await importClient()
+    const client = new AsrClient()
+    const connecting = client.connect(() => {})
+    const socket = lastSocket()
+    socket.fireOpen()
+    await connecting
+    socket.fireMessage(JSON.stringify({ type: 'status', state: 'ready' }))
+
+    let resolved = false
+    const finishing = client.finish(1500).then(() => {
+      resolved = true
+    })
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(resolved).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await finishing
+    expect(resolved).toBe(true)
+  })
+
   it('disconnect clears handlers and state without emitting an error', async () => {
     const AsrClient = await importClient()
     const client = new AsrClient()

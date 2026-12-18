@@ -18,7 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, Select, Static
+from textual.widgets import Button, Select, Static, TextArea
 
 from broca_tui.app import BrocaTUIApp
 from broca_tui.core.preferences import Preferences
@@ -239,16 +239,17 @@ async def test_llm_panel_covers_every_web_editable_part(offline_backend):
         for wire in ("model", "max-tokens", "context-window"):
             assert panel.has_control(f"deepseek-deepseek-v4-{wire}"), f"模型卡片缺少 {wire}"
 
-        # 多模态：Web 是弹窗，TUI 摊成 4 个勾选 + 已启用模态的参数 JSON
+        # 多模态：4 个勾选 + 「参数」弹窗入口（对齐 Web 的 modality 单元格 / 参数弹窗）
         for key, _label in LLM_MODALITIES:
             assert panel.has_control(f"deepseek-deepseek-v4-modality-{key}"), (
                 f"模型卡片缺少多模态勾选 {key}"
             )
-        assert panel.has_control("deepseek-deepseek-v4-modality-params-image"), (
-            "image 已启用，但它的参数 JSON 没渲染"
+        assert panel.has_control("deepseek-deepseek-v4-modality-params"), (
+            "缺少多模态参数弹窗入口"
         )
 
-        # extra_body 与「额外参数」（Web 的 4 列 key/value 表）
+        # extra_body 与「更多参数」：Web 上是两个弹窗（单元格只剩入口按钮），
+        # TUI 同样是按钮 + 弹窗编辑（对齐 Web）。
         assert panel.has_control("deepseek-deepseek-v4-extra-body")
         assert panel.has_control("deepseek-deepseek-v4-params")
 
@@ -262,6 +263,37 @@ async def test_llm_panel_covers_every_web_editable_part(offline_backend):
             "del-provider-deepseek",
         ):
             assert panel.has_control(key), f"LLM 分区缺少动作入口 {key}"
+
+
+@pytest.mark.asyncio
+async def test_llm_model_card_uses_compact_layout(offline_backend):
+    """模型卡片：字段并排一行 + extra_body/更多参数/多模态参数走弹窗（对齐 Web 模型行）。
+
+    历史问题：模型卡片的标量字段三行堆叠、extra_body / 额外参数 / 多模态参数的 JSON
+    文本域全摊在卡片里，又高又挤。现在字段并排一行（``.settings-model-fields-row``），
+    三块 JSON 挪进弹窗（Web 同款），卡片里只剩入口按钮。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+
+        # 标量字段并排一行（三个 inline 字段）
+        assert panel.query(".settings-model-card .settings-model-fields-row"), "模型卡片没有字段行"
+        inline_fields = panel.query(".settings-model-card .settings-inline-field")
+        assert len(inline_fields) >= 3, (
+            f"实际模型名 / Max Tokens / 上下文窗口 应并排在同一行：{len(inline_fields)}"
+        )
+        # extra_body / 更多参数 / 多模态参数 都是入口按钮（弹窗编辑），不再是内联文本域
+        for key in (
+            "deepseek-deepseek-v4-extra-body",
+            "deepseek-deepseek-v4-params",
+            "deepseek-deepseek-v4-modality-params",
+        ):
+            assert panel.has_control(key), f"缺少弹窗入口按钮 {key}"
+            assert isinstance(panel.control(key), Button), f"{key} 应是弹窗入口按钮"
+        assert not panel.query(".settings-model-card TextArea"), (
+            "模型卡片里不应再有内联 JSON 文本域（已挪进弹窗）"
+        )
 
 
 @pytest.mark.asyncio
@@ -311,7 +343,7 @@ async def test_llm_copy_model_adds_identical_row(offline_backend):
 
 @pytest.mark.asyncio
 async def test_llm_modality_toggle_and_extra_params_write_back(offline_backend):
-    """勾选新模态 → 出现该模态的参数 JSON；改额外参数 → ``_form`` 里除保留字段外整块替换。"""
+    """勾选新模态 → 配置里出现该模态；用弹窗改「更多参数」→ 除保留字段外整块替换。"""
     app = _make_app()
     async with app.run_test(size=(140, 60)) as pilot:
         panel = await _open_panel(pilot, app, "llm")
@@ -322,12 +354,21 @@ async def test_llm_modality_toggle_and_extra_params_write_back(offline_backend):
         assert await _wait_until(
             pilot, lambda: "video" in panel._form["deepseek"]["models"]["deepseek-v4"]["meta"]["modality"]
         ), "勾选 video 后配置里没有 meta.modality.video"
-        assert await _wait_until(
-            pilot, lambda: panel.has_control("deepseek-deepseek-v4-modality-params-video")
-        ), "勾选 video 后没有出现 video 参数 JSON"
 
-        # 额外参数：整块替换，但要保留 model / max_tokens / meta / extra_body
-        panel.set_text("deepseek-deepseek-v4-params", '{"top_p": 0.9}')
+        # 多模态参数弹窗现在应列出 video 这一栏（Web 同款「参数」弹窗）
+        panel.control("deepseek-deepseek-v4-modality-params").press()
+        assert await _wait_until(
+            pilot, lambda: bool(app.screen.query("#dialog-modality-video"))
+        ), "多模态参数弹窗没有列出 video"
+        app.screen.query_one("#btn-dialog-cancel", Button).press()
+        assert await _wait_until(pilot, lambda: not app.screen.query("#dialog-modality-video"))
+
+        # 更多参数：弹窗里整块替换，但要保留 model / max_tokens / meta / extra_body
+        panel.control("deepseek-deepseek-v4-params").press()
+        assert await _wait_until(pilot, lambda: bool(app.screen.query("#dialog-json")))
+        app.screen.query_one("#dialog-json", TextArea).text = '{"top_p": 0.9}'
+        await pilot.pause()
+        app.screen.query_one("#btn-dialog-confirm", Button).press()
         assert await _wait_until(
             pilot,
             lambda: panel._form["deepseek"]["models"]["deepseek-v4"].get("top_p") == 0.9,
@@ -336,6 +377,42 @@ async def test_llm_modality_toggle_and_extra_params_write_back(offline_backend):
         assert saved.get("model") == "openai/deepseek-v4", "保留字段被额外参数整块覆盖掉了"
         assert "meta" in saved
         assert "temperature" not in saved, "旧的自定义参数没有被替换掉"
+
+
+@pytest.mark.asyncio
+async def test_llm_json_dialogs_are_capped_not_fullscreen(offline_backend):
+    """回归：LLM 的 JSON 弹窗（extra_body / 多模态参数）必须「定宽 + 最大高度上限」，
+    不能撑满整屏。
+
+    Bug：``_Dialog`` 的 ``DEFAULT_CSS`` 用 ``ModalScreen`` 作首选择器。Textual 会把
+    DEFAULT_CSS 的作用域前置到首选择器——``ModalScreen`` 就是本类自身、不是它的后代，
+    于是选择器被拼成 ``_Dialog ModalScreen ...`` 永不匹配，整段规则失效。弹窗退回全局
+    ``.dialog``（无 max-height、子字段 1fr 撑满）→ 直接撑满整屏。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+
+        panel.control("deepseek-deepseek-v4-extra-body").press()
+        assert await _wait_until(pilot, lambda: bool(app.screen.query(".dialog")))
+        dialog = app.screen.query_one(".dialog")
+        assert dialog.styles.max_height is not None, "弹窗没有最大高度上限（会撑满整屏）"
+        assert dialog.region.height < app.size.height, (
+            f"extra_body 弹窗撑满整屏：region={dialog.region} screen_h={app.size.height}"
+        )
+        app.screen.query_one("#btn-dialog-cancel", Button).press()
+        assert await _wait_until(pilot, lambda: not app.screen.query(".dialog"))
+
+        # 多模态参数弹窗（三栏 TextArea）同样不能撑满整屏
+        panel.control("deepseek-deepseek-v4-modality-params").press()
+        assert await _wait_until(pilot, lambda: bool(app.screen.query(".dialog")))
+        dialog = app.screen.query_one(".dialog")
+        assert dialog.styles.max_height is not None, "多模态参数弹窗没有最大高度上限"
+        assert dialog.region.height < app.size.height, (
+            f"多模态参数弹窗撑满整屏：region={dialog.region} screen_h={app.size.height}"
+        )
+        app.screen.query_one("#btn-dialog-cancel", Button).press()
+        assert await _wait_until(pilot, lambda: not app.screen.query(".dialog"))
 
 
 # ---------------------------------------------------------------------------

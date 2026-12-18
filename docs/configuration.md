@@ -45,7 +45,7 @@ Broca 采用**纯文件配置**模型（不读取系统环境变量），配置�
 | `log_level` | `"INFO"` | 日志级别（production 下 DEBUG 强制降为 INFO） |
 | `llm_config_file` | `~/.broca/configs/llm_config.json` | LLM 配置文件路径 |
 | `decision_config_file` | — | 决策配置文件路径（可选） |
-| `agents_config_dir` | `~/.broca/configs/agents` | Agent 角色配置目录 |
+| `agents_config_dir` | `~/.broca/configs/agents` | Agent 角色配置目录（创建会话时若 `{workspace}/.broca/agents` 存在且含 `.md` 配置，则优先使用该 workspace 目录） |
 | `snapshot_home` | `~/.broca/snapshots` | 快照 Git 仓库目录 |
 | `components_config` | `""` | 组件覆盖配置路径 |
 | `socket_server_url` | `http://localhost:6666` | SocketIO 服务端地址 |

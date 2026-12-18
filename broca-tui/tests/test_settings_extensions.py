@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 
 import pytest
+from textual.containers import ScrollableContainer
 from textual.widgets import Button, RadioButton, Static, TextArea
 
 from broca_tui.app import BrocaTUIApp
@@ -356,6 +357,76 @@ async def test_client_panel_has_display_mode_section(offline_backend):
         screen.query_one("#display-mode-detail", RadioButton).value = True
         assert await _wait_until(pilot, lambda: get_preferences().display_mode == "detail")
         assert "明细模式" in _text(screen.query_one("#display-mode-hint", Static))
+
+
+# ---------------------------------------------------------------------------
+# 回归：扩展分区必须能滚动（行容器不能被 1fr 压成视口高度）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_extensions_panel_scrolls_when_rows_overflow(
+    tmp_path, offline_backend, monkeypatch
+):
+    """回归：扩展一多就看不全、整屏滚不动。
+
+    历史 bug：``#extensions-rows`` 是个 ``Vertical``（默认 ``height: 1fr``），在
+    ``height:auto`` 的分区里被压成一屏高，于是 ``#settings-panel`` 的 virtual_size
+    永远等于视口、``max_scroll_y=0`` —— 用户看到的是「插件 tab 不能滚动，看不全」。
+
+    判据（外部证据，不信界面自述）：行容器高度要 >= 所有行高度之和；滚动容器的
+    virtual_size 要真的超出视口；滚到底后 ``scroll_y`` 要变化、最后一行要进入视口。
+    """
+    monkeypatch.setenv("BROCA_TUI_EXTENSIONS_DIR", str(tmp_path / "extensions"))
+    # 追加若干行，保证列表在 24 行高的终端里必然溢出（不依赖某几个扩展的恰好行高）
+    for index in range(12):
+        offline_backend.extensions.append(
+            {
+                "id": f"extra-{index}",
+                "name": f"额外扩展 {index}",
+                "version": "1.0.0",
+                "loading": "builtin",
+                "hosts": ["web", "tui"],
+                "description": "用来撑出滚动条",
+                "enabled": True,
+                "error": None,
+                "has_backend": False,
+                "has_config": False,
+            }
+        )
+
+    app = _make_app()
+    async with app.run_test(size=(120, 24)) as pilot:
+        screen = await _open_settings(pilot, app, panel="extensions")
+        await _wait_rows(pilot, screen, "extra-0")
+        await pilot.pause(0.1)
+
+        scroll = screen.query_one("#settings-panel", ScrollableContainer)
+        rows_container = screen.query_one("#extensions-rows")
+        rows = list(screen.query(".extension-row"))
+        assert len(rows) >= 13, f"扩展行没渲染全：{len(rows)}"
+
+        # 1) 行容器按内容撑高（被 1fr 压扁时它会小于所有行高度之和）
+        content_height = sum(row.size.height for row in rows)
+        assert rows_container.size.height >= content_height, (
+            f"#extensions-rows 被压扁了：{rows_container.size.height} < {content_height}"
+        )
+
+        # 2) 滚动容器的内容真的超出视口 → 能滚
+        assert scroll.virtual_size.height > scroll.size.height, (
+            f"内容没超出视口，滚不动：virtual={scroll.virtual_size} size={scroll.size}"
+        )
+        assert scroll.max_scroll_y > 0, "max_scroll_y=0：整屏滚不动（旧 bug 的回归）"
+
+        # 3) 滚到底：scroll_y 变化，最后一行进入视口
+        scroll.scroll_end(animate=False)
+        await pilot.pause(0.1)
+        assert scroll.scroll_y > 0, "滚到底后 scroll_y 没变，滚动没生效"
+        last = rows[-1]
+        viewport_bottom = scroll.region.y + scroll.size.height
+        assert last.region.y + last.region.height <= viewport_bottom, (
+            f"最后一行仍被裁在视口外：{last.region} vs 视口底 {viewport_bottom}"
+        )
 
 
 # ---------------------------------------------------------------------------

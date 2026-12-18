@@ -37,7 +37,7 @@ __all__ = [
 
 #: REST 统一前缀（与 Web ``API_BASE_PATH`` 同值）。
 API_BASE_PATH = "/api"
-#: 流式识别路径（后端 ``ws_router`` 声明 ``/asr/stream``，固定挂 ``/api``）。
+#: 识别路径（后端 ``ws_router`` 声明 ``/asr/stream``，固定挂 ``/api``；路径名沿用 ``stream``）。
 ASR_STREAM_PATH = "/asr/stream"
 
 CONNECT_TIMEOUT_S = 10.0
@@ -111,6 +111,8 @@ class AsrClient:
         self._should_reconnect = False
         self.ready = False
         self.closed = False
+        #: `finish()` 等待服务端 `status: done` 的事件（每次 finish 新建）。
+        self._finish_event: Optional[asyncio.Event] = None
 
     # -- 连接 -------------------------------------------------------------
 
@@ -190,8 +192,12 @@ class AsrClient:
             return
         event_type = str(payload.get("type") or "")
         if event_type == "status":
-            self.ready = str(payload.get("state") or "") == "ready"
-            self._emit(AsrEvent("status", state=str(payload.get("state") or "")))
+            state = str(payload.get("state") or "")
+            self.ready = state == "ready"
+            if state == "done" and self._finish_event is not None:
+                # 服务端已 flush 完并回 done → 结束 finish() 的等待。
+                self._finish_event.set()
+            self._emit(AsrEvent("status", state=state))
         elif event_type == "partial":
             self._emit(AsrEvent("partial", text=str(payload.get("text") or "")))
         elif event_type == "final":
@@ -215,6 +221,26 @@ class AsrClient:
             self.ready = False
             self._emit(AsrEvent("error", message=f"音频上行失败：{exc}"))
             return False
+
+    async def finish(self, timeout_s: float = 1.5) -> None:
+        """收尾 flush：发 ``{"type":"stop"}``，等服务端回 ``status:done``（或超时）。
+
+        非流式引擎下，用户停止录音时若还没静音 350ms，最后一句会滞留在服务端 VAD 缓冲里；
+        先发 stop 让服务端把尾段作为 ``final`` 吐出来再断开，避免丢字。未就绪 / 已断开时直接返回。
+        """
+        ws = self._ws
+        if ws is None or not self.ready or self.closed:
+            return
+        event = asyncio.Event()
+        self._finish_event = event
+        try:
+            await ws.send_str('{"type": "stop"}')
+            await asyncio.wait_for(event.wait(), timeout=timeout_s)
+        except Exception:  # noqa: BLE001 - 收尾失败不抛（超时/已断开都走这里）
+            pass
+        finally:
+            if self._finish_event is event:
+                self._finish_event = None
 
     # -- 关闭 -------------------------------------------------------------
 

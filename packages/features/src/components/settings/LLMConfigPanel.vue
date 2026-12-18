@@ -68,7 +68,6 @@ function resetView(): void {
   // 默认全部收起：用户进设置页先看到提供商清单，需要编辑哪一个再点开。
   openProviders.value = []
   for (const key of Object.keys(drafts)) delete drafts[key]
-  expandedParams.value = {}
   jsonErrors.value = {}
 }
 
@@ -91,7 +90,6 @@ function clearDraft(key: string): void {
   delete drafts[key]
 }
 
-const expandedParams = ref<Record<string, boolean>>({})
 const jsonErrors = ref<Record<string, boolean>>({})
 
 reset(props.modelValue)
@@ -441,21 +439,8 @@ function confirmModality(): void {
 
 const EXTRA_PARAM_EXCLUDED = new Set(['model', 'max_tokens', 'extra_body', 'meta'])
 
-function paramsKey(providerId: string, alias: string): string {
-  return draftKey(providerId, alias, 'params')
-}
-
 function extraParamKeys(model: LLMModelConfig): string[] {
   return Object.keys(model).filter((key) => !EXTRA_PARAM_EXCLUDED.has(key))
-}
-
-function paramsExpanded(providerId: string, alias: string): boolean {
-  return Boolean(expandedParams.value[paramsKey(providerId, alias)])
-}
-
-function toggleParams(providerId: string, alias: string): void {
-  const key = paramsKey(providerId, alias)
-  expandedParams.value = { ...expandedParams.value, [key]: !expandedParams.value[key] }
 }
 
 type ParamType = 'boolean' | 'number' | 'string' | 'json'
@@ -466,22 +451,41 @@ function paramType(value: unknown): ParamType {
   return 'json'
 }
 
-const paramDialog = ref(false)
-const paramTarget = ref<{ providerId: string; alias: string } | null>(null)
+/**
+ * 「更多参数」弹窗：模型上除保留字段之外的全部键（temperature / top_p / …）。
+ *
+ * 表格里只留一个入口按钮（列宽有限，内联 4 列表格会把整张模型表撑到 78rem，
+ * 移动端还要横向滚很久），编辑面本身与之前完全一致：键名可改、值按类型
+ * （布尔/数字/字符串/JSON）分别用开关/数字框/输入框/JSON 文本域，改动即时落到
+ * 配置上（自动保存 800ms 后落盘），所以底部只需要「关闭」。
+ */
+const extraParamsDialog = ref(false)
+const extraParamsTarget = ref<{ providerId: string; alias: string } | null>(null)
 const paramKeyInput = ref('')
 const paramValueInput = ref('')
 const paramError = ref('')
 
-function openParamDialog(providerId: string, alias: string): void {
-  paramTarget.value = { providerId, alias }
+function openExtraParamsDialog(providerId: string, alias: string): void {
+  extraParamsTarget.value = { providerId, alias }
   paramKeyInput.value = ''
   paramValueInput.value = ''
   paramError.value = ''
-  paramDialog.value = true
+  extraParamsDialog.value = true
 }
 
-function confirmAddParam(): void {
-  const target = paramTarget.value
+/** 弹窗里正在编辑的模型（弹窗关闭或别名被改掉时为 `undefined`）。 */
+const extraParamsModel = computed(() => {
+  const target = extraParamsTarget.value
+  if (!target) return undefined
+  return modelsOf(target.providerId)[target.alias]
+})
+
+function extraParamsCount(model: LLMModelConfig): number {
+  return extraParamKeys(model).length
+}
+
+function addExtraParam(): void {
+  const target = extraParamsTarget.value
   if (!target) return
   const key = paramKeyInput.value.trim()
   const model = modelsOf(target.providerId)[target.alias]
@@ -509,9 +513,10 @@ function confirmAddParam(): void {
   }
   const models = modelsOf(target.providerId)
   replaceModels(target.providerId, { ...models, [target.alias]: { ...model, [key]: value } })
-  expandedParams.value = { ...expandedParams.value, [paramsKey(target.providerId, target.alias)]: true }
-  paramDialog.value = false
-  ctx.feedback.info(`已添加参数 "${key}"，请填写其值（保存后生效）`)
+  paramKeyInput.value = ''
+  paramValueInput.value = ''
+  paramError.value = ''
+  ctx.feedback.info(`已添加参数 "${key}"（保存后生效）`)
 }
 
 function renameParam(providerId: string, alias: string, oldKey: string, raw: string): void {
@@ -593,44 +598,68 @@ function applyJsonParam(providerId: string, alias: string, key: string, raw: str
   }
 }
 
+/* ----------------------------------------------------------- extra_body UI */
+
+/** `extra_body` 已配置（非空对象）时返回 true —— 表格单元格据此显示「已配置 / 未配置」。 */
+function hasExtraBody(model: LLMModelConfig): boolean {
+  const body = model.extra_body
+  return Boolean(body && typeof body === 'object' && !Array.isArray(body) && Object.keys(body).length > 0)
+}
+
 function extraBodyText(model: LLMModelConfig): string {
   const body = model.extra_body
-  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length === 0) return ''
+  if (!hasExtraBody(model)) return ''
   return JSON.stringify(body, null, 2)
 }
 
-function applyExtraBody(providerId: string, alias: string, raw: string): void {
+/**
+ * `extra_body` 弹窗：以前是表格里的内联 JSON 文本域（列宽 ~12rem，长 JSON 挤成
+ * 一条缝，还会把整张表撑得很宽），现在与「多模态 → 参数」一致：单元格只留入口
+ * 按钮，点开弹窗里用大文本域编辑，确定才落到配置上（取消丢弃草稿）。
+ */
+const extraBodyDialog = ref(false)
+const extraBodyTarget = ref<{ providerId: string; alias: string } | null>(null)
+const extraBodyDraft = ref('')
+const extraBodyError = ref('')
+
+function openExtraBodyDialog(providerId: string, alias: string): void {
   const model = modelsOf(providerId)[alias]
   if (!model) return
-  const errorKey = draftKey(providerId, alias, 'extra_body')
-  const text = raw.trim()
+  extraBodyTarget.value = { providerId, alias }
+  extraBodyDraft.value = extraBodyText(model)
+  extraBodyError.value = ''
+  extraBodyDialog.value = true
+}
+
+function confirmExtraBody(): void {
+  const target = extraBodyTarget.value
+  if (!target) return
+  const model = modelsOf(target.providerId)[target.alias]
+  if (!model) return
+  const text = extraBodyDraft.value.trim()
   const next = { ...model }
   if (!text) {
     delete next.extra_body
-    const nextErrors = { ...jsonErrors.value }
-    delete nextErrors[errorKey]
-    jsonErrors.value = nextErrors
-    clearDraft(errorKey)
-    replaceModels(providerId, { ...modelsOf(providerId), [alias]: next })
+    replaceModels(target.providerId, { ...modelsOf(target.providerId), [target.alias]: next })
+    extraBodyDialog.value = false
+    ctx.feedback.info(`已清空模型 "${target.alias}" 的 extra_body（保存后生效）`)
     return
   }
+  let parsed: unknown
   try {
-    const parsed = JSON.parse(text)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      jsonErrors.value = { ...jsonErrors.value, [errorKey]: true }
-      ctx.feedback.warn('extra_body 必须是 JSON 对象')
-      return
-    }
-    next.extra_body = parsed as Record<string, unknown>
-    const nextErrors = { ...jsonErrors.value }
-    delete nextErrors[errorKey]
-    jsonErrors.value = nextErrors
-    clearDraft(errorKey)
-    replaceModels(providerId, { ...modelsOf(providerId), [alias]: next })
+    parsed = JSON.parse(text)
   } catch {
-    jsonErrors.value = { ...jsonErrors.value, [errorKey]: true }
-    ctx.feedback.warn('extra_body 不是合法 JSON')
+    extraBodyError.value = 'extra_body 不是合法 JSON'
+    return
   }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    extraBodyError.value = 'extra_body 必须是 JSON 对象'
+    return
+  }
+  next.extra_body = parsed as Record<string, unknown>
+  replaceModels(target.providerId, { ...modelsOf(target.providerId), [target.alias]: next })
+  extraBodyDialog.value = false
+  ctx.feedback.info(`已更新模型 "${target.alias}" 的 extra_body（保存后生效）`)
 }
 
 /* ----------------------------------------------------------- save / reset */
@@ -979,35 +1008,26 @@ async function resetForm(): Promise<void> {
                       :model-value="contextWindowOf(model)"
                       @update:model-value="setContextWindow(String(providerId), String(alias), $event)"
                     />
-                    <UiInput
-                      size="small"
-                      type="textarea"
-                      :rows="2"
-                      :autosize="{ minRows: 2, maxRows: 8 }"
-                      class="broca-llm__json"
-                      :data-testid="`llm-extra-body-${alias}`"
-                      :error="
-                        jsonErrors[draftKey(String(providerId), String(alias), 'extra_body')] ? 'invalid' : undefined
-                      "
-                      placeholder='未配置，如 {"thinking": {"type": "enabled"}}'
-                      :model-value="
-                        getDraft(draftKey(String(providerId), String(alias), 'extra_body'), extraBodyText(model))
-                      "
-                      @update:model-value="setDraft(draftKey(String(providerId), String(alias), 'extra_body'), $event)"
-                      @change="applyExtraBody(String(providerId), String(alias), $event)"
-                    />
-                    <div class="broca-llm__more">
+                    <div class="broca-llm__cell-action">
                       <UiButton
                         link
                         type="primary"
                         size="small"
-                        @click="toggleParams(String(providerId), String(alias))"
+                        :data-testid="`llm-extra-body-${alias}`"
+                        @click="openExtraBodyDialog(String(providerId), String(alias))"
                       >
-                        {{
-                          paramsExpanded(String(providerId), String(alias))
-                            ? '收起'
-                            : `展开 (${extraParamKeys(model).length})`
-                        }}
+                        {{ hasExtraBody(model) ? '已配置' : '未配置' }}
+                      </UiButton>
+                    </div>
+                    <div class="broca-llm__cell-action">
+                      <UiButton
+                        link
+                        type="primary"
+                        size="small"
+                        :data-testid="`llm-params-${alias}`"
+                        @click="openExtraParamsDialog(String(providerId), String(alias))"
+                      >
+                        {{ extraParamsCount(model) > 0 ? `配置 (${extraParamsCount(model)})` : '未配置' }}
                       </UiButton>
                     </div>
                     <div class="broca-llm__modality">
@@ -1048,95 +1068,6 @@ async function resetForm(): Promise<void> {
                         @click="removeModel(String(providerId), String(alias))"
                         ><UiIcon name="Delete" :size="14"
                       /></UiButton>
-                    </div>
-                  </div>
-
-                  <div
-                    v-if="paramsExpanded(String(providerId), String(alias))"
-                    class="broca-llm__tr broca-llm__tr--params"
-                  >
-                    <div class="broca-llm__params">
-                      <div v-for="paramKey in extraParamKeys(model)" :key="paramKey" class="broca-llm__param">
-                        <UiInput
-                          size="small"
-                          class="broca-llm__param-key"
-                          :model-value="
-                            getDraft(draftKey(String(providerId), String(alias), `key:${paramKey}`), paramKey)
-                          "
-                          @update:model-value="
-                            setDraft(draftKey(String(providerId), String(alias), `key:${paramKey}`), $event)
-                          "
-                          @change="renameParam(String(providerId), String(alias), paramKey, $event)"
-                        />
-                        <UiSwitch
-                          v-if="paramType(model[paramKey]) === 'boolean'"
-                          size="small"
-                          :model-value="Boolean(model[paramKey])"
-                          @change="patchModel(String(providerId), String(alias), { [paramKey]: $event })"
-                        />
-                        <UiInputNumber
-                          v-else-if="paramType(model[paramKey]) === 'number'"
-                          size="small"
-                          class="broca-llm__param-value"
-                          :model-value="Number(model[paramKey])"
-                          @update:model-value="setParamNumber(String(providerId), String(alias), paramKey, $event)"
-                        />
-                        <UiInput
-                          v-else-if="paramType(model[paramKey]) === 'string'"
-                          size="small"
-                          class="broca-llm__param-value"
-                          placeholder="文本（自动识别数字/布尔/JSON）"
-                          :model-value="
-                            getDraft(
-                              draftKey(String(providerId), String(alias), `val:${paramKey}`),
-                              String(model[paramKey]),
-                            )
-                          "
-                          @update:model-value="
-                            setDraft(draftKey(String(providerId), String(alias), `val:${paramKey}`), $event)
-                          "
-                          @change="setParamString(String(providerId), String(alias), paramKey, $event)"
-                        />
-                        <UiInput
-                          v-else
-                          size="small"
-                          type="textarea"
-                          :rows="2"
-                          :autosize="{ minRows: 2, maxRows: 6 }"
-                          class="broca-llm__json"
-                          :error="
-                            jsonErrors[draftKey(String(providerId), String(alias), `json:${paramKey}`)]
-                              ? 'invalid'
-                              : undefined
-                          "
-                          :model-value="
-                            getDraft(
-                              draftKey(String(providerId), String(alias), `val:${paramKey}`),
-                              JSON.stringify(model[paramKey] ?? null, null, 2),
-                            )
-                          "
-                          @update:model-value="
-                            setDraft(draftKey(String(providerId), String(alias), `val:${paramKey}`), $event)
-                          "
-                          @change="applyJsonParam(String(providerId), String(alias), paramKey, $event)"
-                        />
-                        <UiButton
-                          size="small"
-                          type="danger"
-                          text
-                          @click="removeParam(String(providerId), String(alias), paramKey)"
-                        >
-                          <UiIcon name="Delete" :size="14" />
-                        </UiButton>
-                      </div>
-                      <UiButton
-                        size="small"
-                        type="primary"
-                        plain
-                        @click="openParamDialog(String(providerId), String(alias))"
-                      >
-                        <UiIcon name="Plus" :size="14" /> 添加参数
-                      </UiButton>
                     </div>
                   </div>
                 </template>
@@ -1281,27 +1212,199 @@ async function resetForm(): Promise<void> {
       </template>
     </UiDialog>
 
-    <UiDialog v-model="paramDialog" title="添加参数" width="420px" data-testid="llm-param-dialog">
+    <UiDialog
+      v-model="extraBodyDialog"
+      :title="`extra_body（${extraBodyTarget?.alias ?? ''}）`"
+      width="560px"
+      data-testid="llm-extra-body-dialog"
+    >
       <div class="broca-llm__dialog-form">
+        <p class="broca-llm__hint">
+          JSON 对象，会原样合并进该模型的请求体（如 {"thinking": {"type": "enabled"}}）。留空表示不配置。
+        </p>
         <label class="broca-llm__field">
-          <span>参数名</span>
+          <span>extra_body (JSON)</span>
+          <UiInput
+            v-model="extraBodyDraft"
+            size="small"
+            type="textarea"
+            :rows="8"
+            :autosize="{ minRows: 8, maxRows: 24 }"
+            class="broca-llm__json"
+            :error="extraBodyError ? 'invalid' : undefined"
+            placeholder='如 {"thinking": {"type": "enabled"}}'
+            data-testid="llm-extra-body-input"
+          />
+        </label>
+        <p v-if="extraBodyError" class="broca-llm__error" role="alert">{{ extraBodyError }}</p>
+      </div>
+      <template #footer>
+        <UiButton size="small" @click="extraBodyDialog = false">取消</UiButton>
+        <UiButton type="primary" size="small" data-testid="llm-extra-body-confirm" @click="confirmExtraBody"
+          >确定</UiButton
+        >
+      </template>
+    </UiDialog>
+
+    <UiDialog
+      v-model="extraParamsDialog"
+      :title="`更多参数（${extraParamsTarget?.alias ?? ''}）`"
+      width="620px"
+      data-testid="llm-extra-params-dialog"
+    >
+      <div class="broca-llm__dialog-form">
+        <p class="broca-llm__hint">
+          除 model / max_tokens / extra_body / meta 之外的键都会作为请求参数透传给 LLM（如 temperature、top_p）。
+        </p>
+        <div v-if="!extraParamsModel" class="broca-llm__models-empty">该模型已不存在</div>
+        <div v-else-if="extraParamKeys(extraParamsModel).length === 0" class="broca-llm__models-empty">
+          暂无额外参数，在下方添加
+        </div>
+        <div v-else class="broca-llm__params">
+          <div
+            v-for="paramKey in extraParamKeys(extraParamsModel)"
+            :key="`${extraParamsTarget?.alias ?? ''}-${paramKey}`"
+            class="broca-llm__param"
+          >
+            <UiInput
+              size="small"
+              class="broca-llm__param-key"
+              :data-testid="`llm-param-key-${paramKey}`"
+              :model-value="
+                getDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `key:${paramKey}`),
+                  paramKey,
+                )
+              "
+              @update:model-value="
+                setDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `key:${paramKey}`),
+                  $event,
+                )
+              "
+              @change="
+                renameParam(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), paramKey, $event)
+              "
+            />
+            <UiSwitch
+              v-if="paramType(extraParamsModel[paramKey]) === 'boolean'"
+              size="small"
+              :model-value="Boolean(extraParamsModel[paramKey])"
+              @change="
+                patchModel(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), {
+                  [paramKey]: $event,
+                })
+              "
+            />
+            <UiInputNumber
+              v-else-if="paramType(extraParamsModel[paramKey]) === 'number'"
+              size="small"
+              class="broca-llm__param-value"
+              :model-value="Number(extraParamsModel[paramKey])"
+              @update:model-value="
+                setParamNumber(
+                  String(extraParamsTarget?.providerId),
+                  String(extraParamsTarget?.alias),
+                  paramKey,
+                  $event,
+                )
+              "
+            />
+            <UiInput
+              v-else-if="paramType(extraParamsModel[paramKey]) === 'string'"
+              size="small"
+              class="broca-llm__param-value"
+              placeholder="文本（自动识别数字/布尔/JSON）"
+              :model-value="
+                getDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `val:${paramKey}`),
+                  String(extraParamsModel[paramKey]),
+                )
+              "
+              @update:model-value="
+                setDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `val:${paramKey}`),
+                  $event,
+                )
+              "
+              @change="
+                setParamString(
+                  String(extraParamsTarget?.providerId),
+                  String(extraParamsTarget?.alias),
+                  paramKey,
+                  $event,
+                )
+              "
+            />
+            <UiInput
+              v-else
+              size="small"
+              type="textarea"
+              :rows="2"
+              :autosize="{ minRows: 2, maxRows: 8 }"
+              class="broca-llm__json"
+              :error="
+                jsonErrors[
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `json:${paramKey}`)
+                ]
+                  ? 'invalid'
+                  : undefined
+              "
+              :model-value="
+                getDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `val:${paramKey}`),
+                  JSON.stringify(extraParamsModel[paramKey] ?? null, null, 2),
+                )
+              "
+              @update:model-value="
+                setDraft(
+                  draftKey(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), `val:${paramKey}`),
+                  $event,
+                )
+              "
+              @change="
+                applyJsonParam(
+                  String(extraParamsTarget?.providerId),
+                  String(extraParamsTarget?.alias),
+                  paramKey,
+                  $event,
+                )
+              "
+            />
+            <UiButton
+              size="small"
+              type="danger"
+              text
+              :data-testid="`llm-param-remove-${paramKey}`"
+              @click="removeParam(String(extraParamsTarget?.providerId), String(extraParamsTarget?.alias), paramKey)"
+            >
+              <UiIcon name="Delete" :size="14" />
+            </UiButton>
+          </div>
+        </div>
+        <div class="broca-llm__param-add">
           <UiInput
             v-model="paramKeyInput"
             size="small"
-            placeholder="如 top_p、reasoning_effort、seed"
+            class="broca-llm__param-key"
+            placeholder="参数名，如 top_p"
             data-testid="llm-param-key"
           />
-        </label>
-        <label class="broca-llm__field">
-          <span>初始值（可选）</span>
-          <UiInput v-model="paramValueInput" size="small" placeholder="留空为字符串，可填 0.7 / true / {...}" />
-        </label>
-        <p class="broca-llm__hint">将作为请求参数的键名透传给 LLM。</p>
+          <UiInput
+            v-model="paramValueInput"
+            size="small"
+            class="broca-llm__param-value"
+            placeholder="初始值（可选），可填 0.7 / true / {...}"
+            data-testid="llm-param-value"
+          />
+          <UiButton size="small" type="primary" plain data-testid="llm-param-confirm" @click="addExtraParam">
+            <UiIcon name="Plus" :size="14" /> 添加参数
+          </UiButton>
+        </div>
         <p v-if="paramError" class="broca-llm__error" role="alert">{{ paramError }}</p>
       </div>
       <template #footer>
-        <UiButton size="small" @click="paramDialog = false">取消</UiButton>
-        <UiButton type="primary" size="small" data-testid="llm-param-confirm" @click="confirmAddParam">添加</UiButton>
+        <UiButton size="small" data-testid="llm-extra-params-close" @click="extraParamsDialog = false">关闭</UiButton>
       </template>
     </UiDialog>
   </section>
@@ -1505,7 +1608,20 @@ async function resetForm(): Promise<void> {
   overflow-x: auto;
 }
 .broca-llm__table {
-  min-width: 62rem;
+  /* 列轨只在这里定义一次（`minmax(7rem, 1fr)` 的 7rem 也算进表宽）：
+     `min-width` 必须 ≥ 列轨总和 70.5rem + 7 道 gap + 行的左右 padding（= 9 × space-2）
+     + 自身 2px 边框，否则 `.broca-llm__tr` 的网格内容会**溢到表格圆角边框之外**
+     （移动端能直接看到「多模态 / 操作」两列悬在框外）。改动列宽时两处要一起改，
+     回归由 smoke 的 `mobile-llm-provider-expand-overflow` 与
+     `styles.regression.test.ts` 的「表宽与列轨同源」断言守着。
+
+     `extra_body` / `更多参数` 两列现在只是弹窗入口按钮（原来内联 JSON 文本域与
+     4 列 key/value 表，把这两列撑到 12rem / 5.5rem，整张表 78.5rem，桌面都要横向滚），
+     所以各收到 5.5rem 刚好装下「已配置 / 配置 (n)」链接按钮；腾出来的 4rem 全部
+     分摊给「模型别名」与「实际模型名」两列（两列都是 `minmax(…, 1fr)`，桌面端多出
+     的宽度也由它们平分，长模型名能多显示几个字符）。列轨总和仍是 70.5rem。 */
+  --llm-table-tracks: minmax(12rem, 1fr) minmax(13rem, 1fr) 7rem 8rem 5.5rem 5.5rem 13rem 6.5rem;
+  min-width: calc(70.5rem + 9 * var(--broca-space-2) + 2px);
   display: flex;
   flex-direction: column;
   border: 1px solid var(--broca-color-border);
@@ -1513,7 +1629,7 @@ async function resetForm(): Promise<void> {
 }
 .broca-llm__tr {
   display: grid;
-  grid-template-columns: 10rem 12rem 7rem 8rem minmax(12rem, 1fr) 5.5rem 13rem 6.5rem;
+  grid-template-columns: var(--llm-table-tracks);
   align-items: start;
   gap: var(--broca-space-2);
   padding: var(--broca-space-2);
@@ -1525,13 +1641,10 @@ async function resetForm(): Promise<void> {
   background: var(--broca-color-surface-raised);
   border-bottom: 1px solid var(--broca-color-border);
 }
-.broca-llm__tr--params {
-  grid-template-columns: minmax(0, 1fr);
-  padding-top: 0;
-  border-bottom: 1px solid var(--broca-color-border);
-}
-.broca-llm__tr--params:last-child {
-  border-bottom: 0;
+.broca-llm__cell-action {
+  display: flex;
+  align-items: center;
+  min-height: var(--broca-touch-min);
 }
 .broca-llm__row-actions {
   display: flex;
@@ -1552,12 +1665,19 @@ async function resetForm(): Promise<void> {
   display: flex;
   flex-direction: column;
   gap: var(--broca-space-2);
-  padding-bottom: var(--broca-space-2);
 }
 .broca-llm__param {
   display: flex;
   align-items: flex-start;
   gap: var(--broca-space-1);
+}
+/* 「更多参数」弹窗底部的新增行：参数名 + 初始值 + 添加按钮。 */
+.broca-llm__param-add {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--broca-space-1);
+  padding-top: var(--broca-space-2);
+  border-top: 1px solid var(--broca-color-border);
 }
 .broca-llm__param-key {
   width: 8rem;
@@ -1585,6 +1705,13 @@ async function resetForm(): Promise<void> {
   }
   .broca-llm__provider-delete :deep(span) {
     display: none;
+  }
+  /* 「更多参数」弹窗底部的新增行：窄屏上键名与初始值换行，别把输入框挤成一条缝。 */
+  .broca-llm__param-add {
+    flex-wrap: wrap;
+  }
+  .broca-llm__param-add .broca-llm__param-value {
+    flex: 1 1 8rem;
   }
 }
 </style>

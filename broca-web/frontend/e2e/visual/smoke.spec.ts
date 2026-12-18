@@ -854,6 +854,92 @@ test('smoke: 移动端长代码行不会把会话列表撑成横向滚动（I01 
 })
 
 /**
+ * 回归：设置页 LLM tab 展开提供商卡片后**整页缩小**（移动端）。
+ *
+ * 成因：模型表 `.broca-llm__table` 是 62rem 起的宽表，靠 `.broca-llm__table-wrap`
+ * 的 `overflow-x: auto` 兜住。但表里的多模态 `UiCheckbox` 把原生 input 做成
+ * `position: absolute` 的视觉隐藏元素，而根节点 `.ui-checkbox` 当时**没有定位** ——
+ * 它的包含块于是变成初始包含块，逃出了滚动容器，落在 1240px 宽的表格行里被算进
+ * 文档的 scrollable overflow（实测 375px 视口 `documentElement.scrollWidth` = 1127）。
+ * iOS Safari 为了装下它把整页缩到 0.3x —— 用户看到的就是「点展开页面缩小了」。
+ * jsdom 不算布局，只有真实页面能量到，所以断言放在 smoke：展开后整页不横向溢出，
+ * 宽表自己滚动，表内 absolute 后代的包含块必须落在滚动容器之内，且表宽必须 ≥ 列轨
+ * 总和（否则「多模态 / 操作」两列会溢到表格自己的圆角边框外面 —— 同一处展开后的
+ * 第二个视觉缺陷，成因是表宽硬编码 62rem 而列轨要 ~78.5rem）。
+ */
+test('smoke: 设置页展开 LLM 提供商卡片不会把页面撑宽（移动端整页缩小回归）', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 })
+  const errors = watchConsole(page)
+  await installSmokeRoutes(page, {
+    llm: {
+      __default__: { provider: 'deepseek', model: 'deepseek-v4-flash' },
+      deepseek: {
+        base_url: 'https://api.deepseek.com/v1',
+        api_key: 'sk-smoke',
+        files_api: { type: 'deepseek', purpose: 'user_data', max_size_mb: 20, expires_seconds: 172800 },
+        models: {
+          'deepseek-v4-flash': { model: 'openai/deepseek-v4-flash', meta: { modality: ['text', 'image'] } },
+          'deepseek-v4-pro': { model: 'openai/deepseek-v4-pro', meta: { modality: ['text'] } },
+        },
+      },
+    },
+  })
+  await page.goto(`${ORIGIN}/settings`, { waitUntil: 'networkidle' })
+  await page.locator('[data-testid="settings-workspace"]').waitFor()
+  await page.getByRole('tab', { name: 'LLM 配置' }).click()
+  await page.locator('[data-testid="llm-provider-toggle-deepseek"]').click()
+  await page.locator('[data-testid="llm-provider-body-deepseek"]').waitFor()
+
+  const measured = await page.evaluate(() => {
+    const doc = document.documentElement
+    const wrap = document.querySelector<HTMLElement>('.broca-llm__table-wrap')!
+    const table = document.querySelector<HTMLElement>('.broca-llm__table')!
+    // 包含块 = 最近的定位祖先；没有就落到初始包含块（= 逃出滚动容器，撑宽整页）。
+    const containingBlock = (el: HTMLElement): HTMLElement | null => {
+      let parent = el.parentElement
+      while (parent) {
+        if (getComputedStyle(parent).position !== 'static') return parent
+        parent = parent.parentElement
+      }
+      return null
+    }
+    const escapees = [...wrap.querySelectorAll<HTMLElement>('*')].filter((el) => {
+      if (getComputedStyle(el).position !== 'absolute') return false
+      const cb = containingBlock(el)
+      return cb === null || !wrap.contains(cb)
+    }).length
+    return {
+      docSW: doc.scrollWidth,
+      docCW: doc.clientWidth,
+      wrapSW: wrap.scrollWidth,
+      wrapCW: wrap.clientWidth,
+      wrapOverflowX: getComputedStyle(wrap).overflowX,
+      tableSW: table.scrollWidth,
+      tableCW: table.clientWidth,
+      escapees,
+    }
+  })
+  interactions.push({ name: 'mobile-llm-provider-expand-overflow', result: measured })
+
+  // 宽表留在自己的滚动容器里。
+  expect(measured.wrapOverflowX, 'model table is its own scroller').toBe('auto')
+  expect(measured.wrapSW, 'model table overflows inside the wrapper').toBeGreaterThan(measured.wrapCW)
+  // 表宽 ≥ 列轨总和：行内容不能溢到表格自己的圆角边框之外。
+  expect(
+    measured.tableSW,
+    'model rows must not overflow the table frame',
+  ).toBeLessThanOrEqual(measured.tableCW)
+  // 整页不跟着变宽（= 移动端 Safari 不会把页面缩到能装下溢出物）。
+  expect(
+    measured.docSW,
+    'page must not scroll horizontally after expanding a provider',
+  ).toBe(measured.docCW)
+  expect(measured.escapees, 'absolute descendants must stay inside the table scroller').toBe(0)
+  expect(errors, 'llm provider expand overflow: console errors').toEqual([])
+  await expect(page.locator('.ui-toast--error')).toHaveCount(0)
+})
+
+/**
  * 回归：历史消息里的本地附件缩略图曾经是**破图**。
  *
  * 后端本地落盘通道返回的展示地址是 API 相对路径，早期版本漏了 `/api` 前缀

@@ -17,10 +17,11 @@ from textual.reactive import reactive
 
 from broca_tui.api.client import APIClient
 from broca_tui.config import get_config, get_extension_cache_path
+from broca_tui.core.clipboard import copy_text
 from broca_tui.core.landing import Landing
 from broca_tui.core.terminal_logs import terminal_output_guard
 from broca_tui.landing_resolver import LandingResolverMixin
-from broca_tui.patches import textual_cjk
+from broca_tui.patches import textual_cjk, textual_cjk_wrap
 from broca_tui.plugins import TuiExtensionHost
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.screens.crew_executions import CrewExecutionsScreen
@@ -90,6 +91,11 @@ class BrocaTUIApp(LandingResolverMixin, App):
         # 换成两个空格 —— toast 叠在别的 widget 上，中文就会「中间缺字」。
         # 详见 broca_tui/patches/textual_cjk.py；打不上只会缺字，不该挡住启动。
         textual_cjk.apply()
+
+        # 上游缺陷补丁：Textual 的软换行按空白分词，中文没有空格 ⇒ 整句被当成一个
+        # 超长「词」，第一行会在还有大半空白时提前截断、余下整句被推到下一行。
+        # 详见 broca_tui/patches/textual_cjk_wrap.py；打不上最多是中文整块换行。
+        textual_cjk_wrap.apply()
 
         self._config = get_config()
         self._session_id = session_id
@@ -383,7 +389,21 @@ class BrocaTUIApp(LandingResolverMixin, App):
         self.exit()
 
     def action_quit_app(self) -> None:
-        """Handle Ctrl+C / global quit."""
+        """Ctrl+C：有选中文本时复制，否则退出。
+
+        Textual 内置的复制动作是 ``Screen`` 的 ``ctrl+c → screen.copy_text`` 绑定，
+        但 App 级 ``ctrl+c`` 的 ``priority=True`` 会把它遮蔽（priority 绑定先于屏幕/
+        控件绑定），导致选中文本后按 Ctrl+C 只会触发退出、永远复制不了。所以把
+        「复制 or 退出」的判断收进这个动作：有选区就复制并清选区、不退出；没有选区
+        才走退出流程。
+        """
+        screen = self.screen
+        selection = screen.get_selected_text()
+        if selection:
+            if copy_text(self, selection):
+                screen.clear_selection()
+                self.notify("已复制到剪贴板", timeout=1)
+            return
         asyncio.create_task(self._quit())
 
     def action_show_help(self) -> None:

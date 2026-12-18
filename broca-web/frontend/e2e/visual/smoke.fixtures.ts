@@ -206,6 +206,8 @@ const JOB = {
  */
 export interface ApiPayloadOverrides {
   readonly turns?: readonly unknown[]
+  /** `GET /api/config/llm` 的 wire 结构（提供商 + `__default__`）；缺省 `{}`（面板显示空态）。 */
+  readonly llm?: unknown
 }
 
 /**
@@ -222,6 +224,7 @@ export function apiPayload(pathname: string, overrides: ApiPayloadOverrides = {}
   // protocol table; returning an object makes the real store throw on `.map` (toast + console).
   if (/\/session\/[^/]+\/agents$/u.test(pathname)) return []
   if (pathname.endsWith('/session/runners')) return []
+  if (pathname.endsWith('/config/llm')) return overrides.llm ?? {}
   if (pathname.endsWith('/config/llm/providers')) return []
   if (pathname.includes('/config/llm/models/')) return []
   if (pathname.endsWith('/agent/configs')) return []

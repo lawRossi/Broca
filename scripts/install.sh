@@ -511,10 +511,11 @@ fi
 info "broca 模块安装完成。"
 
 # ============================================================================
-# Step 2.5: ASR 语音识别模型（默认不下载，需要时手动执行）
+# Step 2.5: ASR 语音识别模型（SenseVoiceSmall ONNX + Silero VAD，默认不下载，需要时手动执行）
 # ============================================================================
-ASR_MODEL_DIR="$BROCA_HOME/models/asr/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30"
-if [[ ! -d "$ASR_MODEL_DIR" ]] || [[ -z "$(ls "$ASR_MODEL_DIR" 2>/dev/null)" ]]; then
+ASR_MODEL_DIR="$BROCA_HOME/models/asr/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+ASR_VAD_MODEL="$BROCA_HOME/models/asr/silero_vad.onnx"
+if [[ ! -f "$ASR_MODEL_DIR/model.int8.onnx" ]] || [[ ! -f "$ASR_VAD_MODEL" ]]; then
     info "跳过 ASR 模型下载（如需语音输入功能，请手动执行:）"
     info "  $BROCA_PYTHON $PROJECT_ROOT/broca-web/backend/scripts/download_asr_model.py"
 fi

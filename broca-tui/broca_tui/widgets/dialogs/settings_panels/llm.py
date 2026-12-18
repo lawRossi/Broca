@@ -43,12 +43,9 @@ from broca_tui.widgets.dialogs.settings_panels.dialogs import (
     AddProviderDialog,
     TextPromptDialog,
 )
-from broca_tui.widgets.dialogs.settings_panels.llm_model import (
-    PARAMS_WIRE,
-    ModelCardMixin,
-)
+from broca_tui.widgets.dialogs.settings_panels.llm_model import ModelCardMixin
 
-__all__ = ["LLMPanel", "PARAMS_WIRE"]
+__all__ = ["LLMPanel"]
 
 #: Files API 开关按钮的 id 片段。
 _FILES_API_KEY = "files-api"
@@ -243,11 +240,8 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
     # -- 伪 wire 拦截 -----------------------------------------------------
 
     def set_value(self, wire: Wire, value: Any) -> None:
-        """拦截两类「不对应单个配置路径」的编辑。"""
+        """拦截「不对应单个配置路径」的编辑（默认提供商变化需联动默认模型）。"""
         if isinstance(wire, tuple) and wire:
-            if wire[0] == PARAMS_WIRE:
-                self.apply_extra_params(str(wire[1]), str(wire[2]), value)
-                return
             if wire[0] == LLM_DEFAULT_KEY and wire[1:] == ("provider",):
                 super().set_value(wire, None if value in (None, "") else value)
                 # 默认提供商变了 → 默认模型的可选项跟着变，必须重绘

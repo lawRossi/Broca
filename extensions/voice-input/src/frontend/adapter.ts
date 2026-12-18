@@ -18,6 +18,8 @@ import { audioRecorder } from './audioRecorder.ts'
 export interface AsrClientPort {
   connect(onEvent: (event: AsrEvent) => void): Promise<void>
   sendAudioFrame(data: ArrayBuffer): void
+  /** 可选：收尾 flush（通知服务端吐出残余语音段）。老实现/假件可不提供。 */
+  finish?(timeoutMs?: number): Promise<void>
   disconnect(): void
 }
 
@@ -105,6 +107,12 @@ export function createWebAdapter(deps: WebAdapterDeps = {}): AsrAdapter {
     async stop(): Promise<void> {
       started = false
       recorder.stop()
+      // 非流式引擎：先让服务端 flush 残余语音段（尾部 final），再断开，避免丢最后一句。
+      try {
+        await client.finish?.()
+      } catch {
+        // finish 失败不影响释放链路
+      }
       client.disconnect()
     },
     onEvent(sink: (event: AsrAdapterEvent) => void): () => void {

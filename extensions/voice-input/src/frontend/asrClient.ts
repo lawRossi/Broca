@@ -11,17 +11,22 @@
  *    `ws_router` 的端点、VS Code 扩展宿主的硬编码路径**必须是同一个**。
  *
  * 协议（服务端 → 客户端）:
- *   { type: 'status',  state: 'loading' | 'ready' }
+ *   { type: 'status',  state: 'loading' | 'ready' | 'done' }
  *   { type: 'partial', text: '...' }
  *   { type: 'final',   text: '...' }
  *   { type: 'error',   message: '...' }
+ *
+ * 识别引擎是 SenseVoice（非流式）+ VAD：服务端按静音切段，每段产出一个 `final`，客户端把
+ * 文本拼接进输入框。`partial` 保留兼容（当前引擎不产生 partial）。
+ * `{ type:'status', state:'done' }` 是对上行 `{ type:'stop' }` 的应答 —— 收到后 `finish()`
+ * 立即结束等待（否则靠超时兜底）。
  */
 import { ASR_STREAM_PATH, authStorageKeys, legacyAuthStorageKeys } from '@broca/protocol'
 
 // ==================== 类型定义 ====================
 
 export type AsrEvent =
-  | { type: 'status'; state: 'loading' | 'ready' }
+  | { type: 'status'; state: 'loading' | 'ready' | 'done' }
   | { type: 'partial'; text: string }
   | { type: 'final'; text: string }
   | { type: 'error'; message: string }
@@ -102,6 +107,8 @@ export class AsrClient {
   private _shouldReconnect = false
   private _reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private _stableTimer: ReturnType<typeof setTimeout> | null = null
+  /** `finish()` 的结算回调（收到 `status: done` / 超时 / 断开时调用）。 */
+  private _finishSettle: (() => void) | null = null
 
   get isConnected(): boolean {
     return this._isConnected
@@ -139,8 +146,43 @@ export class AsrClient {
     }
   }
 
+  /**
+   * 收尾：通知服务端 flush VAD 里残余的语音段并等待其回 `done`（或超时）。
+   *
+   * 非流式引擎下，用户停止录音时若还没静音 350ms，最后一句会滞留在服务端 VAD 缓冲里；
+   * 先发 `{"type":"stop"}` 让服务端把尾段作为 `final` 吐出来，再断开，避免丢字。
+   * 连接未就绪 / 已断开时直接返回（不阻塞 stop）。
+   *
+   * @param timeoutMs 等待 `done` 的最长时间（默认 1500ms），超时兜底，绝不悬挂。
+   */
+  finish(timeoutMs = 1500): Promise<void> {
+    const ws = this.ws
+    if (!ws || ws.readyState !== WebSocket.OPEN || !this._isReady) {
+      return Promise.resolve()
+    }
+    return new Promise<void>((resolve) => {
+      let settled = false
+      const settle = (): void => {
+        if (settled) return
+        settled = true
+        if (this._finishSettle === settle) this._finishSettle = null
+        clearTimeout(timer)
+        resolve()
+      }
+      const timer = setTimeout(settle, timeoutMs)
+      this._finishSettle = settle
+      try {
+        ws.send(JSON.stringify({ type: 'stop' }))
+      } catch {
+        settle()
+      }
+    })
+  }
+
   /** 断开连接并清理所有状态 */
   disconnect(): void {
+    // 若 finish() 正在等 done，先结算，避免调用方悬挂。
+    this._finishSettle?.()
     this._shouldReconnect = false
 
     if (this._reconnectTimer) {
@@ -251,6 +293,10 @@ export class AsrClient {
   private _handleMessage(msg: AsrEvent): void {
     if (msg.type === 'status') {
       this._isReady = msg.state === 'ready'
+      if (msg.state === 'done') {
+        // 服务端已 flush 完并回 done → 结束 finish() 的等待。
+        this._finishSettle?.()
+      }
     }
     this._emit(msg)
   }

@@ -211,14 +211,25 @@ describe('自动保存：LLM 配置', () => {
     expect(expandedCount()).toBe(before)
   })
 
-  it('extra_body JSON 未写完时不保存', async () => {
+  it('extra_body 弹窗里未写完的 JSON 不会落盘（确定时报错，配置与保存都不动）', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })
     await expandProvider(wrapper, 'openai')
-    const extraBody = wrapper.find('[data-testid="llm-extra-body-fast"] textarea')
+    // 单元格只剩弹窗入口按钮（原来是内联 textarea），点开后在弹窗里编辑。
+    await wrapper.get('[data-testid="llm-extra-body-fast"]').trigger('click')
+    await nextTick()
+    const extraBody = wrapper.find('[data-testid="llm-extra-body-input"] textarea')
     if (!extraBody.exists()) throw new Error('extra_body textarea not found')
 
     await extraBody.setValue('{"thinking": ')
+    await wrapper.get('[data-testid="llm-extra-body-confirm"]').trigger('click')
+    await nextTick()
+
+    // 非法 JSON：弹窗不关（有 role=alert 报错）、配置不变、也不触发自动保存。
+    const alert = wrapper.find('[data-testid="llm-extra-body-dialog"] .broca-llm__error')
+    expect(alert.exists()).toBe(true)
+    expect(alert.text()).toContain('不是合法 JSON')
+    expect(wrapper.find('[data-testid="llm-dirty"]').exists()).toBe(false)
     await settle()
     expect(requestSave).not.toHaveBeenCalled()
   })

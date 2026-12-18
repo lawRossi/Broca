@@ -2536,6 +2536,14 @@ Button.settings-nav-item.is-current {
 
 /* ---- 扩展分区（Phase 3 / Task 3.3）：一行一个扩展 ---- */
 
+/* 行容器必须按内容撑高：``Vertical`` 默认是 ``1fr``，在 ``height:auto`` 的分区里
+   会被压成可视高度（region 只有一屏高），于是 ``#settings-panel`` 的 virtual_size
+   永远等于视口、max_scroll_y=0 —— 扩展一多就看不全也滚不动。显式 auto 后容器高度
+   等于所有行之和，滚动容器才会算出正确的可滚动范围。 */
+#extensions-rows {
+    height: auto;
+}
+
 .extension-row {
     height: auto;
     margin: 0 0 1 0;

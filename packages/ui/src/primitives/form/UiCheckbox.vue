@@ -95,6 +95,10 @@ function toggle() {
 @import '../../tokens/tokens.css';
 
 .ui-checkbox {
+  /* 视觉隐藏的原生 input 是 `position: absolute`：没有定位祖先时它的包含块是
+     初始包含块，会**逃出**最近的滚动容器（表格/横向滚动条）并被算进文档的
+     scrollable overflow —— 移动端 Safari 会因此把整页缩小到能放下它。 */
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--broca-space-2);
@@ -114,6 +118,9 @@ function toggle() {
   opacity: 0;
 }
 .ui-checkbox__box {
+  /* 同 UiRadio 的圆点：16px 是含边框的外尺寸，不能靠 Web-only 的全局 reset 兜底
+     （VS Code webview 不加载 web-base.css）。 */
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;

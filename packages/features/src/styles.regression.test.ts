@@ -463,3 +463,76 @@ describe('markdown 代码块横向滚动', () => {
     expect(stripComments(MESSAGE_LIST)).not.toMatch(/\.broca-message-list\s*\{[^}]*overflow-x:\s*hidden/)
   })
 })
+
+// ---------------------------------------------------------------------------
+// 8. LLM 模型表：表宽必须 ≥ 列轨总和（列溢出圆角边框回归）
+// ---------------------------------------------------------------------------
+/**
+ * 回归：设置页 LLM tab 展开提供商后，「多模态 / 操作」两列**悬在表格圆角边框外面**。
+ *
+ * 模型表是固定列轨的 grid（`.broca-llm__tr`），表格自身只写了 `min-width: 62rem`，
+ * 而列轨 + gap + 行内边距实际要 ~78.5rem —— 行内容于是溢出表格自己的边框（移动端
+ * 一眼可见）。修法是把列轨抽成 `--llm-table-tracks` 并由它算出 `min-width`。
+ * 下面锁住「两处同源」：改列宽只改变量，`min-width` 的 rem 常量必须跟着等于
+ * 列轨之和，gap/padding 的倍数必须等于 (列数 - 1) 道 gap + 2 个行内边距。
+ * 真实页面上的像素级验证见 smoke 用例 `mobile-llm-provider-expand-overflow`。
+ */
+const LLM_PANEL = source('src/components/settings/LLMConfigPanel.vue')
+const LLM_PANEL_CSS = stripComments(LLM_PANEL)
+
+/** 按顶层空白切分 CSS 值（`minmax(12rem, 1fr)` 内部的空格不算）。 */
+function splitCssTokens(value: string): string[] {
+  const tokens: string[] = []
+  let depth = 0
+  let current = ''
+  for (const char of value) {
+    if (char === '(') depth += 1
+    if (char === ')') depth -= 1
+    if (/\s/u.test(char) && depth === 0) {
+      if (current) tokens.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  if (current) tokens.push(current)
+  return tokens
+}
+
+describe('LLM 模型表的表宽与列轨同源', () => {
+  const tracksValue = /--llm-table-tracks:\s*([^;]+);/.exec(LLM_PANEL_CSS)?.[1]?.trim() ?? ''
+  const tokens = splitCssTokens(tracksValue)
+  // 每条列轨的最小宽度（rem）：固定列取自身，`minmax(12rem, 1fr)` 取 12rem。
+  const tracksRem = tokens.reduce((sum, token) => {
+    const match = /([\d.]+)rem/u.exec(token)
+    return sum + (match ? Number(match[1]) : 0)
+  }, 0)
+  const rowRule = /\.broca-llm__tr\s*\{([^}]*)\}/.exec(LLM_PANEL_CSS)?.[1] ?? ''
+  const tableRule = /\.broca-llm__table\s*\{([^}]*)\}/.exec(LLM_PANEL_CSS)?.[1] ?? ''
+
+  it('列轨由 --llm-table-tracks 单点定义，行只引用变量', () => {
+    expect(tokens.length, '列轨数量 = 8 列（别名/模型名/MaxTokens/上下文/extra_body/更多参数/多模态/操作）').toBe(8)
+    expect(rowRule).toMatch(/grid-template-columns:\s*var\(--llm-table-tracks\)/)
+    // 行里不能再写死一份列宽，否则两处会各自漂移。
+    expect(rowRule).not.toMatch(/grid-template-columns:\s*\d/)
+  })
+
+  it('min-width 的 rem 常量等于列轨之和（含 minmax 的最小值）', () => {
+    expect(tracksRem).toBeGreaterThan(0)
+    expect(tableRule).toContain(`calc(${tracksRem}rem + ${tokens.length + 1} * var(--broca-space-2) + 2px)`)
+  })
+
+  it('min-width 已不再是硬编码的 62rem（它小于列轨总和，就是这次缺陷的成因）', () => {
+    expect(tableRule).not.toMatch(/min-width:\s*62rem/)
+    // 列轨之和（74rem）才是表格的合理下限：任何小于它的 min-width 都会让行溢出边框。
+    const minWidth = /min-width:\s*calc\(([\d.]+)rem/u.exec(tableRule)?.[1]
+    expect(Number(minWidth)).toBeGreaterThanOrEqual(tracksRem)
+  })
+
+  it('9 = 7 道 gap + 2 个行内边距，与 .broca-llm__tr 的 padding / gap 一致', () => {
+    expect(rowRule).toMatch(/gap:\s*var\(--broca-space-2\)/)
+    expect(rowRule).toMatch(/padding:\s*var\(--broca-space-2\)/)
+    // 列数 - 1 = 7 道 gap，加左右各 1 个 padding = 9。
+    expect(tokens.length - 1 + 2).toBe(9)
+  })
+})

@@ -64,6 +64,8 @@ function onKeydown(event: KeyboardEvent): void {
   z-index: 1300;
 }
 .ui-confirm {
+  /* 同上：`width` 是外尺寸，padding + border 不能额外加出去（webview 里会宽 34px）。 */
+  box-sizing: border-box;
   width: min(420px, 90vw);
   padding: var(--broca-space-4);
   border: 1px solid var(--broca-color-border);

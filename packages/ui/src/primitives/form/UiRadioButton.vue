@@ -89,6 +89,8 @@ function activate() {
 @import '../../tokens/tokens.css';
 
 .ui-radio-button {
+  /* 见 UiCheckbox：原生 input 是 absolute，必须由根节点兜住包含块，否则逃出滚动容器。 */
+  position: relative;
   display: inline-flex;
   align-items: center;
   min-height: var(--broca-touch-min);

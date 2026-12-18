@@ -36,70 +36,75 @@ __all__ = [
 ]
 
 _DIALOG_CSS = """
-    ModalScreen {
+    /* 选择器必须以 `_Dialog`（本类名）开头：Textual 会把 DEFAULT_CSS 的作用域
+    前置到首选择器，若写 `ModalScreen` 会被拼成 `_Dialog ModalScreen ...`（ModalScreen
+    就是本类自身、不是其后代），整段规则全部失效。对齐 Web 的弹窗尺寸：定宽 + 最大
+    高度 90% + 内容超高时滚动，避免撑满整屏。 */
+    _Dialog {
         align: center middle;
     }
 
-    ModalScreen > .dialog {
+    _Dialog > .dialog {
         width: 76;
         height: auto;
         max-height: 90%;
+        overflow-y: auto;
         background: $surface;
         border: thick $primary;
         padding: 1 2;
     }
 
-    ModalScreen .dialog-title {
+    _Dialog .dialog-title {
         text-style: bold;
         padding: 0 0 1 0;
         text-align: center;
         width: 1fr;
     }
 
-    ModalScreen .dialog-field {
+    _Dialog .dialog-field {
         height: auto;
         margin: 0 0 1 0;
     }
 
-    ModalScreen .dialog-field Label {
+    _Dialog .dialog-field Label {
         width: 1fr;
         color: $text-muted;
     }
 
-    ModalScreen .dialog-input {
+    _Dialog .dialog-input {
         width: 1fr;
         height: 1;
         border: none;
         background: $surface-lighten-1;
     }
 
-    ModalScreen .dialog-select {
+    _Dialog .dialog-select {
         width: 1fr;
         height: 3;
     }
 
-    ModalScreen .dialog-text {
+    _Dialog .dialog-text {
         width: 1fr;
         border: solid $border;
     }
 
-    ModalScreen .dialog-error {
+    _Dialog .dialog-error {
         color: $error;
         height: auto;
     }
 
-    ModalScreen .dialog-hint {
+    _Dialog .dialog-hint {
         color: $text-muted;
         height: auto;
     }
 
-    ModalScreen .dialog-actions {
+    _Dialog .dialog-actions {
         height: auto;
         align: right middle;
         padding: 1 0 0 0;
     }
 
-    ModalScreen .dialog-actions Button {
+    _Dialog .dialog-actions Button {
         margin: 0 0 0 1;
     }
 """

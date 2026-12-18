@@ -268,6 +268,117 @@ describe('shared settings panels (C10)', () => {
     expect(models['fast-copy']).not.toBe(models.fast)
   })
 
+  it('extra_body 改为弹窗编辑：单元格显示状态，确定后写回配置', async () => {
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const source: LLMProviderConfig = {
+      base_url: 'https://api.openai.com/v1',
+      api_key: 'secret',
+      models: {
+        fast: {
+          model: 'gpt-4o-mini',
+          meta: { modality: { text: '' } },
+          extra_body: { thinking: { type: 'enabled' } },
+        },
+      },
+    }
+    const wrapper = mount(LLMConfigPanel, {
+      props: { modelValue: { openai: source, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } }, requestSave },
+    })
+    await expandProvider(wrapper, 'openai')
+
+    // 表格里不再有内联 textarea，只有弹窗入口（已配置态）。
+    const entry = wrapper.get('[data-testid="llm-extra-body-fast"]')
+    expect(entry.text()).toContain('已配置')
+    expect(wrapper.find('[data-testid="llm-extra-body-fast"] textarea').exists()).toBe(false)
+
+    await entry.trigger('click')
+    await nextTick()
+    const textarea = wrapper.get('[data-testid="llm-extra-body-input"] textarea')
+    // 弹窗预填当前配置（格式化后的 JSON）。
+    expect((textarea.element as HTMLTextAreaElement).value).toContain('"thinking"')
+
+    await textarea.setValue('{"thinking": {"type": "disabled"}}')
+    await wrapper.get('[data-testid="llm-extra-body-confirm"]').trigger('click')
+    await nextTick()
+
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    expect((saved.openai as LLMProviderConfig).models?.fast.extra_body).toEqual({
+      thinking: { type: 'disabled' },
+    })
+  })
+
+  it('extra_body 弹窗：清空后取消/确定的语义（清空 = 移除配置）', async () => {
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const source: LLMProviderConfig = {
+      base_url: 'https://api.openai.com/v1',
+      api_key: 'secret',
+      models: {
+        fast: { model: 'gpt-4o-mini', meta: { modality: { text: '' } }, extra_body: { thinking: {} } },
+      },
+    }
+    const wrapper = mount(LLMConfigPanel, {
+      props: { modelValue: { openai: source, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } }, requestSave },
+    })
+    await expandProvider(wrapper, 'openai')
+    await wrapper.get('[data-testid="llm-extra-body-fast"]').trigger('click')
+    await nextTick()
+    await wrapper.get('[data-testid="llm-extra-body-input"] textarea').setValue('')
+    await wrapper.get('[data-testid="llm-extra-body-confirm"]').trigger('click')
+    await nextTick()
+
+    expect(wrapper.get('[data-testid="llm-extra-body-fast"]').text()).toContain('未配置')
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    expect((saved.openai as LLMProviderConfig).models?.fast.extra_body).toBeUndefined()
+  })
+
+  it('更多参数改为弹窗编辑：新增 / 删除参数都写回配置', async () => {
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const source: LLMProviderConfig = {
+      base_url: 'https://api.openai.com/v1',
+      api_key: 'secret',
+      models: {
+        fast: { model: 'gpt-4o-mini', meta: { modality: { text: '' } }, temperature: 0.3 },
+      },
+    }
+    const wrapper = mount(LLMConfigPanel, {
+      props: { modelValue: { openai: source, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } }, requestSave },
+    })
+    await expandProvider(wrapper, 'openai')
+
+    // 单元格是入口按钮（带当前数量），不再有内联参数行。
+    const entry = wrapper.get('[data-testid="llm-params-fast"]')
+    expect(entry.text()).toContain('配置 (1)')
+    await entry.trigger('click')
+    await nextTick()
+    const dialog = wrapper.get('[data-testid="llm-extra-params-dialog"]')
+    // 已有参数（temperature）在弹窗里出现，键名可编辑。
+    expect(dialog.find('[data-testid="llm-param-key-temperature"]').exists()).toBe(true)
+
+    // 新增一个参数：初始值按 JSON 解析（0.9 是数字）。
+    await dialog.get('[data-testid="llm-param-key"] input').setValue('top_p')
+    await dialog.get('[data-testid="llm-param-value"] input').setValue('0.9')
+    await dialog.get('[data-testid="llm-param-confirm"]').trigger('click')
+    await nextTick()
+    expect(wrapper.get('[data-testid="llm-params-fast"]').text()).toContain('配置 (2)')
+
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    const models = (saved.openai as LLMProviderConfig).models!
+    expect(models.fast.temperature).toBe(0.3)
+    expect(models.fast.top_p).toBe(0.9)
+
+    // 删除参数：从弹窗里删掉 temperature。
+    await wrapper.get('[data-testid="llm-param-remove-temperature"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const after = requestSave.mock.calls[1]?.[0] as LLMWireConfig
+    const afterModels = (after.openai as LLMProviderConfig).models!
+    expect(afterModels.fast.temperature).toBeUndefined()
+    expect(afterModels.fast.top_p).toBe(0.9)
+  })
+
   it('renames a model alias, toggles modality and rejects an invalid permission value', async () => {
     const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
     const wrapper = mount(LLMConfigPanel, { props: { modelValue: llm, requestSave } })

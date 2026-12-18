@@ -34,6 +34,8 @@ class FakeASRService:
         self.sessions = 0
         self.finished = 0
         self.received_frames = 0
+        #: True 时 process_audio 返回一个已切断语音段（``final``），否则返回 partial。
+        self.emit_final = False
 
     async def ensure_loaded(self) -> None:
         self.loaded = True
@@ -47,11 +49,11 @@ class FakeASRService:
 
     def process_audio(self, stream: object, samples: list[float]) -> tuple[str, bool]:
         self.received_frames += 1
-        return ("你好", False)
+        return ("你好", self.emit_final)
 
     def finish_session(self, stream: object) -> str:
         self.finished += 1
-        return "你好"
+        return "尾句"
 
 
 @pytest.fixture
@@ -84,6 +86,34 @@ def test_ws_router_mounts_and_streams_status(voice_ext, fake_service):
     assert fake_service.loaded is True
     assert fake_service.sessions == 1
     assert fake_service.finished == 1
+
+
+def test_ws_router_sends_final_for_cut_segment(voice_ext, fake_service):
+    """VAD 切出语音段时服务端回 ``final``（非流式 SenseVoice 的产出）。"""
+    fake_service.emit_final = True
+    client = TestClient(_ws_app(voice_ext))
+
+    with client.websocket_connect(ASR_WS_PATH, headers=LOOPBACK_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "status", "state": "loading"}
+        assert ws.receive_json() == {"type": "status", "state": "ready"}
+
+        ws.send_bytes(b"\x00\x00" * 160)
+        assert ws.receive_json() == {"type": "final", "text": "你好"}
+
+
+def test_ws_router_stop_flushes_trailing_segment(voice_ext, fake_service):
+    """上行 ``{"type":"stop"}`` → flush VAD，尾段作为 ``final`` 下发并回 ``status:done``。"""
+    client = TestClient(_ws_app(voice_ext))
+
+    with client.websocket_connect(ASR_WS_PATH, headers=LOOPBACK_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "status", "state": "loading"}
+        assert ws.receive_json() == {"type": "status", "state": "ready"}
+
+        ws.send_json({"type": "stop"})
+        assert ws.receive_json() == {"type": "final", "text": "尾句"}
+        assert ws.receive_json() == {"type": "status", "state": "done"}
+
+    assert fake_service.finished >= 1
 
 
 def test_route_absent_without_extension():
@@ -131,12 +161,17 @@ def test_status_route_uses_manifest_prefix(voice_ext, config_dir):
     body = response.json()
     assert set(body) >= {
         "model_name",
-        "decoding_method",
-        "noise_gate_rms",
+        "language",
+        "use_itn",
+        "vad_min_silence_ms",
         "model_dir",
+        "model_present",
+        "vad_model",
+        "vad_present",
         "loaded",
         "config_path",
     }
+    assert body["vad_min_silence_ms"] == 350
     assert body["loaded"] is False
     assert body["config_path"].endswith(CONFIG_FILENAME)
 

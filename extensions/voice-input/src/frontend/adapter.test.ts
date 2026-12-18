@@ -17,6 +17,7 @@ function makeClient() {
       sink = onEvent
     }),
     sendAudioFrame: vi.fn(),
+    finish: vi.fn(async () => {}),
     disconnect: vi.fn(() => {
       sink = null
     }),
@@ -150,6 +151,21 @@ describe('createWebAdapter', () => {
     await adapter.stop()
 
     expect(recorder.stop).toHaveBeenCalledTimes(1)
+    // 非流式引擎：stop 先 flush（finish）再断开，避免丢尾部语音段。
+    expect(client.finish).toHaveBeenCalledTimes(1)
+    expect(client.disconnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('stop still disconnects when finish rejects', async () => {
+    const client = makeClient()
+    client.finish.mockRejectedValueOnce(new Error('boom'))
+    const recorder = makeRecorder()
+    const adapter = createWebAdapter({ client, recorder })
+    adapter.onEvent(() => {})
+    await adapter.start()
+
+    await adapter.stop()
+
     expect(client.disconnect).toHaveBeenCalledTimes(1)
   })
 

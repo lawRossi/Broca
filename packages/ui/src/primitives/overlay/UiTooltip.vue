@@ -119,6 +119,9 @@ onBeforeUnmount(() => {
 }
 /* fixed 定位：不受祖先 overflow/scroll 容器裁剪（如抽屉），长文本也能完整显示 */
 .ui-tooltip__bubble {
+  /* Web 端由 web-base.css 的全局 reset 兜底，webview 没有 —— 自己声明，
+     否则 webview 里气泡比 Web 端宽 2×space-2。 */
+  box-sizing: border-box;
   position: fixed;
   z-index: 1100;
   padding: var(--broca-space-1) var(--broca-space-2);

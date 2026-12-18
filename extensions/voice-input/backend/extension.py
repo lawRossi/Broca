@@ -1,9 +1,14 @@
-"""voice-input 扩展入口：ASR 状态端点 + 流式识别 WebSocket + 生命周期。
+"""voice-input 扩展入口：ASR 状态端点 + 识别 WebSocket + 生命周期。
+
+识别引擎固定为 **SenseVoiceSmall（非流式）** + **Silero VAD**：WS 仍按帧上行 16k s16le
+PCM，服务端用 VAD 做端点检测，静音 350ms 就切断当前语音段送 ASR，识别文本逐段 ``final``
+下发（前端拼接进输入框）。下行协议（``status`` / ``partial`` / ``final`` / ``error``）与旧
+流式实现**完全一致**，三端客户端无需改动。
 
 职责划分：
 
 - ``asr_config.py``   —— 唯一配置来源（``voice-input/configs.json``）
-- ``asr_service.py``  —— Sherpa-ONNX 流式识别（懒加载单例）
+- ``asr_service.py``  —— SenseVoice + VAD 识别（懒加载单例）
 - ``extension.py``    —— 路由、鉴权、生命周期（本文件）
 
 两条「路径不能改」的硬约束（``docs/extensions-development.md`` §6）：
@@ -67,10 +72,13 @@ async def status() -> dict[str, Any]:
     service = asr_service.ASRService.get_instance()
     return {
         "model_name": cfg.model_name,
-        "decoding_method": cfg.decoding_method,
-        "noise_gate_rms": cfg.noise_gate_rms,
+        "language": cfg.language,
+        "use_itn": cfg.use_itn,
+        "vad_min_silence_ms": cfg.vad_min_silence_ms,
         "model_dir": str(cfg.model_dir),
         "model_present": bool(cfg.model_path.is_dir()),
+        "vad_model": str(cfg.vad_model_path),
+        "vad_present": cfg.vad_model_path.is_file(),
         "loaded": service.is_loaded(),
         "config_path": asr_config.config_path(),
     }
@@ -102,10 +110,11 @@ async def startup() -> None:
             )
         cfg = asr_config.get_asr_config()
         logger.info(
-            "voice-input: model={} decoding={} noise_gate_rms={} model_dir={} config={}",
+            "voice-input: model={} language={} use_itn={} vad_min_silence_ms={} model_dir={} config={}",
             cfg.model_name,
-            cfg.decoding_method,
-            cfg.noise_gate_rms,
+            cfg.language,
+            cfg.use_itn,
+            cfg.vad_min_silence_ms,
             cfg.model_dir,
             asr_config.config_path(),
         )
@@ -175,9 +184,9 @@ def _pcm_to_float32(data: bytes) -> List[float]:
 
 @ws_router.websocket("/asr/stream")
 async def asr_stream_endpoint(ws: WebSocket) -> None:
-    """WebSocket endpoint for streaming ASR.
+    """WebSocket endpoint for SenseVoice (non-streaming) + VAD ASR.
 
-    Path: ``/api/asr/stream``（迁移前后完全一致）
+    Path: ``/api/asr/stream``（迁移前后完全一致；路径名保留 ``stream`` 是为了兼容三端硬编码）
     """
     # --- Auth -----------------------------------------------------------
     try:
@@ -202,7 +211,7 @@ async def asr_stream_endpoint(ws: WebSocket) -> None:
 
         await ws.send_json({"type": "status", "state": "ready"})
 
-        # --- Create per-connection stream --------------------------------
+        # --- Create per-connection session (independent VAD) -------------
         stream = asr.create_session()
 
         # --- Main receive loop -------------------------------------------
@@ -263,6 +272,14 @@ async def asr_stream_endpoint(ws: WebSocket) -> None:
                                 "message": f"Unsupported sample_rate {sr}. Only 16000 is supported.",
                             }
                         )
+                elif msg_type == "stop":
+                    # 用户点停止：先 flush VAD 里残余的语音段（否则「还没静音 350ms 就停止」
+                    # 的最后一句会丢），把尾段作为 final 下发，再回 done 让客户端收尾断开。
+                    final_text = asr.finish_session(stream)
+                    if final_text:
+                        await ws.send_json({"type": "final", "text": final_text})
+                    last_sent_text = ""
+                    await ws.send_json({"type": "status", "state": "done"})
                 # Other control types are silently ignored
 
     except WebSocketDisconnect:
