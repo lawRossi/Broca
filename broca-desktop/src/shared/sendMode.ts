@@ -44,6 +44,19 @@ export function planManualSend(buffer: string, channelAvailable: boolean): SendP
   return { toSend: buffer, nextBuffer: '' }
 }
 
+/** user_message 里携带的附件引用（对齐 web UploadedFileData → media ref 形状）。 */
+export interface UserMessageFileRef {
+  name: string
+  url?: string
+  path: string
+  size?: number
+  type?: string
+  storage_key?: string
+  local_path?: string
+  sha256?: string
+  upload_time?: string
+}
+
 /** user_message 下行/上行消息信封（对齐 realtime.ts sendUserMessage）。 */
 export interface UserMessagePayload {
   message_id: string
@@ -53,7 +66,7 @@ export interface UserMessagePayload {
   sender_id: string
   receiver_id: string
   subscription: string
-  data: { content: string }
+  data: { content: string; files?: UserMessageFileRef[] }
 }
 
 export function buildUserMessage(p: {
@@ -63,7 +76,10 @@ export function buildUserMessage(p: {
   receiverId: string
   subscription: string
   content: string
+  files?: UserMessageFileRef[]
 }): UserMessagePayload {
+  const data: { content: string; files?: UserMessageFileRef[] } = { content: p.content }
+  if (p.files && p.files.length) data.files = p.files
   return {
     message_id: p.messageId,
     message_type: 'user_message',
@@ -72,6 +88,6 @@ export function buildUserMessage(p: {
     sender_id: p.senderId,
     receiver_id: p.receiverId,
     subscription: p.subscription,
-    data: { content: p.content },
+    data,
   }
 }

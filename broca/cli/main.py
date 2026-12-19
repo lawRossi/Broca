@@ -329,13 +329,13 @@ def run_backend_only(host="127.0.0.1", port=9001, reload=False):
 # ======================================================================
 
 
-def get_desktop_voice_path():
+def get_desktop_path():
     """Get the desktop voice companion directory path.
 
     优先按源码树相对位置解析（仓库内 / editable 安装）；若 broca 是 pip 拷贝安装
     （位于 site-packages），回退读 ``~/.broca/install.json`` 里记录的 ``project_root``。
     """
-    candidate = Path(__file__).parent.parent.parent / "broca-desktop-voice"
+    candidate = Path(__file__).parent.parent.parent / "broca-desktop"
     if candidate.exists():
         return candidate
     try:
@@ -345,7 +345,7 @@ def get_desktop_voice_path():
         info = json.loads(install_json.read_text(encoding="utf-8"))
         project_root = info.get("project_root")
         if project_root:
-            from_install = Path(project_root) / "broca-desktop-voice"
+            from_install = Path(project_root) / "broca-desktop"
             if from_install.exists():
                 return from_install
     except Exception:
@@ -360,7 +360,7 @@ def cmd_voice(args):
     --dev：开发模式（改代码自动重建/热更新）；
     --no-build：跳过构建，直接用已有 out/ 启动。
     """
-    voice_path = get_desktop_voice_path()
+    voice_path = get_desktop_path()
     if not voice_path.exists():
         print(f"Error: desktop voice app not found at {voice_path}")
         sys.exit(1)

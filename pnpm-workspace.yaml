@@ -3,7 +3,7 @@ packages:
   - 'extensions/*'
   - 'broca-web/frontend'
   - 'broca-vscode'
-  - 'broca-desktop-voice'
+  - 'broca-desktop'
 
 allowBuilds:
   esbuild: true

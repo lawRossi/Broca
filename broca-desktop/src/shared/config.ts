@@ -3,7 +3,7 @@
  *
  * 该文件 **不引入任何 node/electron 模块**，以便渲染进程也能安全地引用类型与
  * 校验函数（文件读写见 `src/main/configFile.ts`）。所有配置读写最终都落到
- * `~/.broca/desktop-voice/config.json` 这一份（G6/F4）。
+ * `~/.broca/desktop/config.json` 这一份（G6/F4）。
  */
 
 export type SendMode = 'auto' | 'enter'

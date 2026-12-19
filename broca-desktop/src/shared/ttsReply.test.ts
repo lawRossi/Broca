@@ -141,4 +141,28 @@ describe('toSpeakable / hasSpeakable（清洗不可朗读内容）', () => {
     const out = toSpeakable('```bash\nls -la\n```')
     expect(hasSpeakable(out)).toBe(false)
   })
+
+  it('去掉 markdown 表格（含竖线的行）', () => {
+    const src = '下面是结果：\n| 列A | 列B |\n| --- | --- |\n| 1 | 2 |\n共两行。'
+    const out = toSpeakable(src)
+    expect(out).not.toContain('|')
+    expect(out).not.toContain('列A')
+    expect(out).toContain('下面是结果')
+    expect(out).toContain('共两行')
+  })
+
+  it('去掉未闭合的围栏代码块（流式截断）', () => {
+    const out = toSpeakable('先说明\n```ts\nconst a = 1')
+    expect(out).not.toContain('const a')
+    expect(out).toContain('先说明')
+  })
+
+  it('去掉 HTML 标签与分隔线/残留特殊符号', () => {
+    const out = toSpeakable('正文<br/>继续\n---\n结尾 #标签')
+    expect(out).not.toContain('<br')
+    expect(out).not.toContain('---')
+    expect(out).not.toContain('#')
+    expect(out).toContain('正文')
+    expect(out).toContain('结尾')
+  })
 })

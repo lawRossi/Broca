@@ -45,6 +45,11 @@ export interface VoiceApi {
   restGet(url: string): Promise<RestGetResult>
   /** 经主进程代理任意方法 REST 请求（POST / DELETE 等，body 为 JSON 可序列化值）。 */
   restRequest(method: string, url: string, body?: unknown): Promise<RestGetResult>
+  /**
+   * 经主进程代理 multipart 文件上传（POST /api/files/upload）。
+   * 渲染进程把 File 读成字节数组传过来，主进程拼 multipart 后 net.fetch（绕开渲染进程 CORS）。
+   */
+  restUpload(url: string, name: string, contentType: string, bytes: Uint8Array): Promise<RestGetResult>
   setIgnoreMouse(ignore: boolean): void
   /** 按屏幕像素增量移动窗口（悬浮球拖动）。 */
   moveWindowBy(dx: number, dy: number): void

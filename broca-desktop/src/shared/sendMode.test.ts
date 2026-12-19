@@ -58,4 +58,30 @@ describe('sendMode（发送模式与消息构造）', () => {
       data: { content: '你好' },
     })
   })
+
+  it('buildUserMessage includes files in data only when provided', () => {
+    const files = [
+      { name: 'a.png', path: '/tmp/a.png', local_path: '/tmp/a.png', size: 3, type: 'image/png', sha256: 'abc' },
+    ]
+    const withFiles = buildUserMessage({
+      messageId: 'm2',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      senderId: 'c',
+      receiverId: 'a',
+      subscription: 's',
+      content: '',
+      files,
+    })
+    expect(withFiles.data).toEqual({ content: '', files })
+    const emptyFiles = buildUserMessage({
+      messageId: 'm3',
+      timestamp: 't',
+      senderId: 'c',
+      receiverId: 'a',
+      subscription: 's',
+      content: 'hi',
+      files: [],
+    })
+    expect(emptyFiles.data).toEqual({ content: 'hi' })
+  })
 })

@@ -140,23 +140,36 @@ export function hasSpeakable(text: string): boolean {
 
 /**
  * 把回复正文清洗为适合朗读的文本：
- * - 去掉围栏代码块、图片、裸 URL（朗读无意义且常触发无音频错误）；
- * - 链接/行内代码保留可读文本、去掉 markdown 标记符号（#、*、_、`、>、列表符号等）。
+ * - 去掉围栏代码块（含未闭合的）、markdown 表格、图片、HTML 标签、裸 URL
+ *   （朗读无意义且常触发无音频错误）；
+ * - 链接/行内代码保留可读文本、去掉 markdown 标记符号（#、*、_、`、>、列表符号、
+ *   分隔线、竖线/井号等特殊符号）。
  * 清洗后若无可朗读字符，调用方应跳过合成。
  */
 export function toSpeakable(text: string): string {
   if (!text) return ''
   let t = text
-  t = t.replace(/```[\s\S]*?```/g, ' ') // 围栏代码块
+  // 围栏代码块（``` / ~~~）整块丢弃
+  t = t.replace(/```[\s\S]*?```/g, ' ')
   t = t.replace(/~~~[\s\S]*?~~~/g, ' ')
-  t = t.replace(/`([^`]*)`/g, '$1') // 行内代码保留其文本
+  // 未闭合的围栏代码块（流式/截断时）→ 从开始标记丢到结尾
+  t = t.replace(/```[\s\S]*$/g, ' ')
+  t = t.replace(/~~~[\s\S]*$/g, ' ')
+  // markdown 表格：含竖线的行（表头/分隔行/数据行）整行丢弃
+  t = t.replace(/^.*\|.*$/gm, ' ')
+  // 行内代码保留其文本
+  t = t.replace(/`([^`]*)`/g, '$1')
+  t = t.replace(/`/g, ' ') // 残留反引号
   t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, ' ') // 图片
   t = t.replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // 链接 → 文本
+  t = t.replace(/<[^>]+>/g, ' ') // HTML 标签
   t = t.replace(/https?:\/\/\S+/g, ' ') // 裸 URL
   t = t.replace(/^[ \t]*#{1,6}[ \t]*/gm, '') // 标题井号
   t = t.replace(/^[ \t]*[-*+][ \t]+/gm, '') // 列表符号
   t = t.replace(/^[ \t]*>[ \t]?/gm, '') // 引用
+  t = t.replace(/^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*$/gm, ' ') // 分隔线
   t = t.replace(/[*_~]+/g, ' ') // 强调/删除线
+  t = t.replace(/[|#]+/g, ' ') // 残留竖线/井号等特殊符号
   t = t.replace(/[ \t]+/g, ' ')
   return t.trim()
 }

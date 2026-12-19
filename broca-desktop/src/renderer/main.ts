@@ -9,15 +9,43 @@ import {
   type AgentRunState,
 } from '../shared/agentStatusMerge'
 import { abbreviateSessionId, hasMoreSessions, nextSessionSkip, pickDefaultAgent } from '../shared/selection'
+import { formatContextSize } from '../shared/contextSize'
 import {
+  completeFiles,
+  createSession,
   deleteSession,
   fetchAgents,
+  fetchCommands,
+  fetchLLMProviders,
+  fetchLLMModels,
   fetchSessions,
+  getHomeDirectory,
+  listFiles,
   restartRunner,
   stopRunner,
+  uploadFile,
   type AgentSummary,
+  type CommandInfo,
+  type FileListEntry,
+  type LlmModel,
+  type LlmProvider,
   type SessionSummary,
+  type UploadedFileData,
 } from './rest'
+import {
+  applyCompletion,
+  detectCompletionToken,
+  resolveOptions,
+  type CompletionOption,
+  type CompletionSource,
+  type CompletionToken,
+} from '../shared/completion'
+import {
+  buildCreateSessionParams,
+  emptyCreateSessionForm,
+  SESSION_CATEGORY_OPTIONS,
+  type CreateSessionFormState,
+} from '../shared/createSessionForm'
 import {
   canStartRunner,
   canStopRunner,
@@ -29,7 +57,11 @@ import { RealtimeConnection } from './socket'
 import { LocalVad } from './vad'
 import { asrWsUrlFromRest, transcribeSegment } from './asr'
 import { appendText, clearText } from '../shared/textBuffer'
-import { planAutoSend, planManualSend, shouldAutoSend } from '../shared/sendMode'
+import {
+  planAutoSend,
+  shouldAutoSend,
+  type UserMessageFileRef,
+} from '../shared/sendMode'
 import { canAbort } from '../shared/abort'
 import {
   belongsToSelection,
@@ -99,6 +131,35 @@ let renderedAskId: string | null = null
 // 悬浮球拖动状态（区分点击/拖动；拖动期间不切换指针穿透、抑制误触点击）
 let ballDragging = false
 let ballDragMoved = 0
+// 悬浮球 hover 上下文徽标：当前选中 agent 是否有可展示的上下文大小
+let ballContextAvailable = false
+// ---------- 创建会话（弹窗）状态 ----------
+let csForm: CreateSessionFormState = emptyCreateSessionForm()
+let createProviders: LlmProvider[] = []
+let createModels: LlmModel[] = []
+let createSubmitting = false
+// 工作目录选择器状态（浏览目录用）
+let wpCurrentPath = ''
+let wpParentPath: string | null = null
+// ---------- 输入框（手动打开 / 补全 / 附件）状态 ----------
+// 手动打开输入框：点击「📝」→ 弹出并聚焦 voice-bar（空文本时也保持可见）
+let composeOpen = false
+// 已上传文件（发送前暂存，跟随 user_message 一起发；含上传中/失败状态）
+interface AttachedFile {
+  id: number
+  name: string
+  status: 'uploading' | 'success' | 'error'
+  data?: UploadedFileData
+  error?: string
+}
+let attachedFiles: AttachedFile[] = []
+let nextAttachedFileId = 1
+// 补全下拉状态（仅末尾 token；异步解析用 seq 丢弃过期响应）
+let completionToken: CompletionToken | null = null
+let completionOptions: readonly CompletionOption[] = []
+let completionActiveIndex = -1
+let completionSeq = 0
+let commandsCache: CompletionOption[] | null = null
 const clientId: string =
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
@@ -188,6 +249,8 @@ const sessionListEl = () => $<HTMLUListElement>('#session-list')
 const agentListEl = () => $<HTMLUListElement>('#agent-list')
 const selectionPanelEl = () => $<HTMLElement>('#selection-panel')
 const configPopupEl = () => $<HTMLElement>('#config-popup')
+const createSessionPopupEl = () => $<HTMLElement>('#create-session-popup')
+const workspacePickerEl = () => $<HTMLElement>('#workspace-picker')
 
 function showBanner(text: string, kind: 'warn' | 'error' = 'warn'): void {
   const el = bannerEl()
@@ -235,11 +298,31 @@ function pushRms(rms: number): void {
 }
 
 // ---------- render ----------
+/** 刷新悬浮球 hover 上下文徽标文本（fixture：仅数字变化，显隐由 hover 控制）。 */
+function updateBallContext(): void {
+  const ctxEl = document.querySelector<HTMLElement>('#ball-context')
+  const numEl = document.querySelector<HTMLElement>('#ball-context .ctx-num')
+  if (!ctxEl || !numEl) return
+  const agent = selectedAgentId ? agents.find((a) => a.agent_id === selectedAgentId) : undefined
+  const text = formatContextSize(agent?.last_context_length)
+  ballContextAvailable = text !== ''
+  numEl.textContent = text
+  // 无数据 / 鼠标未 hover 时隐藏（hover 显隐由 setupPointerPassthrough 控制）
+  if (!ballContextAvailable) ctxEl.classList.remove('show')
+}
+
 function render(): void {
   const selectedStatus = selectedAgentId ? agentStates[selectedAgentId] : undefined
   const color = computeBallColor({ socketConnected, selectedAgentStatus: selectedStatus, isSpeaking })
-  ballEl().className = color
+  const ball = ballEl()
+  const ttsPlaying = tts.isSpeaking
+  ball.className = color
+  // TTS 播报中给悬浮球加声波效果（外扩同心圆波纹），并提示「点击停止播报」
+  ball.classList.toggle('tts-speaking', ttsPlaying)
+  document.querySelector<HTMLElement>('.tts-wave')?.classList.toggle('active', ttsPlaying)
+  ball.title = ttsPlaying ? '点击停止播报' : '拖动移动位置'
   if (!isSpeaking) setEnergy(0)
+  updateBallContext()
 
   const badgeState: AgentRunState = selectedAgentId ? (selectedStatus ?? 'disconnected') : 'disconnected'
   const badge = badgeEl()
@@ -271,21 +354,14 @@ function render(): void {
   renderControls()
 }
 
-/** 手动控制按钮（录音开关 / 停止播报）的外观同步。 */
+/** 手动控制按钮（录音开关）的外观同步。 */
 function renderControls(): void {
   const micBtn = document.querySelector<HTMLButtonElement>('#btn-mic')
   if (micBtn) {
     const running = localVad.isRunning
-    micBtn.textContent = running ? '🎤' : '🔇'
+    micBtn.textContent = running ? '🔇' : '🎤'
     micBtn.title = running ? '暂停录音（麦克风）' : '恢复录音（麦克风）'
     micBtn.classList.toggle('muted', !running)
-  }
-  const ttsBtn = document.querySelector<HTMLButtonElement>('#btn-tts-stop')
-  if (ttsBtn) {
-    const speaking = tts.isSpeaking
-    // 停止播报按钮仅在正在播报时展示（不播报时隐藏，避免占位/误触）
-    ttsBtn.classList.toggle('hidden', !speaking)
-    ttsBtn.disabled = !speaking
   }
 }
 
@@ -604,12 +680,6 @@ async function toggleMic(): Promise<void> {
   render()
 }
 
-/** 手动停止当前播报（TTS）。 */
-function handleStopTts(): void {
-  tts.stop()
-  render()
-}
-
 /** 回音保护：朗读中且回采无法被 AEC 消掉 → 静默 VAD（半双工退化，G5/F5）。 */
 function echoSuppress(): boolean {
   return shouldSuppressVad({
@@ -874,13 +944,14 @@ function canSendToAgent(): boolean {
   return Boolean(selectedAgentId && selectedSessionId && realtime.connected)
 }
 
-function trySend(content: string): boolean {
+function trySend(content: string, files?: UserMessageFileRef[]): boolean {
   if (!selectedAgentId || !selectedSessionId) return false
   return realtime.sendUserMessage({
     receiverId: selectedAgentId,
     subscription: selectedSessionId,
     content,
     senderId: clientId,
+    files,
     onAckError: (m) => showBanner(`发送失败：${m}`, 'error'),
   })
 }
@@ -904,16 +975,35 @@ function handleAutoSend(segmentText: string): void {
 
 function handleManualSend(): void {
   const available = canSendToAgent()
-  const plan = planManualSend(pendingText, available)
-  if (plan.toSend !== null) {
-    if (trySend(plan.toSend)) {
-      pendingText = plan.nextBuffer // 清空待发送文本
-      document.querySelector<HTMLTextAreaElement>('#voice-text')?.blur()
-    } else {
-      showBanner('发送失败，文本已暂存', 'warn')
-    }
-  } else if (!available && pendingText) {
-    showBanner('发送通道未连接，文本已暂存', 'warn')
+  const files = collectSendableFiles()
+  const hasText = pendingText.trim().length > 0
+  if (!hasText && files.length === 0) {
+    renderVoiceBar()
+    return
+  }
+  if (attachedFiles.some((f) => f.status === 'uploading')) {
+    showBanner('文件上传中，请稍候再发送', 'warn')
+    return
+  }
+  if (attachedFiles.some((f) => f.status === 'error')) {
+    showBanner('有文件上传失败，请移除后重试', 'warn')
+    return
+  }
+  if (!available) {
+    showBanner('发送通道未连接，内容已暂存', 'warn')
+    renderVoiceBar()
+    return
+  }
+  // 纯附件也可发送（对齐 web）；空文本时不带 content 负责走 files
+  const content = hasText ? pendingText : ''
+  if (trySend(content, files.length ? files : undefined)) {
+    pendingText = ''
+    attachedFiles = []
+    composeOpen = false
+    clearCompletion()
+    document.querySelector<HTMLTextAreaElement>('#voice-text')?.blur()
+  } else {
+    showBanner('发送失败，内容已暂存', 'warn')
   }
   renderVoiceBar()
 }
@@ -956,12 +1046,332 @@ function renderVoiceBar(): void {
   if (!bar || !textEl) return
   // 仅在内容不同步时写入，避免用户在编辑时被重置光标/输入
   if (textEl.value !== pendingText) textEl.value = pendingText
-  // 输入框聚焦时即便暂时清空也保持可见，避免正在编辑时被隐藏
+  // 输入框聚焦 / 手动打开 / 有待发送文本或附件时保持可见，避免正在编辑或已选内容被隐藏
   const focused = document.activeElement === textEl
-  const hidden = !pendingText && !focused
+  const hasFiles = attachedFiles.length > 0
+  const hidden = !pendingText && !focused && !composeOpen && !hasFiles
   bar.classList.toggle('hidden', hidden)
+  // 手动输入框（composeOpen）显示上传按钮、隐藏清除；ASR 文本预览（非 compose）隐藏上传、显示清除
+  document.querySelector<HTMLElement>('#voice-attach')?.classList.toggle('hidden', !composeOpen)
+  document.querySelector<HTMLElement>('#voice-clear')?.classList.toggle('hidden', composeOpen)
   // 先显示再量高（隐藏态 scrollHeight 为 0）
   if (!hidden) autoGrowVoiceText(textEl)
+  renderVoiceFiles()
+  renderCompletion()
+}
+
+// ---------- 输入框附件（上传 / 粘贴 / 选择）----------
+function collectSendableFiles(): UserMessageFileRef[] {
+  const out: UserMessageFileRef[] = []
+  for (const f of attachedFiles) {
+    if (f.status !== 'success' || !f.data) continue
+    const d = f.data
+    out.push({
+      name: d.name,
+      url: d.url,
+      path: d.path,
+      size: d.size,
+      type: d.type,
+      local_path: d.local_path,
+      sha256: d.sha256,
+      storage_key: d.storage_key,
+      upload_time: d.upload_time,
+    })
+  }
+  return out
+}
+
+async function uploadOneRecord(record: AttachedFile, file: File): Promise<void> {
+  try {
+    const data = await uploadFile(config.backend.restUrl, file)
+    record.data = data
+    record.status = 'success'
+  } catch (e) {
+    record.status = 'error'
+    record.error = (e as Error).message
+  }
+  renderVoiceBar()
+}
+
+async function addFilesAndUpload(files: File[]): Promise<void> {
+  if (files.length === 0) return
+  for (const file of files) {
+    const record: AttachedFile = {
+      id: nextAttachedFileId++,
+      name: file.name || `pasted-${Date.now()}`,
+      status: 'uploading',
+    }
+    attachedFiles.push(record)
+    void uploadOneRecord(record, file)
+  }
+  renderVoiceBar()
+}
+
+function renderVoiceFiles(): void {
+  const wrap = document.querySelector<HTMLElement>('#voice-files')
+  if (!wrap) return
+  if (attachedFiles.length === 0) {
+    wrap.classList.add('hidden')
+    wrap.innerHTML = ''
+    return
+  }
+  wrap.classList.remove('hidden')
+  wrap.innerHTML = ''
+  for (const f of attachedFiles) {
+    const chip = document.createElement('span')
+    chip.className = 'file-chip'
+    if (f.status === 'uploading') chip.classList.add('uploading')
+    if (f.status === 'error') chip.classList.add('error')
+    const name = document.createElement('span')
+    name.className = 'file-chip-name'
+    name.textContent = f.name
+    name.title = f.status === 'error' && f.error ? `${f.name}（${f.error}）` : f.name
+    chip.appendChild(name)
+    if (f.status === 'uploading') {
+      const st = document.createElement('span')
+      st.className = 'file-chip-state'
+      st.textContent = '上传中…'
+      chip.appendChild(st)
+    } else if (f.status === 'error') {
+      const st = document.createElement('span')
+      st.className = 'file-chip-state'
+      st.textContent = '失败'
+      chip.appendChild(st)
+    }
+    const rm = document.createElement('button')
+    rm.className = 'file-chip-remove'
+    rm.textContent = '×'
+    rm.title = '移除'
+    rm.addEventListener('click', (e) => {
+      e.stopPropagation()
+      attachedFiles = attachedFiles.filter((x) => x.id !== f.id)
+      renderVoiceBar()
+    })
+    chip.appendChild(rm)
+    wrap.appendChild(chip)
+  }
+}
+
+/** 粘贴文件/截图 → 自动上传（对齐 web ChatInput.onPaste）。纯文件剪贴板阻止默认插入。 */
+async function handleVoicePaste(e: ClipboardEvent): Promise<void> {
+  const items = e.clipboardData?.items
+  if (!items || !items.length) return
+  const files: File[] = []
+  let hasStringItem = false
+  for (const item of Array.from(items)) {
+    if (item.kind === 'file') {
+      const file = item.getAsFile()
+      if (!file) continue
+      // 截图粘贴时名字常为空或固定 image.png → 用 pasted-<ts>.<ext> 避免覆盖
+      if (!file.name || file.name === 'image.png') {
+        const ext = file.type.split('/')[1] || 'png'
+        files.push(new File([file], `pasted-${Date.now()}.${ext}`, { type: file.type }))
+      } else {
+        files.push(file)
+      }
+    } else if (item.kind === 'string') {
+      hasStringItem = true
+    }
+  }
+  if (files.length === 0) return
+  if (!hasStringItem) e.preventDefault()
+  composeOpen = true
+  await addFilesAndUpload(files)
+  renderVoiceBar()
+}
+
+// ---------- 输入框补全（/ 命令 · # 文件）----------
+function currentSessionWorkspace(): string {
+  if (!selectedSessionId) return ''
+  const s = sessions.find((x) => x.session_id === selectedSessionId)
+  return s?.workspace ?? ''
+}
+
+async function resolveFileCompletions(query: string): Promise<CompletionOption[]> {
+  try {
+    const list = await completeFiles(config.backend.restUrl, {
+      base: currentSessionWorkspace(),
+      prefix: query,
+    })
+    return list.map((f) => ({
+      id: f.path,
+      label: f.is_dir ? `${f.path}/` : f.path,
+      description: f.name,
+    }))
+  } catch {
+    return []
+  }
+}
+
+async function resolveCommandCompletions(query: string): Promise<CompletionOption[]> {
+  if (!commandsCache) {
+    try {
+      const cmds: CommandInfo[] = await fetchCommands(config.backend.restUrl)
+      commandsCache = cmds.map((c) => ({
+        id: c.name,
+        label: c.name,
+        description: c.short_description || c.description,
+      }))
+    } catch {
+      commandsCache = []
+    }
+  }
+  const needle = query.toLowerCase()
+  return commandsCache.filter((c) => !query || c.label.toLowerCase().includes(needle))
+}
+
+const completionSources: CompletionSource[] = [
+  { trigger: '#', resolve: (q) => resolveFileCompletions(q) },
+  { trigger: '/', resolve: (q) => resolveCommandCompletions(q) },
+]
+
+async function onVoiceInput(): Promise<void> {
+  const textEl = document.querySelector<HTMLTextAreaElement>('#voice-text')
+  if (!textEl) return
+  pendingText = textEl.value
+  autoGrowVoiceText(textEl)
+  const token = detectCompletionToken(textEl.value)
+  completionToken = token
+  if (!token) {
+    completionOptions = []
+    completionActiveIndex = -1
+    renderCompletion()
+    return
+  }
+  const seq = ++completionSeq
+  const opts = await resolveOptions(completionSources, token)
+  if (seq !== completionSeq) return // 过期响应（已切到别的 token）
+  completionOptions = opts
+  completionActiveIndex = opts.length > 0 ? 0 : -1
+  renderCompletion()
+}
+
+function renderCompletion(): void {
+  const list = document.querySelector<HTMLUListElement>('#voice-completion')
+  if (!list) return
+  if (!completionToken || completionOptions.length === 0) {
+    list.classList.add('hidden')
+    list.innerHTML = ''
+    return
+  }
+  list.classList.remove('hidden')
+  list.innerHTML = ''
+  const trigger = completionToken.trigger
+  completionOptions.forEach((opt, idx) => {
+    const li = document.createElement('li')
+    if (idx === completionActiveIndex) li.classList.add('active')
+    const prefix = document.createElement('span')
+    prefix.className = 'comp-prefix'
+    prefix.textContent = trigger
+    li.appendChild(prefix)
+    const name = document.createElement('span')
+    name.className = 'comp-name'
+    name.textContent = opt.label
+    li.appendChild(name)
+    if (opt.description) {
+      const desc = document.createElement('span')
+      desc.className = 'comp-desc'
+      desc.textContent = opt.description
+      li.appendChild(desc)
+    }
+    // mousedown 阻止默认以保持输入框焦点，再选中
+    li.addEventListener('mousedown', (e) => {
+      e.preventDefault()
+      void chooseCompletion(opt)
+    })
+    list.appendChild(li)
+  })
+}
+
+function moveCompletion(delta: number): void {
+  if (completionOptions.length === 0) return
+  const count = completionOptions.length
+  completionActiveIndex =
+    completionActiveIndex < 0
+      ? delta > 0
+        ? 0
+        : count - 1
+      : (completionActiveIndex + delta + count) % count
+  renderCompletion()
+}
+
+async function chooseCompletion(option: CompletionOption): Promise<void> {
+  const textEl = document.querySelector<HTMLTextAreaElement>('#voice-text')
+  if (!textEl || !completionToken) return
+  const token = completionToken
+  // 目录补全（label 以 / 结尾）：保留触发符与斜杠、不加空格 → 重新解析下一级目录
+  if (option.label.endsWith('/')) {
+    const next = `${textEl.value.slice(0, token.start)}${token.trigger}${option.label}`
+    textEl.value = next
+    pendingText = next
+    autoGrowVoiceText(textEl)
+    const found = detectCompletionToken(next)
+    completionToken = found
+    if (!found) {
+      completionOptions = []
+      completionActiveIndex = -1
+      renderCompletion()
+      return
+    }
+    const seq = ++completionSeq
+    const opts = await resolveOptions(completionSources, found)
+    if (seq !== completionSeq) return
+    completionOptions = opts
+    completionActiveIndex = opts.length > 0 ? 0 : -1
+    renderCompletion()
+    return
+  }
+  const next = applyCompletion(textEl.value, token, option)
+  textEl.value = next
+  pendingText = next
+  autoGrowVoiceText(textEl)
+  completionToken = null
+  completionOptions = []
+  completionActiveIndex = -1
+  completionSeq++ // 丢弃在途解析
+  renderCompletion()
+  textEl.focus()
+  const len = next.length
+  textEl.setSelectionRange(len, len)
+}
+
+function clearCompletion(): void {
+  completionToken = null
+  completionOptions = []
+  completionActiveIndex = -1
+  completionSeq++
+  renderCompletion()
+}
+
+/** 切换「手动输入框」：点击发送图标弹出并聚焦 voice-bar（空文本也保持可见）。 */
+function toggleCompose(): void {
+  composeOpen = !composeOpen
+  if (composeOpen) {
+    renderVoiceBar()
+    document.querySelector<HTMLTextAreaElement>('#voice-text')?.focus()
+  } else {
+    clearCompletion()
+    document.querySelector<HTMLTextAreaElement>('#voice-text')?.blur()
+    renderVoiceBar()
+  }
+}
+
+/** 输入框/ASR 文本预览是否当前可见。 */
+function isVoiceBarVisible(): boolean {
+  const bar = document.querySelector<HTMLElement>('#voice-bar')
+  return !!bar && !bar.classList.contains('hidden')
+}
+
+/** 输入框失焦 / 点击外部时隐藏（有待发送文本或附件时保持可见，避免丢失草稿）。 */
+function dismissCompose(): void {
+  if (!composeOpen) return
+  composeOpen = false
+  // 主动移除焦点：点击悬浮球时 pointerdown 的 preventDefault 会阻止默认失焦，
+  // 若不主动 blur，renderVoiceBar 仍会因 focused===true 而保持可见。
+  const textEl = document.querySelector<HTMLTextAreaElement>('#voice-text')
+  if (textEl && document.activeElement === textEl) textEl.blur()
+  clearCompletion()
+  renderVoiceBar()
 }
 
 // ---------- 实时消息（复用状态展示区徽标，只展示最新一个，覆盖式；Task 3.1）----------
@@ -1254,18 +1664,285 @@ function openConfigPopup(): void {
   $('#config-errors').classList.add('hidden')
   configPopupEl().classList.remove('hidden')
   selectionPanelEl().classList.add('hidden')
+  createSessionPopupEl().classList.add('hidden')
+  closeWorkspacePicker()
   resetAgentMenu()
 }
 function closeConfigPopup(): void {
   configPopupEl().classList.add('hidden')
 }
 
+// ---------- 创建会话弹窗 ----------
+/** 渲染会话类型卡片式单选，并把选中态同步到 UI。 */
+function renderCategoryOptions(): void {
+  const wrap = document.querySelector<HTMLElement>('#cs-category')
+  if (!wrap) return
+  wrap.innerHTML = ''
+  for (const opt of SESSION_CATEGORY_OPTIONS) {
+    const label = document.createElement('label')
+    label.className = 'category-option'
+    const radio = document.createElement('input')
+    radio.type = 'radio'
+    radio.name = 'cs-category'
+    radio.value = opt.value
+    radio.checked = csForm.category === opt.value
+    radio.addEventListener('change', () => {
+      if (radio.checked) csForm.category = opt.value
+      syncCategoryCards()
+    })
+    label.appendChild(radio)
+    const text = document.createElement('span')
+    text.className = 'cat-text'
+    const title = document.createElement('span')
+    title.className = 'cat-title'
+    title.textContent = opt.label
+    const hint = document.createElement('span')
+    hint.className = 'cat-hint'
+    hint.textContent = opt.hint
+    text.appendChild(title)
+    text.appendChild(hint)
+    label.appendChild(text)
+    wrap.appendChild(label)
+  }
+  syncCategoryCards()
+}
+
+function syncCategoryCards(): void {
+  document.querySelectorAll<HTMLElement>('#cs-category .category-option').forEach((el) => {
+    const input = el.querySelector<HTMLInputElement>('input[type="radio"]')
+    el.classList.toggle('checked', Boolean(input?.checked))
+  })
+}
+
+function populateProviderSelect(): void {
+  const sel = document.querySelector<HTMLSelectElement>('#cs-provider')
+  if (!sel) return
+  sel.innerHTML = ''
+  const def = document.createElement('option')
+  def.value = ''
+  def.textContent = '默认（不指定）'
+  sel.appendChild(def)
+  for (const p of createProviders) {
+    const o = document.createElement('option')
+    o.value = p.id
+    o.textContent = p.name || p.id
+    sel.appendChild(o)
+  }
+  sel.value = csForm.provider
+}
+
+function populateModelSelect(): void {
+  const sel = document.querySelector<HTMLSelectElement>('#cs-model')
+  if (!sel) return
+  sel.innerHTML = ''
+  const def = document.createElement('option')
+  def.value = ''
+  def.textContent = csForm.provider ? '提供商默认模型' : '请先选择提供商'
+  sel.appendChild(def)
+  for (const m of createModels) {
+    const o = document.createElement('option')
+    o.value = m.id
+    o.textContent = m.name || m.id
+    sel.appendChild(o)
+  }
+  sel.disabled = !csForm.provider
+  sel.value = csForm.model
+}
+
+async function loadCreateProviders(): Promise<void> {
+  try {
+    createProviders = await fetchLLMProviders(config.backend.restUrl)
+  } catch {
+    createProviders = []
+  }
+  populateProviderSelect()
+}
+
+async function loadCreateModels(provider: string): Promise<void> {
+  if (!provider) {
+    createModels = []
+    if (csForm.provider === '') populateModelSelect()
+    return
+  }
+  let models: LlmModel[] = []
+  try {
+    models = await fetchLLMModels(config.backend.restUrl, provider)
+  } catch {
+    models = []
+  }
+  // 慢响应 / 已切到别的提供商 → 丢弃，避免覆盖新列表
+  if (csForm.provider !== provider) return
+  createModels = models
+  // 只有一个可选模型时直接回填（对齐 web 版行为）
+  if (models.length === 1) csForm.model = models[0].id
+  populateModelSelect()
+}
+
+function onProviderChange(): void {
+  const sel = document.querySelector<HTMLSelectElement>('#cs-provider')
+  csForm.provider = sel?.value ?? ''
+  csForm.model = ''
+  createModels = []
+  populateModelSelect()
+  void loadCreateModels(csForm.provider)
+}
+
+function setCreateSubmitting(busy: boolean): void {
+  createSubmitting = busy
+  const btn = document.querySelector<HTMLButtonElement>('#cs-submit')
+  if (btn) {
+    btn.disabled = busy
+    btn.textContent = busy ? '正在启动进程...' : '创建'
+  }
+}
+
+function resetCreateSessionForm(): void {
+  csForm = emptyCreateSessionForm()
+  createProviders = []
+  createModels = []
+  const desc = document.querySelector<HTMLInputElement>('#cs-description')
+  if (desc) desc.value = ''
+  const ws = document.querySelector<HTMLInputElement>('#cs-workspace')
+  if (ws) ws.value = ''
+  renderCategoryOptions()
+  populateProviderSelect()
+  populateModelSelect()
+  const errEl = document.querySelector<HTMLElement>('#cs-errors')
+  if (errEl) {
+    errEl.classList.add('hidden')
+    errEl.textContent = ''
+  }
+  setCreateSubmitting(false)
+}
+
+function openCreateSessionPopup(): void {
+  resetCreateSessionForm()
+  selectionPanelEl().classList.add('hidden')
+  configPopupEl().classList.add('hidden')
+  resetAgentMenu()
+  createSessionPopupEl().classList.remove('hidden')
+  void loadCreateProviders()
+}
+
+function closeCreateSessionPopup(): void {
+  createSessionPopupEl().classList.add('hidden')
+  closeWorkspacePicker()
+}
+
+async function handleCreateSessionSubmit(): Promise<void> {
+  if (createSubmitting) return
+  const errEl = document.querySelector<HTMLElement>('#cs-errors')
+  if (errEl) {
+    errEl.classList.add('hidden')
+    errEl.textContent = ''
+  }
+  // 从 DOM 读取最新输入（用户可能在弹窗里编辑过描述/工作目录）
+  csForm.description = document.querySelector<HTMLInputElement>('#cs-description')?.value ?? ''
+  csForm.workspace = document.querySelector<HTMLInputElement>('#cs-workspace')?.value ?? ''
+  const params = buildCreateSessionParams(csForm)
+  setCreateSubmitting(true)
+  try {
+    const created = await createSession(config.backend.restUrl, params)
+    setCreateSubmitting(false)
+    closeCreateSessionPopup()
+    await loadSessions()
+    // 普通会话创建成功后直接选中进入；Agent 编排会话停留在列表
+    const id = created?.session_id
+    if (typeof id === 'string' && id && (params.category ?? 'normal') === 'normal') {
+      selectionPanelEl().classList.add('hidden')
+      await selectSession(id)
+    }
+    // Runner 启动是异步的，稍后再刷一次拿稳态
+    setTimeout(() => void loadSessions(), 1500)
+  } catch (e) {
+    setCreateSubmitting(false)
+    if (errEl) {
+      errEl.textContent = (e as Error).message
+      errEl.classList.remove('hidden')
+    }
+  }
+}
+
+// ---------- 工作目录选择器 ----------
+function closeWorkspacePicker(): void {
+  workspacePickerEl().classList.add('hidden')
+}
+
+async function openWorkspacePicker(): Promise<void> {
+  const wsVal = document.querySelector<HTMLInputElement>('#cs-workspace')?.value?.trim() ?? ''
+  let start = wsVal
+  if (!start) {
+    try {
+      start = await getHomeDirectory(config.backend.restUrl)
+    } catch {
+      start = ''
+    }
+  }
+  workspacePickerEl().classList.remove('hidden')
+  await loadWorkspaceDirs(start)
+}
+
+async function loadWorkspaceDirs(path: string): Promise<void> {
+  const errEl = document.querySelector<HTMLElement>('#wp-error')
+  if (errEl) {
+    errEl.classList.add('hidden')
+    errEl.textContent = ''
+  }
+  try {
+    const res = await listFiles(config.backend.restUrl, path || undefined)
+    wpCurrentPath = res.current_path
+    wpParentPath = res.parent_path
+    const cur = document.querySelector<HTMLElement>('#wp-current')
+    if (cur) cur.textContent = res.current_path || '(未知路径)'
+    const up = document.querySelector<HTMLButtonElement>('#wp-up')
+    if (up) up.disabled = !res.parent_path
+    renderWorkspacePicker(res.files)
+  } catch (e) {
+    if (errEl) {
+      errEl.textContent = (e as Error).message
+      errEl.classList.remove('hidden')
+    }
+  }
+}
+
+function renderWorkspacePicker(files: FileListEntry[]): void {
+  const list = document.querySelector<HTMLUListElement>('#wp-list')
+  if (!list) return
+  list.innerHTML = ''
+  const dirs = files.filter((f) => f.is_dir)
+  if (dirs.length === 0) {
+    const li = document.createElement('li')
+    li.textContent = '（无子目录）'
+    li.style.cursor = 'default'
+    li.style.opacity = '0.6'
+    list.appendChild(li)
+    return
+  }
+  for (const d of dirs) {
+    const li = document.createElement('li')
+    const icon = document.createElement('span')
+    icon.className = 'wp-icon'
+    icon.textContent = '📁'
+    li.appendChild(icon)
+    const name = document.createElement('span')
+    name.textContent = d.name
+    name.title = d.path
+    li.appendChild(name)
+    li.addEventListener('click', () => void loadWorkspaceDirs(d.path))
+    list.appendChild(li)
+  }
+}
+
 // ---------- pointer passthrough ----------
 function setupPointerPassthrough(): void {
   const sideEl = document.querySelector<HTMLElement>('#side')
   const rowEl = document.querySelector<HTMLElement>('#ball-row')
+  const ctxEl = document.querySelector<HTMLElement>('#ball-context')
   const setHover = (on: boolean): void => {
     sideEl?.classList.toggle('hover', on)
+  }
+  const setContextHover = (on: boolean): void => {
+    ctxEl?.classList.toggle('show', on && ballContextAvailable)
   }
   window.addEventListener('mousemove', (e) => {
     if (ballDragging) return // 拖动中保持可交互、不切穿透/不抖动
@@ -1278,11 +1955,18 @@ function setupPointerPassthrough(): void {
       r && e.clientX >= r.left && e.clientX <= r.right && e.clientY >= r.top && e.clientY <= r.bottom
     )
     setHover(inRow)
+    // 鼠标 hover 到悬浮球本体 → 展示目标 agent 上下文大小（数字模糊处理）
+    const br = ballEl().getBoundingClientRect()
+    const inBall = Boolean(
+      br && e.clientX >= br.left && e.clientX <= br.right && e.clientY >= br.top && e.clientY <= br.bottom
+    )
+    setContextHover(inBall)
   })
   window.addEventListener('mouseleave', () => {
     if (ballDragging) return
     window.voiceApi.setIgnoreMouse(true)
     setHover(false)
+    setContextHover(false)
   })
 }
 
@@ -1336,12 +2020,21 @@ function setupBallDrag(): void {
 // ---------- wiring ----------
 function wireEvents(): void {
   ballEl().addEventListener('click', () => {
-    // 拖动结束后的 click 不当作点击（避免拖动后误触打开选择面板）
+    // 拖动结束后的 click 不当作点击（避免拖动后误触）
     if (ballDragMoved > 4) {
       ballDragMoved = 0
       return
     }
-    toggleSelectionPanel()
+    // TTS 播报中：点击悬浮球停止播报
+    if (tts.isSpeaking) {
+      tts.stop()
+      return
+    }
+    // 输入框/ASR 文本预览可见：点击悬浮球收起它（等价于点击外部）
+    if (isVoiceBarVisible()) {
+      dismissCompose()
+    }
+    // 会话管理页只由「☰」按钮（#btn-select）打开，悬浮球点击不打开
   })
   $('#btn-select').addEventListener('click', () => toggleSelectionPanel())
   $('#sel-close').addEventListener('click', () => {
@@ -1351,10 +2044,60 @@ function wireEvents(): void {
   $('#btn-config').addEventListener('click', () => openConfigPopup())
   $('#btn-abort').addEventListener('click', () => handleAbort())
   $('#btn-mic').addEventListener('click', () => void toggleMic())
-  $('#btn-tts-stop').addEventListener('click', () => handleStopTts())
+  $('#btn-input').addEventListener('click', () => toggleCompose())
+  // ASR 文本预览的「清除」按钮：清空待发送文本（手动输入框里该按钮隐藏）
   $('#voice-clear').addEventListener('click', () => {
     pendingText = clearText()
+    clearCompletion()
     renderVoiceBar()
+  })
+  // 附件上传：点击 📎 打开文件选择器；选中后自动上传
+  $('#voice-attach').addEventListener('click', () => {
+    composeOpen = true
+    renderVoiceBar()
+    document.querySelector<HTMLInputElement>('#voice-file-input')?.click()
+  })
+  const voiceFileInput = document.querySelector<HTMLInputElement>('#voice-file-input')
+  voiceFileInput?.addEventListener('change', () => {
+    const files = Array.from(voiceFileInput.files ?? [])
+    voiceFileInput.value = ''
+    if (files.length) {
+      composeOpen = true
+      void addFilesAndUpload(files)
+    }
+  })
+  // 拖拽文件到输入框 → 自动上传
+  const voiceBarEl = document.querySelector<HTMLElement>('#voice-bar')
+  // 输入框失去焦点（点击输入框之外 / 键盘 Tab 移出）→ 自动隐藏；
+  // 焦点移到输入框内部（附件/补全项）或「发送」切换按钮时不隐藏，保证这些操作仍可用。
+  voiceBarEl?.addEventListener('focusout', (e) => {
+    const next = (e as FocusEvent).relatedTarget as Node | null
+    const toggleBtn = document.querySelector('#btn-input')
+    if (next && (voiceBarEl.contains(next) || next === toggleBtn)) return
+    dismissCompose()
+  })
+  // 点击输入框外部 → 自动隐藏（window 级：悬浮球 pointerdown 的 preventDefault 会阻止 DOM 失焦，
+  // 且点击穿透到桌面时 DOM 不会触发 focusout，因此需在 window 层监听 mousedown 兜底）。
+  window.addEventListener('mousedown', (e) => {
+    if (!composeOpen) return
+    const target = e.target as Node | null
+    const toggleBtn = document.querySelector('#btn-input')
+    if (target && (voiceBarEl?.contains(target) || target === toggleBtn)) return
+    // 点击悬浮球由球的 click 处理器统一处理（收起输入框 / 停止播报），此处不重复收起，
+    // 否则会在 click 之前就把输入框隐藏掉，导致球的 click 误判为「打开会话选择」。
+    if (target && (target as Element).closest?.('#ball')) return
+    dismissCompose()
+  })
+  // 整个窗口失焦（切到其他应用 / 点击穿透到桌面）→ 自动隐藏。
+  window.addEventListener('blur', () => dismissCompose())
+  voiceBarEl?.addEventListener('dragover', (e) => e.preventDefault())
+  voiceBarEl?.addEventListener('drop', (e) => {
+    e.preventDefault()
+    const files = Array.from((e as DragEvent).dataTransfer?.files ?? [])
+    if (files.length) {
+      composeOpen = true
+      void addFilesAndUpload(files)
+    }
   })
   // ask_user 弹窗：点「回答」或按 Enter 提交当前输入框文本
   const askInput = document.querySelector<HTMLInputElement>('#ask-input')
@@ -1365,17 +2108,50 @@ function wireEvents(): void {
       answerAsk(askInput.value)
     }
   })
-  // 非自动发送模式：识别文本可在文本框内编辑，编辑结果实时同步回缓冲区
+  // 输入框：编辑同步 + 补全解析 + 粘贴上传
   const voiceText = document.querySelector<HTMLTextAreaElement>('#voice-text')
-  voiceText?.addEventListener('input', () => {
-    pendingText = voiceText.value
-    autoGrowVoiceText(voiceText)
-  })
+  voiceText?.addEventListener('input', () => void onVoiceInput())
+  voiceText?.addEventListener('paste', (e) => void handleVoicePaste(e))
   voiceText?.addEventListener('keydown', (e) => {
+    // 补全列表优先接键（上/下选择、Tab/Enter 采用、Esc 关闭）
+    if (completionOptions.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        moveCompletion(1)
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        moveCompletion(-1)
+        return
+      }
+      if (e.key === 'Tab') {
+        e.preventDefault()
+        if (completionActiveIndex >= 0) void chooseCompletion(completionOptions[completionActiveIndex])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        clearCompletion()
+        return
+      }
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault()
+        if (completionActiveIndex >= 0) void chooseCompletion(completionOptions[completionActiveIndex])
+        return
+      }
+    }
     // Enter 发送；Shift+Enter 换行（编辑多行）
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       handleManualSend()
+      return
+    }
+    if (e.key === 'Escape' && composeOpen) {
+      e.preventDefault()
+      composeOpen = false
+      voiceText.blur()
+      renderVoiceBar()
     }
   })
   $('#cfg-close').addEventListener('click', () => closeConfigPopup())
@@ -1396,6 +2172,24 @@ function wireEvents(): void {
     void loadSessions()
   })
 
+  // 创建会话弹窗
+  $('#session-create-open').addEventListener('click', () => openCreateSessionPopup())
+  $('#cs-close').addEventListener('click', () => closeCreateSessionPopup())
+  $('#cs-cancel').addEventListener('click', () => closeCreateSessionPopup())
+  $('#cs-submit').addEventListener('click', () => void handleCreateSessionSubmit())
+  $('#cs-provider').addEventListener('change', () => onProviderChange())
+  $('#cs-browse').addEventListener('click', () => void openWorkspacePicker())
+  // 工作目录选择器
+  $('#wp-close').addEventListener('click', () => closeWorkspacePicker())
+  $('#wp-up').addEventListener('click', () => {
+    if (wpParentPath) void loadWorkspaceDirs(wpParentPath)
+  })
+  $('#wp-choose').addEventListener('click', () => {
+    const ws = document.querySelector<HTMLInputElement>('#cs-workspace')
+    if (ws && wpCurrentPath) ws.value = wpCurrentPath
+    closeWorkspacePicker()
+  })
+
   // 手动发送：按 Enter 发送整段待发送文本（enter 模式；G3）
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter') return
@@ -1409,6 +2203,8 @@ function wireEvents(): void {
 function toggleSelectionPanel(): void {
   selectionPanelEl().classList.toggle('hidden')
   configPopupEl().classList.add('hidden')
+  createSessionPopupEl().classList.add('hidden')
+  closeWorkspacePicker()
   const open = !selectionPanelEl().classList.contains('hidden')
   resetAgentMenu() // 切换面板时收起 agent 联动菜单，点击 session 后再展开
   render()
@@ -1470,6 +2266,9 @@ async function init(): Promise<void> {
     await selectSession(config.selection.sessionId)
   }
   render()
+
+  // 预加载会话列表：`#` 文件补全需要当前会话的 workspace（rest 列表里带出）
+  void loadSessions()
 
   // 开始本地 VAD 聆听（Task 2.1）
   await startVad()

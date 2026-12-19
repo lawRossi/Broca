@@ -6,7 +6,7 @@
  * - 收到 turn_start / turn_end 通知上游更新四态（G2/F7）。
  */
 import { io, type Socket } from 'socket.io-client'
-import { buildUserMessage } from '../shared/sendMode'
+import { buildUserMessage, type UserMessageFileRef } from '../shared/sendMode'
 import { buildAbortCommand } from '../shared/abort'
 import { buildPermissionResponseMessage, buildUserAnswerMessage } from '../shared/interaction'
 
@@ -99,6 +99,7 @@ export class RealtimeConnection {
     subscription: string
     content: string
     senderId: string
+    files?: UserMessageFileRef[]
     onAckError?: (message: string) => void
   }): boolean {
     if (!this.socket?.connected) return false
@@ -109,6 +110,7 @@ export class RealtimeConnection {
       receiverId: params.receiverId,
       subscription: params.subscription,
       content: params.content,
+      files: params.files,
     })
     this.socket.emit('message', payload, (ack?: { error?: string }) => {
       if (ack?.error) params.onAckError?.(ack.error)

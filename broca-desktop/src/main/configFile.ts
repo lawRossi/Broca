@@ -1,5 +1,5 @@
 /**
- * `~/.broca/desktop-voice/config.json` 的读写（唯一来源，G6/F4）。
+ * `~/.broca/desktop/config.json` 的读写（唯一来源，G6/F4）。
  * 只负责文件 IO + 调用 shared/config 的纯解析/校验逻辑。
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { getDefaultConfig, resolveConfig, validateConfigStrict, type VoiceConfig } from '../shared/config'
 
 export function configFilePath(home: string = homedir()): string {
-  return join(home, '.broca', 'desktop-voice', 'config.json')
+  return join(home, '.broca', 'desktop', 'config.json')
 }
 
 export interface LoadResult {

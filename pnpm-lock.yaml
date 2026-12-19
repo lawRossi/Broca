@@ -51,7 +51,7 @@ importers:
         specifier: ^10.4.1
         version: 10.4.2(eslint@9.39.5(jiti@1.21.7))
 
-  broca-desktop-voice:
+  broca-desktop:
     dependencies:
       '@andresaya/edge-tts':
         specifier: ^1.9.2

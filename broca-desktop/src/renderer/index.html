@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Broca 桌面语音</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="ball-row">
+        <div id="ball" data-hit title="拖动移动位置">
+          <div class="orb">
+            <span class="blob blob1"></span>
+            <span class="blob blob2"></span>
+            <span class="blob blob3"></span>
+            <span class="orb-gloss"></span>
+          </div>
+          <div id="ball-context" class="ball-context" aria-hidden="true">
+            <span class="ctx-num"></span>
+          </div>
+        </div>
+        <span class="tts-wave" aria-hidden="true"></span>
+        <div id="side">
+          <div id="badge" data-hit title="agent 运行状态（运行中时显示最新活动：思考中 / 工具调用）">
+            <button id="btn-abort" data-hit title="打断当前执行" class="hidden">■</button>
+            <span id="badge-text">未连接</span>
+          </div>
+          <div class="btn-row">
+            <button id="btn-mic" data-hit title="暂停录音（麦克风）">🔇</button>
+            <button id="btn-input" data-hit title="打开输入框（/ 命令 · # 文件 · 粘贴上传）">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 2 11 13" />
+                <path d="M22 2 15 22l-4-9-9-4z" />
+              </svg>
+            </button>
+            <button id="btn-config" data-hit title="打开配置">⚙</button>
+            <button id="btn-select" data-hit title="选择会话 / agent">☰</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="banner" class="banner hidden"></div>
+
+      <div id="voice-bar" class="voice-bar hidden" data-hit>
+        <div class="voice-input-row">
+          <textarea
+            id="voice-text"
+            class="voice-text"
+            rows="1"
+            placeholder="输入消息，/ 命令，# 引用文件，Enter 发送"
+          ></textarea>
+          <button id="voice-attach" title="上传文件" class="voice-icon-btn">📎</button>
+          <button id="voice-clear" title="清除待发送文本">清除</button>
+        </div>
+        <div id="voice-files" class="voice-files hidden"></div>
+        <ul id="voice-completion" class="completion-list hidden"></ul>
+        <input id="voice-file-input" type="file" multiple class="hidden" />
+      </div>
+
+      <section id="selection-panel" class="panel hidden" data-hit>
+        <header>
+          <strong>选择会话</strong>
+          <div class="header-right">
+            <button id="session-create-open" class="create-btn" title="创建新会话">＋ 新建</button>
+            <button id="sel-close" class="x">×</button>
+          </div>
+        </header>
+        <div class="search-row">
+          <input id="session-search" type="text" placeholder="关键词搜索会话…" />
+          <button id="session-search-btn">搜索</button>
+        </div>
+        <ul id="session-list"></ul>
+        <div class="pager">
+          <button id="session-prev">上一页</button>
+          <span id="session-pageinfo"></span>
+          <button id="session-next">下一页</button>
+        </div>
+      </section>
+
+      <div id="agent-menu" class="agent-flyout hidden" data-hit>
+        <ul id="agent-list"></ul>
+        <div id="agent-notice" class="notice"></div>
+      </div>
+
+      <section id="config-popup" class="panel hidden" data-hit>
+        <header>
+          <strong>配置</strong>
+          <button id="cfg-close" class="x">×</button>
+        </header>
+        <div id="config-form"></div>
+        <div id="config-errors" class="errors hidden"></div>
+        <div class="cfg-actions">
+          <button id="cfg-save">保存</button>
+          <button id="cfg-cancel">取消</button>
+        </div>
+      </section>
+
+      <!-- 创建会话弹窗（参考 web 版 CreateSessionDialog，套用 desktop 面板风格） -->
+      <section id="create-session-popup" class="panel hidden" data-hit>
+        <header>
+          <strong>创建新会话</strong>
+          <button id="cs-close" class="x">×</button>
+        </header>
+        <div id="create-session-form">
+          <div class="field">
+            <label>会话类型</label>
+            <div id="cs-category" class="category-list"></div>
+          </div>
+          <div class="field">
+            <label>描述（可选）</label>
+            <input id="cs-description" type="text" placeholder="输入会话描述..." />
+          </div>
+          <div class="field">
+            <label>LLM 提供商（可选）</label>
+            <select id="cs-provider"></select>
+            <span class="field-hint">选择用于此会话的 LLM 提供商。留空则使用默认配置。</span>
+          </div>
+          <div class="field">
+            <label>LLM 模型（可选）</label>
+            <select id="cs-model"></select>
+            <span class="field-hint">选择用于此会话的具体模型。留空则使用提供商默认模型。</span>
+          </div>
+          <div class="field">
+            <label>工作目录（可选）</label>
+            <div class="workspace-row">
+              <input id="cs-workspace" type="text" placeholder="输入或选择工作目录路径" />
+              <button id="cs-browse" type="button">📁 浏览</button>
+            </div>
+            <span class="field-hint">如果不指定，系统将自动创建临时目录作为工作空间</span>
+          </div>
+        </div>
+        <div id="cs-errors" class="errors hidden"></div>
+        <div class="cfg-actions">
+          <button id="cs-cancel">取消</button>
+          <button id="cs-submit">创建</button>
+        </div>
+      </section>
+
+      <!-- 工作目录选择器（创建会话弹窗的「浏览」） -->
+      <section id="workspace-picker" class="panel hidden" data-hit>
+        <header>
+          <strong>选择工作目录</strong>
+          <button id="wp-close" class="x">×</button>
+        </header>
+        <div id="wp-current" class="wp-current"></div>
+        <div class="wp-actions">
+          <button id="wp-up">‹ 上一级</button>
+          <button id="wp-choose">选择此目录</button>
+        </div>
+        <ul id="wp-list"></ul>
+        <div id="wp-error" class="errors hidden"></div>
+      </section>
+
+      <!-- ask_user 提问弹窗（agent_query → 回执 user_answer）-->
+      <section id="ask-dialog" class="panel interaction-dialog hidden" data-hit>
+        <header>
+          <strong>Agent 提问</strong>
+          <span id="ask-queue" class="queue-count hidden"></span>
+        </header>
+        <div id="ask-question" class="dialog-message"></div>
+        <ul id="ask-options" class="ask-options"></ul>
+        <div class="ask-input-row">
+          <input id="ask-input" type="text" placeholder="输入回答，Enter 提交（也可直接语音回答）" />
+          <button id="ask-send">回答</button>
+        </div>
+      </section>
+
+      <!-- 权限请求弹窗（permission_request → 回执 permission_response）-->
+      <section id="perm-dialog" class="panel interaction-dialog hidden" data-hit>
+        <header>
+          <strong>权限请求</strong>
+          <span id="perm-queue" class="queue-count hidden"></span>
+        </header>
+        <div id="perm-message" class="dialog-message"></div>
+        <div id="perm-actions" class="perm-actions"></div>
+      </section>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

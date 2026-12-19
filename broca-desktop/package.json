@@ -1,5 +1,5 @@
 {
-  "name": "broca-desktop-voice",
+  "name": "broca-desktop",
   "version": "0.0.0",
   "private": true,
   "description": "Broca 桌面语音交互悬浮球应用（Electron）",
@@ -10,7 +10,7 @@
     "build": "node scripts/copy-vad-assets.mjs && electron-vite build",
     "start": "node scripts/copy-vad-assets.mjs && electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run --config ../vitest.config.ts --project desktop-voice"
+    "test": "vitest run --config ../vitest.config.ts --project desktop"
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.9.2",

@@ -41,8 +41,8 @@ export const RESIDUE_SYMBOLS = [
   'components/screenshot',
   'views/Files.vue',
   // Phase 3：语音输入（麦克风 UI + 音频采集 + ASR 客户端）整体归 `@broca/ext-voice-input`。
-  // 三个标记刻意写成**路径形状**而不是裸符号名：`asrClient` 这个名字在
-  // `broca-vscode/src/extension/asrClient.ts`（VS Code 宿主的原生 ASR 通道）里是合法且必须
+  // 三个标记刻意写成**路径形状**而不是裸符号名：`asrClient` 这个名字在 VS Code 宿主的
+  // 原生 ASR 通道（现已归 `extensions/voice-input/vscode/asrClient.ts`）里是合法且必须
   // 保留的（G5），裸符号会把那条正确的代码判红。而 `platform/*` 是 Web 平台层的位置，
   // 语音实现从那里消失就是「彻底剥离」的真正判据。
   'platform/asrClient',

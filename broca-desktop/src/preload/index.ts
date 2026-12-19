@@ -9,6 +9,8 @@ const api: VoiceApi = {
   restGet: (url: string) => ipcRenderer.invoke('rest:get', url) as Promise<RestGetResult>,
   restRequest: (method: string, url: string, body?: unknown) =>
     ipcRenderer.invoke('rest:request', { method, url, body }) as Promise<RestGetResult>,
+  restUpload: (url: string, name: string, contentType: string, bytes: Uint8Array) =>
+    ipcRenderer.invoke('rest:upload', { url, name, contentType, bytes }) as Promise<RestGetResult>,
   setIgnoreMouse: (ignore: boolean) => ipcRenderer.send('window:set-ignore-mouse', ignore),
   moveWindowBy: (dx: number, dy: number) => ipcRenderer.send('window:move-by', { dx, dy }),
   onConfigChanged: (cb) => {

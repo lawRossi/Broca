@@ -237,6 +237,46 @@ if (!app.requestSingleInstanceLock()) {
         return { ok: false, status: 0, body: '', error: (e as Error).message }
       }
     })
+
+    // multipart 文件上传代理：渲染进程把 File 读成 Uint8Array 传过来，主进程拼 multipart
+    // body 后 net.fetch（渲染进程 app:// origin 会被后端 CORS 拦，故统一走主进程）。
+    ipcMain.handle('rest:upload', async (_e, payload: unknown) => {
+      const { url, name, contentType, bytes } = (payload ?? {}) as {
+        url?: unknown
+        name?: unknown
+        contentType?: unknown
+        bytes?: unknown
+      }
+      if (typeof url !== 'string' || !url) {
+        return { ok: false, status: 0, body: '', error: '非法 URL' }
+      }
+      try {
+        const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(0)
+        const buf = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength)
+        // 文件名里的引号/换行会破坏 multipart 头，替换掉
+        const filename = (typeof name === 'string' && name ? name : 'upload').replace(/[\r\n"]/g, '_')
+        const ctype =
+          typeof contentType === 'string' && contentType ? contentType : 'application/octet-stream'
+        const boundary =
+          '----brocaFormBoundary' + Date.now().toString(16) + Math.random().toString(16).slice(2)
+        const head = Buffer.from(
+          `--${boundary}\r\n` +
+            `Content-Disposition: form-data; name="file"; filename="${filename}"\r\n` +
+            `Content-Type: ${ctype}\r\n\r\n`,
+        )
+        const tail = Buffer.from(`\r\n--${boundary}--\r\n`)
+        const bodyBuf = Buffer.concat([head, buf, tail])
+        const res = await net.fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+          body: bodyBuf,
+        })
+        const text = await res.text()
+        return { ok: res.ok, status: res.status, body: text }
+      } catch (e) {
+        return { ok: false, status: 0, body: '', error: (e as Error).message }
+      }
+    })
   }
 
   const createWindow = (): void => {

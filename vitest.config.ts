@@ -356,12 +356,12 @@ export default defineConfig({
         // 桌面语音悬浮球应用（Electron）的 node 环境单元测试：
         // 配置唯一来源 / 四态合并 / 选择 / 球色状态机 / 配置 IPC。
         test: {
-          name: 'desktop-voice',
+          name: 'desktop',
           root: PROJECT_ROOT,
-          include: ['broca-desktop-voice/src/**/*.test.ts'],
+          include: ['broca-desktop/src/**/*.test.ts'],
           environment: 'node',
           setupFiles,
-          env: cwdEnv('./broca-desktop-voice/'),
+          env: cwdEnv('./broca-desktop/'),
           clearMocks: true,
         },
       },
