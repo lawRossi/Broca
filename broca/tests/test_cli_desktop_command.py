@@ -1,4 +1,4 @@
-"""CLI `broca voice` 子命令测试（桌面语音悬浮球启动入口）。"""
+"""CLI `broca desktop` 子命令测试（桌面语音悬浮球启动入口）。"""
 
 import json
 import pathlib
@@ -7,21 +7,21 @@ from types import SimpleNamespace
 from broca.cli import main as cli
 
 
-def test_parser_accepts_voice_subcommand():
+def test_parser_accepts_desktop_subcommand():
     parser = cli.create_parser()
-    args = parser.parse_args(["voice"])
-    assert args.command == "voice"
+    args = parser.parse_args(["desktop"])
+    assert args.command == "desktop"
     assert args.dev is False
     assert args.no_build is False
 
 
-def test_parser_voice_flags():
+def test_parser_desktop_flags():
     parser = cli.create_parser()
-    assert parser.parse_args(["voice", "--dev"]).dev is True
-    assert parser.parse_args(["voice", "--no-build"]).no_build is True
+    assert parser.parse_args(["desktop", "--dev"]).dev is True
+    assert parser.parse_args(["desktop", "--no-build"]).no_build is True
 
 
-def _prep_voice_dir(tmp_path, monkeypatch):
+def _prep_desktop_dir(tmp_path, monkeypatch):
     vdir = tmp_path / "broca-desktop"
     (vdir / "node_modules").mkdir(parents=True)
     calls = []
@@ -31,36 +31,36 @@ def _prep_voice_dir(tmp_path, monkeypatch):
     return vdir, calls
 
 
-def test_cmd_voice_default_builds_and_starts(tmp_path, monkeypatch):
-    vdir, calls = _prep_voice_dir(tmp_path, monkeypatch)
-    cli.cmd_voice(SimpleNamespace(dev=False, no_build=False))
+def test_cmd_desktop_default_builds_and_starts(tmp_path, monkeypatch):
+    vdir, calls = _prep_desktop_dir(tmp_path, monkeypatch)
+    cli.cmd_desktop(SimpleNamespace(dev=False, no_build=False))
     assert calls[0][0] == ["pnpm", "start"]
     assert calls[0][1]["cwd"] == str(vdir)
 
 
-def test_cmd_voice_dev(tmp_path, monkeypatch):
-    _, calls = _prep_voice_dir(tmp_path, monkeypatch)
-    cli.cmd_voice(SimpleNamespace(dev=True, no_build=False))
+def test_cmd_desktop_dev(tmp_path, monkeypatch):
+    _, calls = _prep_desktop_dir(tmp_path, monkeypatch)
+    cli.cmd_desktop(SimpleNamespace(dev=True, no_build=False))
     assert calls[0][0] == ["pnpm", "dev"]
 
 
-def test_cmd_voice_no_build(tmp_path, monkeypatch):
-    _, calls = _prep_voice_dir(tmp_path, monkeypatch)
-    cli.cmd_voice(SimpleNamespace(dev=False, no_build=True))
+def test_cmd_desktop_no_build(tmp_path, monkeypatch):
+    _, calls = _prep_desktop_dir(tmp_path, monkeypatch)
+    cli.cmd_desktop(SimpleNamespace(dev=False, no_build=True))
     assert calls[0][0] == ["pnpm", "exec", "electron", "."]
 
 
-def test_cmd_voice_missing_dir_exits(tmp_path, monkeypatch):
+def test_cmd_desktop_missing_dir_exits(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "get_desktop_path", lambda: tmp_path / "nope")
     try:
-        cli.cmd_voice(SimpleNamespace(dev=False, no_build=False))
+        cli.cmd_desktop(SimpleNamespace(dev=False, no_build=False))
     except SystemExit as e:
         assert e.code == 1
     else:  # pragma: no cover
         raise AssertionError("expected SystemExit")
 
 
-def test_cmd_voice_missing_node_modules_exits(tmp_path, monkeypatch):
+def test_cmd_desktop_missing_node_modules_exits(tmp_path, monkeypatch):
     vdir = tmp_path / "broca-desktop"
     vdir.mkdir()
     monkeypatch.setattr(cli, "get_desktop_path", lambda: vdir)
@@ -68,7 +68,7 @@ def test_cmd_voice_missing_node_modules_exits(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(cli.subprocess, "run", lambda cmd, **kw: calls.append(cmd))
     try:
-        cli.cmd_voice(SimpleNamespace(dev=False, no_build=False))
+        cli.cmd_desktop(SimpleNamespace(dev=False, no_build=False))
     except SystemExit as e:
         assert e.code == 1
     else:  # pragma: no cover

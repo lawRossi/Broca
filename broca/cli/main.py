@@ -4,7 +4,7 @@ Broca CLI - Command Line Interface Entry Point
 用法:
   Broca                     启动 TUI 界面
   Broca web [...]           Web 服务 (开发模式)
-  Broca voice               桌面语音悬浮球 (Electron)
+  Broca desktop             桌面语音悬浮球 (Electron)
   Broca service install     一键安装
   Broca service start       启动生产服务
   Broca service stop        停止生产服务
@@ -353,16 +353,16 @@ def get_desktop_path():
     return candidate
 
 
-def cmd_voice(args):
+def cmd_desktop(args):
     """启动桌面语音悬浮球（Electron）。
 
     默认：构建 + 启动（electron-vite preview）；
     --dev：开发模式（改代码自动重建/热更新）；
     --no-build：跳过构建，直接用已有 out/ 启动。
     """
-    voice_path = get_desktop_path()
-    if not voice_path.exists():
-        print(f"Error: desktop voice app not found at {voice_path}")
+    desktop_path = get_desktop_path()
+    if not desktop_path.exists():
+        print(f"Error: desktop voice app not found at {desktop_path}")
         sys.exit(1)
 
     if not check_pnpm():
@@ -370,9 +370,9 @@ def cmd_voice(args):
         print("Visit: https://pnpm.io/installation")
         sys.exit(1)
 
-    if not (voice_path / "node_modules").exists():
+    if not (desktop_path / "node_modules").exists():
         print("错误：尚未安装桌面端依赖。请先执行：")
-        print(f"  cd {voice_path} && pnpm install")
+        print(f"  cd {desktop_path} && pnpm install")
         sys.exit(1)
 
     if getattr(args, "dev", False):
@@ -387,7 +387,7 @@ def cmd_voice(args):
 
     print("提示：退出应用请用屏幕顶栏图标菜单 → 「退出应用」，或按 Ctrl+C。")
     try:
-        subprocess.run(cmd, cwd=str(voice_path), check=False)
+        subprocess.run(cmd, cwd=str(desktop_path), check=False)
     except KeyboardInterrupt:
         print("\n已停止。")
     except FileNotFoundError as e:
@@ -689,7 +689,7 @@ def create_parser():
 examples:
   Broca                          Launch the TUI interface
   Broca web                      Start all web services (dev mode)
-  Broca voice                    Start the desktop voice companion (Electron floating ball)
+  Broca desktop                  Start the desktop voice companion (Electron floating ball)
   Broca service install          One-click installation
   Broca service start            Start production services
   Broca service stop             Stop production services
@@ -755,22 +755,22 @@ examples:
     backend_sub.add_argument("--port", type=int, default=9001, help="Backend port number")
     backend_sub.add_argument("--no-reload", action="store_true", help="Disable backend auto-reload")
 
-    # ---- voice command (desktop voice companion / Electron floating ball) ----
-    voice_sub = sub.add_parser(
-        "voice",
+    # ---- desktop command (desktop voice companion / Electron floating ball) ----
+    desktop_sub = sub.add_parser(
+        "desktop",
         help="Start the desktop voice companion (Electron floating ball)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 examples:
-  Broca voice              Build and start the desktop voice companion
-  Broca voice --dev        Dev mode (rebuild + hot reload on change)
-  Broca voice --no-build   Start the existing build (skip build)
+  Broca desktop              Build and start the desktop voice companion
+  Broca desktop --dev        Dev mode (rebuild + hot reload on change)
+  Broca desktop --no-build   Start the existing build (skip build)
 """,
     )
-    voice_sub.add_argument(
+    desktop_sub.add_argument(
         "--dev", action="store_true", help="Dev mode: rebuild and reload on change"
     )
-    voice_sub.add_argument(
+    desktop_sub.add_argument(
         "--no-build", action="store_true", help="Skip build, launch the existing out/ build"
     )
 
@@ -1010,9 +1010,9 @@ def main():
     elif command == "create-user":
         cmd_create_user(args)
 
-    # ---- voice command (desktop voice companion / Electron floating ball) ----
-    elif command == "voice":
-        cmd_voice(args)
+    # ---- desktop command (desktop voice companion / Electron floating ball) ----
+    elif command == "desktop":
+        cmd_desktop(args)
 
     # ---- tui command ----
     elif command == "tui":
