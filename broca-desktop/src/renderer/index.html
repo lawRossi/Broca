@@ -41,6 +41,15 @@
 
       <div id="banner" class="banner hidden"></div>
 
+      <!-- 最终回复文本气泡（markdown 渲染；可手动 × 关闭；自动结束逻辑同 TTS） -->
+      <section id="reply-bubble" class="reply-bubble hidden" data-hit>
+        <header>
+          <strong>回复</strong>
+          <button id="reply-close" class="x" data-hit title="关闭">×</button>
+        </header>
+        <div id="reply-content" class="reply-content"></div>
+      </section>
+
       <div id="voice-bar" class="voice-bar hidden" data-hit>
         <div class="voice-input-row">
           <textarea

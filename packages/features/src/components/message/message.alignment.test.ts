@@ -903,6 +903,139 @@ describe('MessageList modes', () => {
     expect(scrollTopOf(wrapper)).toBe(200)
   })
 
+  it('stops auto-following when the user scrolls up during streaming (within the 150px threshold)', async () => {
+    // 回归（移动端「思考中时向上滚不上去，被新消息自动滚下去」）：移动端触摸滚动是连续的，
+    // 思考 / 流式输出期间内容每几十毫秒长一次。只按 `isNearBottom()`（150px）门控时，用户
+    // 刚往上挪几十像素就又被拽回底部，永远逃不出 150px —— 简洁 / 明细共用同一份滚动逻辑，
+    // 所以两种模式都会复现。锁住：一旦检测到用户向上滚动就立刻停跟，即便仍在 150px 内；
+    // 用户自己滚回底部后再恢复跟随。
+    vi.useFakeTimers()
+    try {
+      const wrapper = mount(MessageList, {
+        props: {
+          messages: [
+            message('agent_response', 'assistant', 'a', {}, 'm-1'),
+            message('agent_response', 'assistant', 'b', {}, 'm-2'),
+            message('agent_response', 'assistant', 'c', {}, 'm-3'),
+          ],
+        },
+      })
+      await flushPromises()
+      installScrollStubs(wrapper, '[data-message-id]', 400, 300) // scrollHeight 1200 / clientHeight 300
+      const list = wrapper.find('[data-testid="message-list"]')
+
+      // 先落到最底部并让 handleScroll 记住「上次观察位置 = 900」（底部）。
+      setScrollTop(wrapper, 900)
+      await list.trigger('scroll')
+      await flushPromises()
+
+      // 用户往上滚一点点：仍在 150px 内（1200 - 850 - 300 = 50 < 150），但方向是远离底部。
+      setScrollTop(wrapper, 850)
+      await list.trigger('scroll')
+      await flushPromises()
+
+      // 流式内容更新（行数不变、正文变长）：绝不能把视口拽回底部。
+      await wrapper.setProps({
+        messages: [
+          message('agent_response', 'assistant', 'a + more', {}, 'm-1'),
+          message('agent_response', 'assistant', 'b', {}, 'm-2'),
+          message('agent_response', 'assistant', 'c', {}, 'm-3'),
+        ],
+      })
+      await flushPromises()
+      vi.advanceTimersByTime(60)
+      await flushPromises()
+
+      expect(scrollTopOf(wrapper)).toBe(850)
+
+      // 用户自己滚回底部后恢复跟随。
+      setScrollTop(wrapper, 900)
+      await list.trigger('scroll')
+      await flushPromises()
+      await wrapper.setProps({
+        messages: [
+          message('agent_response', 'assistant', 'a + more + more', {}, 'm-1'),
+          message('agent_response', 'assistant', 'b', {}, 'm-2'),
+          message('agent_response', 'assistant', 'c', {}, 'm-3'),
+        ],
+      })
+      await flushPromises()
+      vi.advanceTimersByTime(60)
+      await flushPromises()
+
+      expect(scrollTopOf(wrapper)).toBe(1200)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('stops following height growth once the user scrolls up during streaming (thinking / tool rows)', async () => {
+    // 同上，但走 ResizeObserver 路径：思考区展开 / 工具行冒出会顶高卡片却不改
+    // contentSignature，以前照样会在 150px 内把用户拽回底部。
+    class FakeResizeObserver {
+      static instances: FakeResizeObserver[] = []
+      cb: () => void
+      targets: Element[] = []
+      constructor(cb: () => void) {
+        this.cb = cb
+        FakeResizeObserver.instances.push(this)
+      }
+      observe(target: Element): void {
+        this.targets.push(target)
+      }
+      disconnect(): void {
+        this.targets = []
+      }
+      fire(): void {
+        this.cb()
+      }
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver)
+    try {
+      const wrapper = mount(MessageList, {
+        props: {
+          messages: [
+            message('agent_response', 'assistant', 'a', {}, 'm-1'),
+            message('agent_response', 'assistant', 'b', {}, 'm-2'),
+            message('agent_response', 'assistant', 'c', {}, 'm-3'),
+          ],
+        },
+      })
+      await flushPromises()
+
+      const height = { value: 1200 }
+      const el = wrapper.find('[data-testid="message-list"]').element as HTMLElement
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => height.value })
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 300 })
+      Object.defineProperty(el, 'scrollTop', {
+        configurable: true,
+        get: () => scrollTops.get(el) ?? 0,
+        set: (value: number) => {
+          scrollTops.set(el, value)
+        },
+      })
+      const list = wrapper.find('[data-testid="message-list"]')
+
+      // 落在底部并记住位置。
+      setScrollTop(wrapper, 900)
+      await list.trigger('scroll')
+      await flushPromises()
+
+      // 用户往上滚一点（仍在 150px 内）→ 立刻停跟。
+      setScrollTop(wrapper, 850)
+      await list.trigger('scroll')
+      await flushPromises()
+
+      // 思考区 / 工具行把卡片顶高 68px（1268 - 850 - 300 = 118 < 150，仍在阈值内）：
+      // 旧逻辑会 jumpToBottom，新逻辑因 userScrolledAway 而不动手。
+      height.value = 1268
+      FakeResizeObserver.instances.at(-1)!.fire()
+      expect(scrollTopOf(wrapper)).toBe(850)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('emits loadMore once when scrolled to the top', async () => {
     vi.useFakeTimers()
     try {

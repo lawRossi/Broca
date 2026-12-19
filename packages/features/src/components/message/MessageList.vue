@@ -237,6 +237,18 @@ let expectedScrollTop = -1
 /** 上次程序化贴底的时间戳（与落点配合，覆盖浏览器把越界值夹回上限的情况）。 */
 let lastJumpAt = 0
 const JUMP_SCROLL_GUARD_MS = 120
+/** 上次观察到的 `scrollTop`：用来判断用户是不是在「往上滚」（远离底部）。 */
+let lastObservedScrollTop = 0
+/**
+ * 用户主动往上滚去看历史时置位，立刻停掉自动贴底。
+ *
+ * 不能只靠 `isNearBottom()`（150px 阈值）来门控：移动端触摸滚动是连续的，思考 / 流式
+ * 输出期间内容每几十毫秒长一次，用户刚往上挪几十像素就又被 `jumpToBottom` 拽回底部，
+ * 永远逃不出 150px 的「贴近底部」窗口 —— 表现就是「滚不上去」（简洁 / 明细共用同一份
+ * 逻辑，所以两种模式都会复现）。所以一旦检测到用户向上滚动就立刻停跟，直到用户自己
+ * 滚回底部再恢复。
+ */
+let userScrolledAway = false
 
 /**
  * 切模式后的「贴底窗口」。
@@ -273,6 +285,7 @@ function restorePrependAnchor(): boolean {
   if (delta <= 0) return false
   el.scrollTop = anchor.scrollTop + delta
   expectedScrollTop = el.scrollTop
+  lastObservedScrollTop = el.scrollTop
   anchorRestoredAt = Date.now()
   return true
 }
@@ -292,6 +305,9 @@ function jumpToBottom(): void {
   // 读回来的值才是真落点：浏览器会把越界的 `scrollHeight` 夹到可滚动上限。
   expectedScrollTop = el.scrollTop
   lastJumpAt = Date.now()
+  // 程序化落到底后同步「上次观察位置」，否则下一次用户往上滚会被误判成从更靠上的
+  // 位置往下滚（方向判断失效）。
+  lastObservedScrollTop = el.scrollTop
 }
 
 /**
@@ -320,7 +336,8 @@ function isStickingToNewest(): boolean {
  * 顶高几十上百像素。用真实会话复现时，切到简洁后 700ms 卡片长高 68px、跟随就断了 ——
  * 视口永远差一点点到底。所以直接观察内容盒尺寸：
  *   - 贴底窗口期内：无条件贴底；
- *   - 其余时间：只有原本就在底部（`isNearBottom`）才跟，用户在看历史时一动不动；
+ *   - 其余时间：只有原本就在底部（`isNearBottom`）且用户没主动往上滚（`userScrolledAway`）
+ *     才跟，用户在看历史时一动不动；
  *   - 翻页插入更早一页时交给 `restorePrependAnchor` 的锚定补偿，这里不插手。
  */
 let contentObserver: ResizeObserver | null = null
@@ -332,7 +349,7 @@ function attachContentObserver(): void {
   contentObserver?.disconnect()
   contentObserver = new ResizeObserver(() => {
     if (olderPagePending || prependAnchor) return
-    if (!isStickingToNewest() && !isNearBottom()) return
+    if (!isStickingToNewest() && (userScrolledAway || !isNearBottom())) return
     jumpToBottom()
   })
   contentObserver.observe(content)
@@ -357,6 +374,8 @@ function stickToNewest(): void {
   prependAnchor = null
   followBottomAfterRender = false
   followBottomAfterContent = false
+  // 切模式就是要落到最新一条：清掉「用户滚离底部」的抑制标记。
+  userScrolledAway = false
   jumpToBottom()
   nextTick(() => {
     jumpToBottom()
@@ -390,6 +409,15 @@ watch(
   },
 )
 
+// 切会话后旧的滚动意图对新列表没有意义：清掉「用户滚离底部」的抑制，避免上一个会话
+// 遗留的状态把新会话的自动贴底卡住。
+watch(
+  () => props.sessionId,
+  (next, previous) => {
+    if (next !== previous) userScrolledAway = false
+  },
+)
+
 // ====== Auto-scroll: message list (detail) / turn cards (concise) ======
 // 1) 增长之前（pre-flush，DOM 还没 patch）采样：
 //    · 翻页 → 记下 scrollTop / scrollHeight / 首条节点，等 patch 完做锚定补偿；
@@ -411,8 +439,10 @@ watch(
       }
       return
     }
-    // 原本就是空列表（首屏 / 刷新 / 切会话）⇒ 一定要落到最新一条。
-    followBottomAfterRender = previous === 0 || isNearBottom()
+    // 原本就是空列表（首屏 / 刷新 / 切会话）⇒ 一定要落到最新一条，并清掉上一个会话
+    // 可能遗留的「用户滚离底部」抑制。
+    if (previous === 0) userScrolledAway = false
+    followBottomAfterRender = previous === 0 || (!userScrolledAway && isNearBottom())
   },
   { flush: 'pre' },
 )
@@ -428,7 +458,7 @@ watch(
     const follow = stick || followBottomAfterRender
     followBottomAfterRender = false
     if (!follow) return
-    if (!stick && (props.loadingMore || !props.autoScroll)) return
+    if (!stick && (props.loadingMore || !props.autoScroll || userScrolledAway)) return
     jumpToBottom()
   },
   { flush: 'post' },
@@ -467,7 +497,7 @@ const contentSignature = computed(() =>
 watch(
   contentSignature,
   () => {
-    followBottomAfterContent = isStickingToNewest() || (props.autoScroll && isNearBottom())
+    followBottomAfterContent = isStickingToNewest() || (props.autoScroll && !userScrolledAway && isNearBottom())
   },
   { flush: 'pre' },
 )
@@ -486,7 +516,19 @@ function handleScroll(event: Event): void {
   const target = event.target as HTMLElement
   // 用户自己滚动（不是我们刚写的程序化贴底）⇒ 关掉贴底窗口，别跟用户抢滚动条。
   // 内容观察器不用拆：它本身以 `isNearBottom()` 为门控，用户在看历史时不会动手。
-  if (!isOwnScrollEvent(target)) stickToNewestUntil = 0
+  if (!isOwnScrollEvent(target)) {
+    stickToNewestUntil = 0
+    // 用户往上滚（scrollTop 变小 = 远离底部）⇒ 立刻停掉自动贴底，即便此刻还落在
+    // 150px 的「贴近底部」窗口里。移动端触摸滚动是连续的：思考 / 流式输出时内容每
+    // 几十毫秒长一次，用户刚往上挪几十像素就被 `jumpToBottom` 拽回底部，永远逃不出
+    // 150px —— 表现就是「滚不上去」。一旦滚回底部再恢复跟随。
+    if (target.scrollTop < lastObservedScrollTop - 1) {
+      userScrolledAway = true
+    } else if (isNearBottom()) {
+      userScrolledAway = false
+    }
+  }
+  lastObservedScrollTop = target.scrollTop
   if (loadMoreTimer) clearTimeout(loadMoreTimer)
   loadMoreTimer = setTimeout(() => {
     // 首屏（或刷新）还在加载时不要触发翻页：此时已加载范围未定，翻页请求会被忽略。

@@ -75,6 +75,8 @@ import {
   type RawAgentMessage,
 } from '../shared/messageFeed'
 import { pickLastReplyText, shouldSpeak, toSpeakable, type ReplyFragment } from '../shared/ttsReply'
+import { replyAutoDismissMs } from '../shared/replyBubble'
+import { renderMarkdown } from '@broca/protocol'
 import { voiceSelectOptions, normalizeVoiceOptions, type VoiceOption } from '../shared/ttsVoices'
 import { shouldBargeIn } from '../shared/bargein'
 import { shouldSuppressVad } from '../shared/echoGuard'
@@ -126,6 +128,11 @@ let selectionNotice = ''
 let pendingText = '' // 识别文本缓冲区（Task 2.2 / 2.3）
 let latestFeedItem: FeedItem | null = null // 最新一条实时消息（只展示最新一个，覆盖式，复用状态展示区）
 let turnFragments: ReplyFragment[] = [] // 当前 turn 的 agent_response 分片（TTS，Task 3.2.1）
+// 最终回复文本气泡状态（markdown 渲染；自动结束规则见 shared/replyBubble.ts）
+let replyBubbleTimer: ReturnType<typeof setTimeout> | null = null
+let replyBubbleVisible = false
+// barge-in 打断播报后气泡先保留，等真正识别到 ASR 文本再收起（见 recognizeSegment）
+let replyBubbleAwaitingAsr = false
 // 未决的交互请求队列（ask_user / 权限），FIFO 只展示队首，多余以「还有 N 个」提示
 let pendingRequests: PendingRequest[] = []
 const requestTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -171,7 +178,11 @@ const localVad = new LocalVad()
 
 const tts = new TtsController({
   onDegrade: (message) => showBanner(message, 'warn'),
-  onSpeakingChange: () => render(),
+  onSpeakingChange: () => {
+    // 回复气泡的收起不再跟随 TTS 生命周期：自然播完（finish）/ barge-in 打断 / 手动停止播报
+    // 都不自动关，只由显式触发点（新 turn / 新消息 / 切换选中 / 报错 / 关开关 / 手动 ×）收起。
+    render()
+  },
 })
 
 /** TTS 播报中且有新消息到来（属于当前选中会话/Agent）→ 立即停掉播报（新消息抢占，非 barge-in）。 */
@@ -200,6 +211,7 @@ const realtime = new RealtimeConnection({
     if (agentId === selectedAgentId) {
       turnFragments = []
       tts.stop() // 新一轮开始 → 上一轮播报立即停止（不朗读旧回复残句）
+      dismissReplyBubble() // 新一轮开始 → 上一轮回复文本气泡一起收起
       latestFeedItem = null // 新一轮开始 → 徽标回显「运行中」，等新活动覆盖
     }
     render()
@@ -210,7 +222,7 @@ const realtime = new RealtimeConnection({
     // 只清这个 agent 的，不能清掉其它（非选中）agent 仍在等待的弹窗。
     dropRequestsForAgent(agentId)
     if (agentId === selectedAgentId) {
-      triggerTts() // 只播报本轮最终回复（句子级流水线朗读）
+      triggerReply() // 展示本轮最终回复文本 +（TTS 开启时）播报该回复
       latestFeedItem = null // 一轮结束 → 徽标回显最终状态（空闲/暂停）
     }
     render()
@@ -486,6 +498,7 @@ async function handleDeleteClick(s: SessionSummary): Promise<void> {
       agents = []
       latestFeedItem = null
       clearAllRequests()
+      dismissReplyBubble()
       realtime.subscribe('')
     }
     await loadSessions()
@@ -568,6 +581,7 @@ async function selectSession(sessionId: string): Promise<void> {
   turnFragments = []
   clearAllRequests() // 切换会话 → 旧会话的未决交互弹窗作废
   tts.stop()
+  dismissReplyBubble()
   realtime.subscribe(sessionId)
   try {
     agents = await fetchAgents(config.backend.restUrl, sessionId)
@@ -602,6 +616,7 @@ async function selectAgent(agentId: string): Promise<void> {
   turnFragments = []
   clearAllRequests() // 切换 agent → 旧 agent 的未决交互弹窗作废
   tts.stop()
+  dismissReplyBubble()
   await persistSelection()
   render()
 }
@@ -636,7 +651,11 @@ async function startVad(): Promise<void> {
     await localVad.start(config.vad, {
     onSpeechRealStart: () => {
       if (echoSuppress()) return
-      if (shouldBargeIn({ speaking: true, ttsPlaying: tts.isSpeaking })) tts.stop() // 播报可打断（barge-in）
+      if (shouldBargeIn({ speaking: true, ttsPlaying: tts.isSpeaking })) {
+        // barge-in 打断播报：别立马收起最终回复气泡——保留它，等真正识别到 ASR 文本再收起
+        if (replyBubbleVisible) replyBubbleAwaitingAsr = true
+        tts.stop() // 播报可打断（barge-in）
+      }
       isSpeaking = true
       render()
     },
@@ -778,6 +797,8 @@ function dropRequestsForAgent(agentId: string): void {
 
 /** TTS 朗读请求（TTS 开启时）；用户可打断（barge-in）后语音作答。 */
 function announceRequest(req: PendingRequest): void {
+  // 新交互请求抢占 → 收起上一条回复文本气泡
+  dismissReplyBubble()
   if (!config?.tts?.enabled) return
   const speakable = toSpeakable(requestAnnouncement(req))
   if (!speakable) return
@@ -951,6 +972,8 @@ async function recognizeSegment(segment: Float32Array): Promise<void> {
   try {
     const text = await transcribeSegment(asrWsUrlFromRest(config.backend.restUrl), segment)
     if (!text) return
+    // barge-in 打断后保留的最终回复气泡：等真正识别到 ASR 文本时才收起
+    if (replyBubbleAwaitingAsr) dismissReplyBubble()
     // 有未决的 ask_user / 权限请求 → 语音文本当作应答（交互闭环），不按普通消息发送
     if (routeVoiceToInteraction(text)) return
     if (shouldAutoSend(config.sendMode)) {
@@ -1435,6 +1458,7 @@ function handleAgentMessage(raw: unknown): void {
     )
   ) {
     tts.stop()
+    dismissReplyBubble()
   }
   pushFeedMessage(msg)
   collectTtsFragment(msg)
@@ -1482,6 +1506,7 @@ function handleErrorMessage(raw: unknown): void {
   const code = nonEmptyStr(data.error_code) || nonEmptyStr(data.code)
   // 属于当前选中会话/Agent（或被展示的 server）错误 → 停掉正在进行的播报，让用户关注错误横幅
   stopTtsIfSpeaking()
+  dismissReplyBubble()
   showBanner(code ? `错误：${content}（${code}）` : `错误：${content}`, 'error')
 }
 
@@ -1505,16 +1530,58 @@ function collectTtsFragment(msg: RawAgentMessage): void {
   })
 }
 
-/** turn_end 触发：取本轮最后一条回复文本，清洗后按句流水线朗读（只播报最终回复，G5）。 */
-function triggerTts(): void {
+/**
+ * turn_end 触发：取本轮最后一条回复文本——展示文本气泡 +（TTS 开启时）按句流水线朗读。
+ *
+ * 顺序：先 tts.speak（同步把 isSpeaking 置真）再 showReplyBubble，气泡据此决定
+ * 「跟随 TTS 生命周期自动结束」还是「阅读时长兜底定时消失」（见 shared/replyBubble.ts）。
+ */
+function triggerReply(): void {
   const fragments = turnFragments
   turnFragments = []
-  if (!shouldSpeak(config.tts.enabled)) return
   const text = pickLastReplyText(fragments)
   if (!text) return
-  const speakable = toSpeakable(text)
-  if (!speakable) return
-  tts.speak(speakable, { voiceName: config.tts.voice })
+  // TTS 开启且可朗读 → 先起播（只播报最终回复，句子级流水线，G5）
+  if (shouldSpeak(config.tts.enabled)) {
+    const speakable = toSpeakable(text)
+    if (speakable) tts.speak(speakable, { voiceName: config.tts.voice })
+  }
+  // 展示最终回复文本（markdown 渲染）；无论 TTS 开关都展示
+  showReplyBubble(text)
+}
+
+/** 展示最终回复文本气泡（markdown 渲染）；自动结束规则见 shared/replyBubble.ts。 */
+function showReplyBubble(text: string): void {
+  const el = document.querySelector<HTMLElement>('#reply-bubble')
+  const content = document.querySelector<HTMLElement>('#reply-content')
+  if (!el || !content) return
+  content.innerHTML = renderMarkdown(text)
+  el.classList.remove('hidden')
+  replyBubbleVisible = true
+  replyBubbleAwaitingAsr = false // 新气泡展示：清除上一轮遗留的「等 ASR 文本再收」标记
+  // 清理上一个兜底定时器，按「当前是否正在朗读」重新决定是否设定时器
+  if (replyBubbleTimer) {
+    clearTimeout(replyBubbleTimer)
+    replyBubbleTimer = null
+  }
+  const ms = replyAutoDismissMs(text, tts.isSpeaking)
+  if (ms !== null) {
+    replyBubbleTimer = setTimeout(() => dismissReplyBubble(), ms)
+  }
+}
+
+/** 关闭最终回复文本气泡（手动点 × / TTS 播完或被中断 / 新 turn / 切换选中 等自动结束触发点）。 */
+function dismissReplyBubble(): void {
+  if (replyBubbleTimer) {
+    clearTimeout(replyBubbleTimer)
+    replyBubbleTimer = null
+  }
+  replyBubbleAwaitingAsr = false
+  if (!replyBubbleVisible) return
+  replyBubbleVisible = false
+  document.querySelector<HTMLElement>('#reply-bubble')?.classList.add('hidden')
+  const content = document.querySelector<HTMLElement>('#reply-content')
+  if (content) content.innerHTML = ''
 }
 
 // 设备重新接入后恢复聆听（G3/F16）：devicechange 时若因掉线停了 VAD 则重试
@@ -1559,9 +1626,10 @@ function onConfigChanged(next: VoiceConfig): void {
   if (JSON.stringify(prev.vad) !== JSON.stringify(next.vad)) {
     localVad.updateOptions(next.vad)
   }
-  // TTS 开关关闭 → 立即中止当前朗读（G5/F1）
+  // TTS 开关关闭 → 立即中止当前朗读（G5/F1）；回复文本气泡跟随收起
   if (prev.tts.enabled && !next.tts.enabled) {
     tts.stop()
+    dismissReplyBubble()
   }
   render()
 }
@@ -2068,6 +2136,11 @@ function wireEvents(): void {
       tts.stop()
       return
     }
+    // 回复文本气泡可见：点击悬浮球收起它（等价于点 × / 点击外部）
+    if (replyBubbleVisible) {
+      dismissReplyBubble()
+      return
+    }
     // 输入框/ASR 文本预览可见：点击悬浮球收起它（等价于点击外部）
     if (isVoiceBarVisible()) {
       dismissCompose()
@@ -2080,6 +2153,7 @@ function wireEvents(): void {
     resetAgentMenu()
   })
   $('#btn-config').addEventListener('click', () => openConfigPopup())
+  $('#reply-close').addEventListener('click', () => dismissReplyBubble())
   $('#btn-abort').addEventListener('click', () => handleAbort())
   $('#btn-mic').addEventListener('click', () => void toggleMic())
   $('#btn-input').addEventListener('click', () => toggleCompose())
