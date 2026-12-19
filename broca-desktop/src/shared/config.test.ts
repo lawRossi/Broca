@@ -49,7 +49,7 @@ describe('损坏/缺键回落（G6/F6）', () => {
     const { config, warnings } = loadOrInitConfig(file)
     expect(config.vad.minSilenceMs).toBe(400)
     expect(config.sendMode).toBe('auto')
-    expect(config.backend.restUrl).toBe('http://localhost:9001')
+    expect(config.backend.restUrl).toBe('http://localhost:9000')
     expect(warnings.some((w) => w.includes('vad.minSilenceMs'))).toBe(true)
     expect(warnings.some((w) => w.includes('sendMode'))).toBe(true)
   })

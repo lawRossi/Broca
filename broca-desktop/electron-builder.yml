@@ -1,0 +1,33 @@
+# Electron Builder 配置 —— 把 broca-desktop 打成可安装的系统应用
+#
+# 说明：
+# - 桌面应用渲染层完全由 Vite 打包进 out/renderer，主进程运行时只外部 require
+#   `@andresaya/edge-tts`（及其依赖）。因此 files 只需包含 out/ 与 package.json，
+#   生产依赖的 node_modules 由 electron-builder 按 package.json 的 dependencies 自动收拢。
+# - mac 用 `dir` 目标直接产出 `Broca Desktop.app`（无需 dmg / 签名），install.sh 再把它
+#   拷贝到 /Applications 完成「安装成系统 app」。
+# - linux 产出 AppImage，install.sh 再落到用户级应用目录并创建 .desktop 入口。
+appId: com.broca.desktop
+productName: Broca Desktop
+directories:
+  output: dist
+files:
+  - out/**/*
+  - package.json
+asar: true
+mac:
+  category: public.app-category.productivity
+  # 确定性 ad-hoc 签名：不依赖任何 Apple 账号/证书，任何机器构建出来都能在本机直接运行
+  # （Apple Silicon 要求 Mach-O 至少 ad-hoc 签名，否则闪退）。
+  # 关闭 hardenedRuntime：ad-hoc + hardened 会因 library validation 导致启动失败。
+  # 如需分发给其他 Mac（可被 Gatekeeper 放行），把 identity 改成你的
+  # "Developer ID Application: ..." 并开启 hardenedRuntime + 公证。
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+  target:
+    - dir
+linux:
+  category: Utility
+  target:
+    - AppImage

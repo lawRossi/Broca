@@ -36,8 +36,8 @@ export interface VoiceConfig {
 
 export const DEFAULT_CONFIG: VoiceConfig = {
   backend: {
-    restUrl: 'http://localhost:9001',
-    socketUrl: 'http://localhost:6666',
+    restUrl: 'http://localhost:9000',
+    socketUrl: 'http://localhost:6868',
   },
   selection: {},
   vad: {

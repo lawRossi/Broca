@@ -14,6 +14,12 @@
 #   BROCA_INSTALL_FEISHU=true   额外安装 broca-web/backend 的 feishu extra（lark-oapi），
 #                               用于飞书桥接扩展 extensions/feishu-bridge。
 #                               默认不装：装不上也不影响后端启动，扩展会优雅降级。
+#
+# 命令行参数：
+#   --https / --no-https        启用/禁用前端 HTTPS（不指定则交互询问）
+#   --skip-frontend             跳过前端构建与 nginx 部署，仅安装后端
+#   --desktop                   额外构建桌面应用（Electron 语音悬浮球 broca-desktop），
+#                               打包并安装为系统应用（macOS → /Applications，Linux → AppImage + 应用入口）
 # ============================================================================
 
 set -euo pipefail
@@ -186,6 +192,7 @@ ensure_workspace_deps() {
 
 # ---- 命令行参数 ----
 ENABLE_HTTPS=""   # 空 = 未指定，稍后交互询问; "true"/"false" = 已通过 --https/--no-https 指定
+ENABLE_DESKTOP=false  # --desktop：额外构建并安装桌面应用（Electron 语音悬浮球）
 for arg in "$@"; do
     case "$arg" in
         --https)
@@ -196,6 +203,9 @@ for arg in "$@"; do
             ;;
         --skip-frontend)
             SKIP_FRONTEND=true
+            ;;
+        --desktop)
+            ENABLE_DESKTOP=true
             ;;
     esac
 done
@@ -796,6 +806,101 @@ else
 fi
 
 # ============================================================================
+# Step 7b: 构建并安装桌面应用（Electron 语音悬浮球，仅 --desktop）
+# ============================================================================
+DESKTOP_DIR="$PROJECT_ROOT/broca-desktop"
+DESKTOP_INSTALLED=false
+DESKTOP_APP_PATH=""      # 最终装到系统的 app 路径（收尾提示用）
+if $ENABLE_DESKTOP; then
+    step "构建并安装桌面应用 (Electron)..."
+    if ! $HAS_NODE; then
+        warn "未检测到 Node.js，跳过桌面应用构建"
+        warn "如需桌面应用，请安装 Node.js (推荐 v20.19+) 后重新运行: broca service install --desktop"
+    elif [[ ! -d "$DESKTOP_DIR" ]]; then
+        warn "未找到桌面应用目录: $DESKTOP_DIR"
+    else
+        cd "$PROJECT_ROOT"
+        # 桌面应用在 pnpm workspace 中构建，需先安装 workspace 依赖
+        ensure_workspace_deps
+
+        # 1) 构建（electron-vite build → out/）
+        # 2) 打包成系统应用（electron-builder 按 electron-builder.yml：
+        #    mac → Broca Desktop.app / linux → AppImage；均已 ad-hoc 签名，不依赖 Apple 账号）
+        if ! DESKTOP_BUILD_OUTPUT=$(pnpm --filter broca-desktop build 2>&1); then
+            warn "桌面应用构建失败: $DESKTOP_BUILD_OUTPUT"
+            warn "可手动重试: cd $DESKTOP_DIR && pnpm build"
+        elif ! DESKTOP_PKG_OUTPUT=$(pnpm --filter broca-desktop package 2>&1); then
+            warn "桌面应用打包失败: $DESKTOP_PKG_OUTPUT"
+            warn "可手动重试: cd $DESKTOP_DIR && pnpm package"
+        else
+            # 防止 Spotlight 索引构建产物：否则 dist/mac-*/Broca Desktop.app 会和已安装到
+            # /Applications 的版本同时出现在 Spotlight，出现两个同名 app。
+            touch "$DESKTOP_DIR/dist/.metadata_never_index" 2>/dev/null || true
+            # 3) 安装到系统「应用程序」位置
+            if $IS_MACOS; then
+                DESKTOP_APP_SRC=$(ls -d "$DESKTOP_DIR"/dist/mac*/"Broca Desktop.app" 2>/dev/null | head -1 || true)
+                if [[ -z "$DESKTOP_APP_SRC" ]]; then
+                    warn "未找到打包后的 .app（期望 $DESKTOP_DIR/dist/mac*/Broca Desktop.app）"
+                else
+                    # 拷贝到 /Applications（系统的「应用程序」）。
+                    # 不可写（非 admin）时尝试 sudo；仍失败才回退 ~/Applications。
+                    DEST_APP="/Applications/Broca Desktop.app"
+                    installed=false
+                    if [[ -w "/Applications" ]] && rm -rf "$DEST_APP" 2>/dev/null; then
+                        cp -R "$DESKTOP_APP_SRC" "$DEST_APP" 2>/dev/null && installed=true
+                    fi
+                    if ! $installed && command -v sudo &>/dev/null; then
+                        sudo rm -rf "$DEST_APP" 2>/dev/null
+                        sudo cp -R "$DESKTOP_APP_SRC" "$DEST_APP" 2>/dev/null && installed=true
+                    fi
+                    if ! $installed; then
+                        warn "/Applications 不可写，回退安装到 ~/Applications"
+                        mkdir -p "$HOME/Applications"
+                        DEST_APP="$HOME/Applications/Broca Desktop.app"
+                        rm -rf "$DEST_APP" 2>/dev/null || true
+                        cp -R "$DESKTOP_APP_SRC" "$DEST_APP" 2>/dev/null && installed=true
+                    fi
+                    if $installed; then
+                        # 清除隔离属性（本地构建的 .app 一般没有 quarantine；仅顶层 bundle 需要，
+                        # 且 xattr 的 -r 并非所有 macOS 版本都支持，故只清顶层并忽略错误）
+                        xattr -d com.apple.quarantine "$DEST_APP" 2>/dev/null || true
+                        DESKTOP_INSTALLED=true
+                        DESKTOP_APP_PATH="$DEST_APP"
+                        info "桌面应用已拷贝安装到: $DEST_APP"
+                    else
+                        warn "安装到 /Applications 失败（权限不足？）"
+                        warn "可手动复制: cp -R \"$DESKTOP_APP_SRC\" /Applications/"
+                    fi
+                fi
+            else
+                # Linux: AppImage 装到 ~/.local/bin，并写 .desktop 入口进应用列表
+                DESKTOP_APPIMAGE=$(ls -t "$DESKTOP_DIR"/dist/*.AppImage 2>/dev/null | head -1 || true)
+                if [[ -z "$DESKTOP_APPIMAGE" ]]; then
+                    warn "未找到打包后的 AppImage（期望 $DESKTOP_DIR/dist/*.AppImage）"
+                else
+                    DEST_BIN="$HOME/.local/bin/BrocaDesktop.AppImage"
+                    mkdir -p "$HOME/.local/bin"
+                    cp "$DESKTOP_APPIMAGE" "$DEST_BIN" && chmod +x "$DEST_BIN"
+                    mkdir -p "$HOME/.local/share/applications"
+                    cat > "$HOME/.local/share/applications/broca-desktop.desktop" <<DESKTOPEOF
+[Desktop Entry]
+Type=Application
+Name=Broca Desktop
+Comment=Broca 桌面语音悬浮球
+Exec="$DEST_BIN" %U
+Terminal=false
+Categories=Utility;
+DESKTOPEOF
+                    DESKTOP_INSTALLED=true
+                    DESKTOP_APP_PATH="$DEST_BIN"
+                    info "桌面应用已安装: $DEST_BIN（已创建应用列表入口）"
+                fi
+            fi
+        fi
+    fi
+fi
+
+# ============================================================================
 # Step 8: 部署前端
 # ============================================================================
 if $SKIP_FRONTEND; then
@@ -1221,7 +1326,9 @@ cat > "$BROCA_HOME/install.json" << JSONEOF
   "backend_port": ${BROCA_BACKEND_PORT},
   "frontend_port": $([ "$SKIP_FRONTEND" = true ] && echo 'null' || { [ "$ENABLE_HTTPS" = "true" ] && echo '8443' || echo '5166'; }),
   "enable_https": $([ "$SKIP_FRONTEND" = true ] && echo 'false' || echo "$ENABLE_HTTPS"),
-  "skip_frontend": $SKIP_FRONTEND
+  "skip_frontend": $SKIP_FRONTEND,
+  "desktop_installed": $DESKTOP_INSTALLED,
+  "desktop_dir": "$DESKTOP_DIR"
 }
 JSONEOF
 
@@ -1362,6 +1469,20 @@ else
         echo "  (访问 http://localhost:5166 将自动重定向到 HTTPS)"
     else
         echo "  broca service start 后访问: http://localhost:5166"
+    fi
+fi
+
+if $ENABLE_DESKTOP; then
+    echo ""
+    if $DESKTOP_INSTALLED; then
+        echo "  桌面应用:   已安装为系统应用 → $DESKTOP_APP_PATH"
+        if $IS_MACOS; then
+            echo "    启动:       在「应用程序」中双击 Broca Desktop，或 Spotlight 搜索 \"Broca Desktop\""
+        else
+            echo "    启动:       在应用列表中找到 Broca Desktop，或直接运行 $DESKTOP_APP_PATH"
+        fi
+    else
+        echo "  桌面应用:   未安装（见上方 WARN；可手动重试: cd $DESKTOP_DIR && pnpm package）"
     fi
 fi
 
