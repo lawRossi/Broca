@@ -2,6 +2,7 @@ import './styles.css'
 import { getDefaultConfig, type VoiceConfig } from '../shared/config'
 import type { VoiceApi } from '../shared/ipcTypes'
 import { computeBallColor } from '../shared/connectionState'
+import { beginDrag, dragMove, endDrag, initialDragState } from '../shared/ballDrag'
 import {
   applyTurnEnd,
   applyTurnStart,
@@ -129,8 +130,7 @@ const requestTimers = new Map<string, ReturnType<typeof setTimeout>>()
 // 当前渲染中的 ask 弹窗对应的 requestId（用于按需重建选项列表/清空输入框）
 let renderedAskId: string | null = null
 // 悬浮球拖动状态（区分点击/拖动；拖动期间不切换指针穿透、抑制误触点击）
-let ballDragging = false
-let ballDragMoved = 0
+const ballDrag = initialDragState()
 // 悬浮球 hover 上下文徽标：当前选中 agent 是否有可展示的上下文大小
 let ballContextAvailable = false
 // ---------- 创建会话（弹窗）状态 ----------
@@ -1944,7 +1944,7 @@ function setupPointerPassthrough(): void {
     ctxEl?.classList.toggle('show', on && ballContextAvailable)
   }
   window.addEventListener('mousemove', (e) => {
-    if (ballDragging) return // 拖动中保持可交互、不切穿透/不抖动
+    if (ballDrag.dragging) return // 拖动中保持可交互、不切穿透/不抖动
     const el = document.elementFromPoint(e.clientX, e.clientY)
     const interactive = Boolean(el && el.closest('[data-hit]'))
     window.voiceApi.setIgnoreMouse(!interactive)
@@ -1962,7 +1962,7 @@ function setupPointerPassthrough(): void {
     setContextHover(inBall)
   })
   window.addEventListener('mouseleave', () => {
-    if (ballDragging) return
+    if (ballDrag.dragging) return
     window.voiceApi.setIgnoreMouse(true)
     setHover(false)
     setContextHover(false)
@@ -1972,15 +1972,23 @@ function setupPointerPassthrough(): void {
 // ---------- 悬浮球拖动（手动实现，兼容指针穿透）----------
 function setupBallDrag(): void {
   const ball = ballEl()
-  let lastScreenX = 0
-  let lastScreenY = 0
+
+  const finishDrag = (pointerId?: number): void => {
+    if (!ballDrag.dragging) return
+    endDrag(ballDrag)
+    if (pointerId !== undefined) {
+      try {
+        ball.releasePointerCapture(pointerId)
+      } catch {
+        /* ignore */
+      }
+    }
+    ball.style.cursor = ''
+  }
 
   ball.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return
-    ballDragging = true
-    ballDragMoved = 0
-    lastScreenX = e.screenX
-    lastScreenY = e.screenY
+    beginDrag(ballDrag, e.screenX, e.screenY)
     try {
       ball.setPointerCapture(e.pointerId)
     } catch {
@@ -1992,36 +2000,30 @@ function setupBallDrag(): void {
   })
 
   ball.addEventListener('pointermove', (e) => {
-    if (!ballDragging) return
-    const dx = e.screenX - lastScreenX
-    const dy = e.screenY - lastScreenY
-    if (dx === 0 && dy === 0) return
-    lastScreenX = e.screenX
-    lastScreenY = e.screenY
-    ballDragMoved += Math.abs(dx) + Math.abs(dy)
-    window.voiceApi.moveWindowBy(dx, dy)
+    const r = dragMove(ballDrag, e.screenX, e.screenY, e.buttons)
+    // 左键已抬起（可能 pointerup 丢失）→ 立即收尾，杜绝「抬手后仍跟手」
+    if (r.ended) {
+      finishDrag(e.pointerId)
+      return
+    }
+    if (r.apply) window.voiceApi.moveWindowBy(r.dx, r.dy)
   })
 
-  const endDrag = (e: PointerEvent): void => {
-    if (!ballDragging) return
-    ballDragging = false
-    try {
-      ball.releasePointerCapture(e.pointerId)
-    } catch {
-      /* ignore */
-    }
-    ball.style.cursor = ''
-  }
-  ball.addEventListener('pointerup', endDrag)
-  ball.addEventListener('pointercancel', endDrag)
+  // 兜底：pointerup / pointercancel 之外，捕获被系统回收（窗口移动时可能发生）
+  // 也会结束拖动，避免 dragging 卡在 true。
+  ball.addEventListener('pointerup', (e) => finishDrag(e.pointerId))
+  ball.addEventListener('pointercancel', (e) => finishDrag(e.pointerId))
+  ball.addEventListener('lostpointercapture', (e) => finishDrag(e.pointerId))
+  // 窗口级兜底：捕获丢失后 pointerup 可能被投递到球之外的元素上
+  window.addEventListener('pointerup', (e) => finishDrag(e.pointerId))
 }
 
 // ---------- wiring ----------
 function wireEvents(): void {
   ballEl().addEventListener('click', () => {
     // 拖动结束后的 click 不当作点击（避免拖动后误触）
-    if (ballDragMoved > 4) {
-      ballDragMoved = 0
+    if (ballDrag.moved > 4) {
+      ballDrag.moved = 0
       return
     }
     // TTS 播报中：点击悬浮球停止播报
