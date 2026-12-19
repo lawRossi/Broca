@@ -1,7 +1,7 @@
 """基础配置分区：与 Web ``GeneralConfigPanel.vue`` 的区块一一对应。
 
-区块顺序（= Web）：基础信息 → 执行引擎配置 → Agent 暂停 → Session Runner →
-搜索 API。每个字段的标签、单位、提示、枚举取值、最小值全部来自
+区块顺序（= Web）：基础信息 → 执行引擎配置 → Session Runner → 搜索 API。
+每个字段的标签、单位、提示、枚举取值、最小值全部来自
 :mod:`broca_tui.core.settings_fields` 的 :data:`GENERAL_SECTIONS`，本文件只负责
 把 :class:`FieldSpec` 变成控件（换成 Web 的某个控件时不用改这里）。
 """

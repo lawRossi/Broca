@@ -319,8 +319,15 @@ if (!app.requestSingleInstanceLock()) {
     })
 
     // 顶栏图标菜单文案随窗口可见性同步（show/hide 可能来自托盘、second-instance 或系统）
-    mainWindow.on('show', () => appTray?.refresh())
-    mainWindow.on('hide', () => appTray?.refresh())
+    // 并通知渲染进程：隐藏 → 自动停止录音，显示 → 按需恢复（逻辑见 shared/vadVisibility.ts）
+    mainWindow.on('show', () => {
+      appTray?.refresh()
+      mainWindow?.webContents.send('window:visibility', true)
+    })
+    mainWindow.on('hide', () => {
+      appTray?.refresh()
+      mainWindow?.webContents.send('window:visibility', false)
+    })
   }
 
   app.on('second-instance', () => {

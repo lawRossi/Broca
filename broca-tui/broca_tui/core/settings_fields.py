@@ -45,6 +45,7 @@ from broca_tui.core.settings_llm import (
     model_extra_param_keys,
     model_modality,
     validate_llm,
+    validate_llm_default,
 )
 from broca_tui.core.settings_mcp import (
     MCP_EXTRA,
@@ -153,6 +154,7 @@ __all__ = [
     "split_wire",
     "validate_general",
     "validate_llm",
+    "validate_llm_default",
     "validate_mcp",
     "validate_tool_permissions",
 ]

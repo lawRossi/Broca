@@ -52,6 +52,18 @@ test('未设置全局默认 provider/model 时不注入 __default__', () => {
   assert.equal(isLLMConfigDirty(CONFIG, WITHOUT_DEFAULT, llmBaselineJson(CONFIG, WITHOUT_DEFAULT)), false)
 })
 
+test('回归：半截 __default__（只设 provider 或只设 model）不注入 wire（后端要求成对）', () => {
+  // 后端 PUT /api/config/llm 会对半截 __default__ 回 400
+  // （'provider' and 'model' must be set together）。删掉默认模型后 model 被置空、
+  // 或选了没有模型的提供商，都会造出这种状态 —— 不能再发给后端。
+  const providerOnly: LLMDefaultConfig = { provider: 'deepseek', model: '' }
+  const modelOnly: LLMDefaultConfig = { provider: '', model: 'm1' }
+  assert.equal(LLM_DEFAULT_KEY in buildLLMWireConfig(CONFIG, providerOnly), false)
+  assert.equal(LLM_DEFAULT_KEY in buildLLMWireConfig(CONFIG, modelOnly), false)
+  // 两者都非空才注入
+  assert.deepEqual(buildLLMWireConfig(CONFIG, WITH_DEFAULT)[LLM_DEFAULT_KEY], { provider: 'deepseek', model: 'm1' })
+})
+
 test('编辑提供商配置或全局默认模型都能被判脏', () => {
   const baseline = llmBaselineJson(CONFIG, WITH_DEFAULT)
 

@@ -125,16 +125,33 @@ const modelOptions = computed(() =>
   defaultModelOptions.value.map((value) => ({ label: value, value, disabled: false })),
 )
 
+/**
+ * 把「默认模型」收敛到给定提供商下的合法值（对齐 TUI `_sync_default_model`）。
+ *
+ * 后端要求 `__default__` 的 provider / model 成对出现（只设其一会 400）。这里保证：
+ * - 提供商清空 / 该提供商下没有模型 → 整个默认清空（不能只剩半个键）；
+ * - 有模型且当前模型不属于它 → 落到该提供商的第一个模型。
+ */
+function syncDefaultModel(provider: string): void {
+  if (!provider) {
+    defaults.value.provider = ''
+    defaults.value.model = ''
+    return
+  }
+  const options = Object.keys(providers.value[provider]?.models ?? {})
+  const current = defaults.value.model
+  if (current && options.includes(current)) return
+  if (options.length > 0) {
+    defaults.value.model = options[0]
+  } else {
+    defaults.value.provider = ''
+    defaults.value.model = ''
+  }
+}
+
 watch(
   () => defaults.value.provider,
-  (provider) => {
-    if (!provider) {
-      defaults.value.model = ''
-      return
-    }
-    const options = Object.keys(providers.value[provider]?.models ?? {})
-    if (!defaults.value.model || !options.includes(defaults.value.model)) defaults.value.model = options[0] ?? ''
-  },
+  (provider) => syncDefaultModel(provider ?? ''),
 )
 
 /* ------------------------------------------------------- provider editing */
@@ -340,7 +357,9 @@ async function removeModel(providerId: string, alias: string): Promise<void> {
   const next: Record<string, LLMModelConfig> = {}
   for (const [key, value] of Object.entries(modelsOf(providerId))) if (key !== alias) next[key] = value
   replaceModels(providerId, next)
-  if (defaults.value.provider === providerId && defaults.value.model === alias) defaults.value.model = ''
+  // 删掉的可能是默认模型 → 收敛到该提供商剩余模型（或清空 __default__），
+  // 不能留下 { provider, model: '' } 这种会被后端 400 拒的半截配置。
+  if (defaults.value.provider === providerId) syncDefaultModel(providerId)
   ctx.feedback.info(`已删除模型 "${alias}"（保存后生效）`)
 }
 

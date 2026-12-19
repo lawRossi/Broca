@@ -18,6 +18,11 @@ const api: VoiceApi = {
     ipcRenderer.on('config:changed', listener)
     return () => ipcRenderer.removeListener('config:changed', listener)
   },
+  onVisibilityChanged: (cb) => {
+    const listener = (_e: unknown, visible: boolean): void => cb(Boolean(visible))
+    ipcRenderer.on('window:visibility', listener)
+    return () => ipcRenderer.removeListener('window:visibility', listener)
+  },
   ttsSynthesize: (reqId: string, text: string, voice?: string) =>
     ipcRenderer.invoke('tts:synthesize', { reqId, text, voice }) as Promise<
       import('../shared/ipcTypes').TtsSynthesizeResult

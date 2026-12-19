@@ -54,6 +54,12 @@ export interface VoiceApi {
   /** 按屏幕像素增量移动窗口（悬浮球拖动）。 */
   moveWindowBy(dx: number, dy: number): void
   onConfigChanged(cb: (config: VoiceConfig) => void): () => void
+  /**
+   * 订阅悬浮球窗口可见性变化（主进程在 `show` / `hide` 时通知）。
+   * `visible=false`（隐藏）时渲染进程应停止录音；`true`（显示）时按需恢复。
+   * 返回取消订阅函数。
+   */
+  onVisibilityChanged(cb: (visible: boolean) => void): () => void
   /** 合成一段文本为 MP3（Edge TTS，主进程执行 WebSocket 请求）。reqId 用于打断定位。 */
   ttsSynthesize(reqId: string, text: string, voice?: string): Promise<TtsSynthesizeResult>
   /** 中止单个合成请求（打断时释放网络/计算）。 */

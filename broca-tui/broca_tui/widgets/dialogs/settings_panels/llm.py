@@ -31,6 +31,7 @@ from broca_tui.core.settings_fields import (
     LLM_FILES_API_FIELDS,
     LLM_PROVIDER_FIELDS,
     FieldSpec,
+    assign_path,
     dig,
     llm_defaults,
     llm_models,
@@ -243,11 +244,36 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
         """拦截「不对应单个配置路径」的编辑（默认提供商变化需联动默认模型）。"""
         if isinstance(wire, tuple) and wire:
             if wire[0] == LLM_DEFAULT_KEY and wire[1:] == ("provider",):
-                super().set_value(wire, None if value in (None, "") else value)
-                # 默认提供商变了 → 默认模型的可选项跟着变，必须重绘
+                provider = None if value in (None, "") else value
+                super().set_value(wire, provider)
+                # 默认提供商变了 → 默认模型的可选项跟着变，且要收敛到合法值（对齐 Web）
+                self._sync_default_model(provider)
+                # 默认模型的选择随之变化，必须重绘
                 self._rerender()
                 return
         super().set_value(wire, value)
+
+    def _sync_default_model(self, provider: Optional[str]) -> None:
+        """默认提供商变化后，把 ``__default__`` 收敛到后端接受的合法状态。
+
+        后端要求 ``__default__`` 的 provider 与 model **必须成对出现**（只设其一会被
+        ``PUT /api/config/llm`` 以 400 拒绝）。这里对齐 Web ``watch(defaults.provider)``：
+
+        * 提供商清空 → 整个 ``__default__`` 清掉（否则会只剩 ``{"model": ...}`` 半个键）；
+        * 提供商下有模型 → 当前模型不属于它时，落到该提供商的第一个模型；
+        * 提供商下没有模型 → 整个 ``__default__`` 清掉（没有模型的默认提供商本就不合法）。
+        """
+        if not provider:
+            self._form.pop(LLM_DEFAULT_KEY, None)
+            return
+        models = sorted(llm_models(self._form.get(provider, {})))
+        current = llm_defaults(self._form)["model"]
+        if current and current in models:
+            return
+        if models:
+            assign_path(self._form, (LLM_DEFAULT_KEY, "model"), models[0])
+        else:
+            self._form.pop(LLM_DEFAULT_KEY, None)
 
     # -- 动作 -------------------------------------------------------------
 
@@ -387,9 +413,10 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
         if not isinstance(provider, dict):
             return
         provider.get("models", {}).pop(alias, None)
-        defaults = llm_defaults(self._form)
-        if defaults["provider"] == provider_id and defaults["model"] == alias:
-            self._form[LLM_DEFAULT_KEY] = {"provider": provider_id, "model": ""}
+        if llm_defaults(self._form)["provider"] == provider_id:
+            # 删掉的可能是默认模型 → 收敛到该提供商剩余模型（或清空 __default__），
+            # 不能留下 {"provider": ..., "model": ""} 这种会被后端 400 拒的半截配置。
+            self._sync_default_model(provider_id)
         self._rerender()
 
     def _rerender(self) -> None:

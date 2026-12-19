@@ -635,22 +635,13 @@ async def test_widget_events_write_back_to_form(offline_backend):
             pilot, lambda: panel._form["execution"].get("step_max_errors") == 7
         ), f"键入没有写回：{panel._form['execution']}"
 
-        # 2) Switch：点击（走 Switch.Changed）——值是反的才算换了
-        switch = panel.control("execution-bash-background-auto-notify")
-        before = bool(switch.value)
-        switch.value = not before
-        assert await _wait_until(
-            pilot,
-            lambda: panel._form["execution"].get("bash_background_auto_notify") is (not before),
-        ), f"开关没有写回：{panel._form['execution']}"
-
-        # 3) Select：选另一个枚举值（走 Select.Changed）
+        # 2) Select：选另一个枚举值（走 Select.Changed）
         panel.control("log-level").value = "DEBUG"
         assert await _wait_until(pilot, lambda: panel._form.get("log_level") == "DEBUG"), (
             f"下拉没有写回：{panel._form.get('log_level')!r}"
         )
 
-    # 4) TextArea：整块文本（走 TextArea.Changed）——MCP 的 args 是一行一个
+    # 3) TextArea：整块文本（走 TextArea.Changed）——MCP 的 args 是一行一个
     app = _make_app()
     async with app.run_test(size=(140, 60)) as pilot:
         panel = await _open_panel(pilot, app, "mcp")

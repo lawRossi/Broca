@@ -78,6 +78,8 @@ import { pickLastReplyText, shouldSpeak, toSpeakable, type ReplyFragment } from 
 import { voiceSelectOptions, normalizeVoiceOptions, type VoiceOption } from '../shared/ttsVoices'
 import { shouldBargeIn } from '../shared/bargein'
 import { shouldSuppressVad } from '../shared/echoGuard'
+import { shouldStopTtsOnAgentMessage } from '../shared/ttsStopOnMessage'
+import { decideVadOnVisibility, type VadVisibilityState } from '../shared/vadVisibility'
 import {
   activeRequest,
   classifyPermissionSpeech,
@@ -171,6 +173,11 @@ const tts = new TtsController({
   onDegrade: (message) => showBanner(message, 'warn'),
   onSpeakingChange: () => render(),
 })
+
+/** TTS 播报中且有新消息到来（属于当前选中会话/Agent）→ 立即停掉播报（新消息抢占，非 barge-in）。 */
+function stopTtsIfSpeaking(): void {
+  if (tts.isSpeaking) tts.stop()
+}
 
 const realtime = new RealtimeConnection({
   onConnect: () => {
@@ -680,6 +687,22 @@ async function toggleMic(): Promise<void> {
   render()
 }
 
+// 悬浮球可见性 → 隐藏时自动停止录音，重新显示时按需恢复（纯逻辑见 shared/vadVisibility.ts）
+let vadVisibility: VadVisibilityState = { pausedByHide: false }
+
+/** 主进程通知悬浮球 show/hide 时调用：隐藏停录音、显示（此前因隐藏而停的才）恢复录音。 */
+async function handleVisibilityChange(visible: boolean): Promise<void> {
+  const decision = decideVadOnVisibility(vadVisibility, visible, localVad.isRunning)
+  vadVisibility = decision.state
+  if (decision.stopVad) {
+    stopSpeaking()
+    await localVad.stop()
+    render()
+  } else if (decision.resumeVad) {
+    await startVad()
+  }
+}
+
 /** 回音保护：朗读中且回采无法被 AEC 消掉 → 静默 VAD（半双工退化，G5/F5）。 */
 function echoSuppress(): boolean {
   return shouldSuppressVad({
@@ -758,6 +781,8 @@ function announceRequest(req: PendingRequest): void {
   if (!config?.tts?.enabled) return
   const speakable = toSpeakable(requestAnnouncement(req))
   if (!speakable) return
+  // 新请求（ask_user / 权限）到来成为队首 → 停掉正在进行的朗读（旧回复 / 上一条请求），再朗读本条
+  tts.stop()
   tts.speak(speakable, { voiceName: config.tts.voice })
 }
 
@@ -1401,6 +1426,16 @@ function pushFeedMessage(raw: unknown): void {
 
 function handleAgentMessage(raw: unknown): void {
   const msg = raw as RawAgentMessage
+  // 新消息到来（属于当前选中会话/Agent）→ 若正在播报则立即停止（新消息抢占，非 barge-in）
+  if (
+    shouldStopTtsOnAgentMessage(
+      msg,
+      { sessionId: selectedSessionId, agentId: selectedAgentId },
+      tts.isSpeaking,
+    )
+  ) {
+    tts.stop()
+  }
   pushFeedMessage(msg)
   collectTtsFragment(msg)
 }
@@ -1445,6 +1480,8 @@ function handleErrorMessage(raw: unknown): void {
   >
   const content = nonEmptyStr(data.content) || nonEmptyStr(data.message) || '发生未知错误'
   const code = nonEmptyStr(data.error_code) || nonEmptyStr(data.code)
+  // 属于当前选中会话/Agent（或被展示的 server）错误 → 停掉正在进行的播报，让用户关注错误横幅
+  stopTtsIfSpeaking()
   showBanner(code ? `错误：${content}（${code}）` : `错误：${content}`, 'error')
 }
 
@@ -2260,6 +2297,7 @@ async function init(): Promise<void> {
   setupDeviceRecovery()
 
   window.voiceApi.onConfigChanged(onConfigChanged)
+  window.voiceApi.onVisibilityChanged((visible) => void handleVisibilityChange(visible))
   realtime.connect(config.backend.socketUrl)
 
   // 恢复上次选择（G2）

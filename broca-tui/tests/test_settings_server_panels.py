@@ -257,6 +257,45 @@ async def test_six_panels_order_matches_web(offline_backend):
 
 
 @pytest.mark.asyncio
+async def test_focused_settings_input_keeps_its_text_row(offline_backend):
+    """聚焦服务端分区的输入框后，文字不能消失（回归：``Input:focus`` 的 tall 边框挤掉内容行）。
+
+    历史 bug：``.settings-input`` 把 ``height`` 锁成 1、``border: none``，但 Textual 的
+    ``Input:focus { border: tall $border; }``（(0,1,1)）压过了 ``.settings-input``（(0,1,0)）。
+    聚焦后凭空长出的 2 行 tall 边框把仅有的 1 行内容区挤没 —— 输入框变成上下两条边框、
+    值一个字符都看不见。修法是在 ``.settings-input:focus``（(0,2,0)）里显式钉回
+    ``border: none``。这里用「聚焦前后 region 高度不变 + 渲染行里仍有值」来取证。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 45)) as pilot:
+        panel = await _open_panel(pilot, app, "general")
+        inp = panel.query_one("Input.settings-input", Input)
+        value = inp.value
+        assert value, "用例需要非空输入框，才能验证聚焦后文字仍在"
+
+        before = inp.region
+        strips_before = app.screen._compositor.render_strips()
+        row_before = strips_before[before.y].text
+
+        inp.focus()
+        assert await _wait_until(pilot, lambda: inp.has_focus)
+        await pilot.pause(0.1)
+
+        after = inp.region
+        assert after.height == before.height == 1, (
+            f"聚焦后输入框高度被撑开了：{before.height} → {after.height}"
+        )
+        assert inp.styles.border.top[0] in ("", "none"), (
+            f"聚焦后不应有边框：{inp.styles.border}"
+        )
+
+        strips_after = app.screen._compositor.render_strips()
+        row_after = strips_after[after.y].text
+        assert value in row_after, f"聚焦后输入框里的值消失了：{row_after!r}"
+        assert value in row_before  # 聚焦前本来就在（对照）
+
+
+@pytest.mark.asyncio
 async def test_llm_provider_cards_start_collapsed(offline_backend):
     """LLM 分区的提供商卡片默认**全部收起**（对齐 Web ``resetView``，不自动展开第一个）。"""
     app = _make_app()
@@ -502,4 +541,4 @@ def test_general_sections_cover_every_shown_field():
 
     sectioned = {spec.wire for section in GENERAL_SECTIONS for spec in section.fields}
     assert sectioned == {spec.wire for spec in GENERAL_FIELDS}
-    assert len(GENERAL_SECTIONS) == 5, [section.title for section in GENERAL_SECTIONS]
+    assert len(GENERAL_SECTIONS) == 4, [section.title for section in GENERAL_SECTIONS]

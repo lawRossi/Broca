@@ -12,7 +12,7 @@
 import { computed, ref, watch } from 'vue'
 import type { GeneralConfig } from '@broca/protocol'
 import { FETCH_PROVIDERS, LOG_LEVELS, SEARCH_PROVIDERS, toWirePayload, usePlatform } from '@broca/protocol'
-import { UiButton, UiIcon, UiInput, UiInputNumber, UiSelect, UiSwitch } from '@broca/ui'
+import { UiButton, UiIcon, UiInput, UiInputNumber, UiSelect } from '@broca/ui'
 import { readPath, writePath } from './extendedFields.ts'
 import { useAutoSave } from './useAutoSave.ts'
 import { createSaveNotifier, errorText, formatSavedAt } from './saveFeedback.ts'
@@ -69,10 +69,6 @@ function setValue(key: string, value: unknown): void {
 
 function setText(key: string, value: string): void {
   setValue(key, value)
-}
-
-function setBool(key: string, value: boolean): void {
-  setValue(key, Boolean(value))
 }
 
 function setNumber(key: string, value: number | null): void {
@@ -155,14 +151,6 @@ const EXEC_NUMBER_FIELDS = [
     min: 1,
     step: 10,
     hint: '普通工具调用超时时间（assign_task 除外）',
-  },
-  {
-    key: 'execution.agent_pause_min_timeout',
-    label: '暂停最短时长',
-    unit: '秒',
-    min: 1,
-    step: 5,
-    hint: 'agent_pause / /pause 的暂停时长下限：传更小的 timeout 会被抬到该值，不传则按该值暂停',
   },
   {
     key: 'execution.llm_timeout',
@@ -491,43 +479,6 @@ async function resetForm(): Promise<void> {
             />
             <p class="broca-general__hint">
               Agent 执行模式：non_blocking 为非阻塞执行（默认），blocking 为阻塞执行（修改后需重启后端生效）
-            </p>
-          </div>
-        </div>
-      </div>
-
-      <div class="broca-general__section broca-general__section--divided">
-        <h3>Agent 暂停</h3>
-        <p class="broca-general__section-hint">
-          显式暂停（agent_pause 工具 / /pause 命令）与后台命令完成通知；不存在任何自动暂停 （configs.json 的 execution
-          分组，修改后对新启动的 session 生效）
-        </p>
-        <div class="broca-general__row">
-          <label class="broca-general__label">启用暂停机制</label>
-          <div class="broca-general__control">
-            <UiSwitch
-              size="small"
-              :model-value="Boolean(read('execution.agent_pause_enabled') ?? true)"
-              data-testid="general-agent-pause-enabled"
-              @update:model-value="setBool('execution.agent_pause_enabled', $event)"
-            />
-            <p class="broca-general__hint">
-              关闭后 agent_pause 工具与 /pause 命令都会被拒绝，agent 状态永不进入 paused
-            </p>
-          </div>
-        </div>
-        <div class="broca-general__row">
-          <label class="broca-general__label">后台完成通知</label>
-          <div class="broca-general__control">
-            <UiSwitch
-              size="small"
-              :model-value="Boolean(read('execution.bash_background_auto_notify') ?? true)"
-              data-testid="general-bash-background-auto-notify"
-              @update:model-value="setBool('execution.bash_background_auto_notify', $event)"
-            />
-            <p class="broca-general__hint">
-              bash 后台命令结束时自动产生一条完成通知（当作普通 AGENT_NOTIFY，可唤醒暂停；每条命令会多一次 LLM
-              调用）。关闭后暂停中的等待只能靠超时结束
             </p>
           </div>
         </div>

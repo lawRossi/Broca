@@ -431,6 +431,50 @@ describe('shared settings panels (C10)', () => {
     wrapper.unmount()
   })
 
+  it('回归：删掉默认模型后默认模型自动收敛，保存的 wire 不含半截 __default__', async () => {
+    // 后端 PUT /api/config/llm 要求 __default__ 的 provider/model 成对，
+    // 旧写法删默认模型时把 model 置空 → 发出 { provider, model: '' } → 400。
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const source: LLMProviderConfig = {
+      base_url: 'https://api.openai.com/v1',
+      api_key: 'secret',
+      models: {
+        fast: { model: 'gpt-4o-mini', meta: { modality: { text: '' } } },
+        slow: { model: 'gpt-4o', meta: { modality: { text: '' } } },
+      },
+    }
+    const wrapper = mount(LLMConfigPanel, {
+      props: {
+        modelValue: { openai: source, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } },
+        requestSave,
+      },
+    })
+    await expandProvider(wrapper, 'openai')
+    await wrapper.get('[data-testid="llm-remove-model-fast"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    expect(saved[LLM_DEFAULT_KEY]).toEqual({ provider: 'openai', model: 'slow' })
+    wrapper.unmount()
+  })
+
+  it('回归：删掉默认提供商的唯一模型后清空 __default__，保存不再发半截配置', async () => {
+    const requestSave = vi.fn(async (_next: LLMWireConfig) => {})
+    const wrapper = mount(LLMConfigPanel, {
+      props: {
+        modelValue: { openai: openaiProvider, [LLM_DEFAULT_KEY]: { provider: 'openai', model: 'fast' } },
+        requestSave,
+      },
+    })
+    await expandProvider(wrapper, 'openai')
+    await wrapper.get('[data-testid="llm-remove-model-fast"]').trigger('click')
+    await nextTick()
+    await wrapper.find('[data-testid="llm-save"]').trigger('click')
+    const saved = requestSave.mock.calls[0]?.[0] as LLMWireConfig
+    expect(LLM_DEFAULT_KEY in saved).toBe(false)
+    wrapper.unmount()
+  })
+
   it('validates and saves tool permissions', async () => {
     const requestSave = vi.fn(async (_next: ToolPermissionConfig) => {})
     const wrapper = mount(ToolPermissionPanel, { props: { modelValue: tools, requestSave } })
@@ -563,13 +607,14 @@ describe('shared settings panels (C10)', () => {
   })
 })
 
-describe('Agent 暂停 / 后台通知配置项（execution 分组）', () => {
+describe('Agent 暂停配置项已从配置页移除（保留默认值）', () => {
   /**
-   * 真实事故回归：Phase 1–3 新增了 `agent_pause_enabled` /
-   * `agent_pause_min_timeout` / `bash_background_auto_notify` 三个配置项，但设置页
-   * 没渲染它们、后端白名单也没收录 ⇒ 生产环境设置页「保存」一直 400。
-   * 这里锁住三点：三项都能在面板上编辑、保存时是真正的布尔、已废弃的
-   * `assign_task_timeout` 不再出现在面板上（它已从 `ExecutionConfig` 删除）。
+   * 暂停机制（`agent_pause_enabled` / `agent_pause_min_timeout` /
+   * `bash_background_auto_notify`）已从配置页去掉：界面不再渲染这些控件，但配置
+   * 文件里仍保留默认值。锁住两点：
+   *   1. 面板上不再出现暂停相关控件（避免又悄悄加回来）；
+   *   2. 编辑其它字段保存时，pause 相关值原样保留（不会被表单丢掉/降级成字符串）。
+   * 已废弃的 `assign_task_timeout` 同样不出现在面板上（已从 `ExecutionConfig` 删除）。
    */
   const withPause: GeneralConfig = {
     ...general,
@@ -580,27 +625,26 @@ describe('Agent 暂停 / 后台通知配置项（execution 分组）', () => {
     },
   }
 
-  it('renders the two switches plus the floor field, and drops assign_task_timeout', () => {
+  it('no longer renders the pause switches or the floor field', () => {
     const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause } })
-    expect(wrapper.find('[data-testid="general-agent-pause-enabled"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="general-bash-background-auto-notify"]').exists()).toBe(true)
-    expect(wrapper.find('[data-testid="general-execution-agent_pause_min_timeout"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="general-agent-pause-enabled"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="general-bash-background-auto-notify"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="general-execution-agent_pause_min_timeout"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="general-execution-assign_task_timeout"]').exists()).toBe(false)
   })
 
-  it('saves the toggles as real booleans (never strings/numbers)', async () => {
+  it('preserves the pause defaults in the saved payload (values + types intact)', async () => {
     const requestSave = vi.fn(async (_next: GeneralConfig) => {})
     const wrapper = mount(GeneralConfigPanel, { props: { modelValue: withPause, requestSave } })
-    const switches = wrapper.findAllComponents({ name: 'UiSwitch' })
-    expect(switches).toHaveLength(2)
 
-    await switches[1]!.vm.$emit('update:modelValue', false)
+    // 改一个无关字段触发 dirty 再保存
+    await wrapper.find('[data-testid="general-log-file"] input').setValue('/tmp/agent.log')
     await nextTick()
     await wrapper.find('[data-testid="general-save"]').trigger('click')
 
     const payload = requestSave.mock.calls[0]?.[0] as GeneralConfig
     expect(payload.execution?.agent_pause_enabled).toBe(true)
-    expect(payload.execution?.bash_background_auto_notify).toBe(false)
+    expect(payload.execution?.bash_background_auto_notify).toBe(true)
     expect(typeof payload.execution?.bash_background_auto_notify).toBe('boolean')
     expect(payload.execution?.agent_pause_min_timeout).toBe(60)
   })

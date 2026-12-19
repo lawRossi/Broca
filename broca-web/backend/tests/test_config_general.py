@@ -90,9 +90,41 @@ def test_put_still_rejects_other_unknown_keys(client, config_path):
     assert "asr_typo" in resp.json()["detail"]
 
 
+def test_get_general_config_hides_legacy_storage_key(client, config_path):
+    """GET 的响应里没有遗留的 ``storage`` 分组（云端存储已移除）。"""
+    _write(config_path, {"log_level": "INFO", "storage": {"provider": "s3", "bucket": "b"}})
+
+    resp = client.get("/api/config/general")
+
+    assert resp.status_code == 200
+    data = resp.json()["data"]
+    assert data["log_level"] == "INFO"
+    assert "storage" not in data
+
+
+def test_storage_key_dropped(client, config_path):
+    """PUT 带遗留的 ``storage``：200（不是 400），写回文件里没有该键。
+
+    真实事故回归：移除云端存储配置后，老部署的 `configs.json` 仍残留 `storage`，
+    Web 设置页「保存」因为白名单不再收录它而一直 400。
+    """
+    _write(config_path, {"log_level": "INFO", "storage": {"provider": "s3"}})
+
+    resp = client.put(
+        "/api/config/general",
+        json={"config": {"log_level": "DEBUG", "storage": {"provider": "s3"}}},
+    )
+
+    assert resp.status_code == 200
+    stored = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "storage" not in stored
+    assert stored["log_level"] == "DEBUG"
+
+
 def test_deprecated_asr_key_is_absent_from_known_fields():
-    """白名单里不再有 ``asr``；它只在「已废弃」清单里出现一次。"""
+    """白名单里不再有 ``asr`` / ``storage``；它们只在「已废弃」清单里出现一次。"""
     assert "asr" not in config_api.KNOWN_GENERAL_CONFIG_FIELDS
-    assert deprecated_general_keys.DEPRECATED_GENERAL_CONFIG_KEYS == ("asr",)
+    assert "storage" not in config_api.KNOWN_GENERAL_CONFIG_FIELDS
+    assert deprecated_general_keys.DEPRECATED_GENERAL_CONFIG_KEYS == ("asr", "storage")
     assert not hasattr(config_api, "_validate_asr_config")
     assert not hasattr(config_api, "KNOWN_ASR_CONFIG_FIELDS")

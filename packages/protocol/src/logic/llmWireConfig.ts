@@ -17,7 +17,11 @@ import type { LLMConfig, LLMDefaultConfig, LLMWireConfig } from '../types/index.
 /** 工作集（提供商 + 可选全局默认 provider/model）→ 后端 wire 格式 */
 export function buildLLMWireConfig(config: LLMConfig, llmDefault: LLMDefaultConfig | undefined): LLMWireConfig {
   const full: LLMWireConfig = { ...config }
-  if (llmDefault?.provider) full[LLM_DEFAULT_KEY] = { ...llmDefault }
+  // 后端要求 `__default__` 的 provider 与 model **必须成对出现**（只设其一会让
+  // `PUT /api/config/llm` 以 400 拒绝：`'provider' and 'model' must be set together`）。
+  // 因此只在两者都非空时才注入 —— 避免「删掉默认模型后 model 被置空」「选了没有模型的
+  // 提供商」这类半截状态被发到后端。
+  if (llmDefault?.provider && llmDefault.model) full[LLM_DEFAULT_KEY] = { ...llmDefault }
   return full
 }
 

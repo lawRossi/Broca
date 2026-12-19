@@ -30,6 +30,7 @@ __all__ = [
     "model_extra_param_keys",
     "model_modality",
     "validate_llm",
+    "validate_llm_default",
 ]
 
 
@@ -106,9 +107,27 @@ def validate_llm(config: dict) -> Optional[str]:
             extra_body = model.get("extra_body")
             if extra_body is not None and not isinstance(extra_body, dict):
                 return f"模型「{alias}」的 extra_body 必须是 JSON 对象"
+    return validate_llm_default(config)
+
+
+def validate_llm_default(config: dict) -> Optional[str]:
+    """校验保留键 ``__default__``（与后端 ``_validate_llm_default`` 的成对规则一致）。
+
+    后端要求 provider 与 model **必须成对设置**（或同时留空）：只设其中一个会被
+    ``PUT /api/config/llm`` 以 400 拒绝（``'provider' and 'model' must be set together``）。
+    TUI 提前在这里拦住并给出可读提示，避免用户撞上后端那条生硬错误。
+    """
     defaults = config.get(LLM_DEFAULT_KEY)
-    if defaults is not None and not isinstance(defaults, dict):
+    if defaults is None:
+        return None
+    if not isinstance(defaults, dict):
         return "__default__ 必须是对象"
+    provider = defaults.get("provider")
+    model = defaults.get("model")
+    has_provider = isinstance(provider, str) and bool(provider.strip())
+    has_model = isinstance(model, str) and bool(model.strip())
+    if has_provider != has_model:
+        return "__default__ 的「默认提供商」与「默认模型」必须同时设置（或同时留空）"
     return None
 
 

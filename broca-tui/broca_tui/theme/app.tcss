@@ -2214,11 +2214,17 @@ App.-kbd-nav .crew-tab.active:focus {
     color: $broca-on-accent;
 }
 
-/* header 上的按钮压在品牌色上，用 on-accent 保证两套主题都读得清 */
+/* header 上的按钮压在品牌色上，用 on-accent 保证两套主题都读得清。
+   ``min-height: 1`` 与 ``.work-header .nav-button`` 同款：``.nav-button`` 默认
+   ``min-height: 3`` 会把 ``#settings-header``（``align: center middle``）里所有子控件
+   的包围盒撑到 3 行，垂直居中的偏移变成 0，标题就贴到页头最上沿（第 0 行）而不是
+   落进中间那一行。压回 1 行后，1 行高的标题与按钮在 3 行高的 header 里居中到第 1 行，
+   标题上方自然空出一行。 */
 #settings-header .nav-button,
 #settings-header .nav-button:focus {
     color: $broca-on-accent;
     border: none;
+    min-height: 1;
 }
 
 #settings-body {
@@ -2310,7 +2316,13 @@ Button.settings-nav-item.is-current {
 }
 
 .settings-input:focus {
+    /* 必须显式 ``border: none``：Textual 的 ``Input:focus`` 是 ``border: tall $border``
+       （(0,1,1)），会压过 ``.settings-input`` 的 ``border: none``（(0,1,0)）。而
+       ``.settings-input`` 又把 ``height`` 锁成 1 —— 聚焦后凭空长出的 2 行 tall 边框
+       把仅有的 1 行内容区挤没，文字就「聚焦后消失」了。这里（(0,2,0)）把边框钉回
+       none，聚焦只改背景，不改变高度。 */
     background: $primary 15%;
+    border: none;
 }
 
 .settings-actions {

@@ -823,6 +823,14 @@ if $ENABLE_DESKTOP; then
         # 桌面应用在 pnpm workspace 中构建，需先安装 workspace 依赖
         ensure_workspace_deps
 
+        # 防止 Spotlight 索引构建产物：否则 dist/mac-*/Broca Desktop.app 会和已安装到
+        # /Applications 的版本同时出现在 Spotlight，出现两个同名 app。
+        # 注意：必须在打包之前创建，因为 .metadata_never_index 只对「尚未被索引」的
+        # 目录生效，不会追溯清除已存在的索引项——埋得太晚（打包之后才 touch）会导致
+        # 构建产物已被 Spotlight 收录，出现两个同名 app。
+        mkdir -p "$DESKTOP_DIR/dist" 2>/dev/null || true
+        touch "$DESKTOP_DIR/dist/.metadata_never_index" 2>/dev/null || true
+
         # 1) 构建（electron-vite build → out/）
         # 2) 打包成系统应用（electron-builder 按 electron-builder.yml：
         #    mac → Broca Desktop.app / linux → AppImage；均已 ad-hoc 签名，不依赖 Apple 账号）
@@ -833,9 +841,6 @@ if $ENABLE_DESKTOP; then
             warn "桌面应用打包失败: $DESKTOP_PKG_OUTPUT"
             warn "可手动重试: cd $DESKTOP_DIR && pnpm package"
         else
-            # 防止 Spotlight 索引构建产物：否则 dist/mac-*/Broca Desktop.app 会和已安装到
-            # /Applications 的版本同时出现在 Spotlight，出现两个同名 app。
-            touch "$DESKTOP_DIR/dist/.metadata_never_index" 2>/dev/null || true
             # 3) 安装到系统「应用程序」位置
             if $IS_MACOS; then
                 DESKTOP_APP_SRC=$(ls -d "$DESKTOP_DIR"/dist/mac*/"Broca Desktop.app" 2>/dev/null | head -1 || true)
@@ -867,6 +872,11 @@ if $ENABLE_DESKTOP; then
                         DESKTOP_INSTALLED=true
                         DESKTOP_APP_PATH="$DEST_APP"
                         info "桌面应用已拷贝安装到: $DEST_APP"
+                        # 装好后删掉仓库里的构建产物（dist/mac*/Broca Desktop.app）：
+                        # 否则它既占空间，又会和 /Applications 的版本同时在 Spotlight 里
+                        # 显示成两个同名 app。.metadata_never_index 只能阻止「新」目录被索引，
+                        # 对已经被 Spotlight 收录过的旧产物无效，所以这里直接删掉最彻底。
+                        rm -rf "$DESKTOP_DIR"/dist/mac*/ 2>/dev/null || true
                     else
                         warn "安装到 /Applications 失败（权限不足？）"
                         warn "可手动复制: cp -R \"$DESKTOP_APP_SRC\" /Applications/"
@@ -894,6 +904,8 @@ DESKTOPEOF
                     DESKTOP_INSTALLED=true
                     DESKTOP_APP_PATH="$DEST_BIN"
                     info "桌面应用已安装: $DEST_BIN（已创建应用列表入口）"
+                    # 装好后删掉仓库里的 AppImage 构建产物，避免残留占用空间
+                    rm -f "$DESKTOP_APPIMAGE" 2>/dev/null || true
                 fi
             fi
         fi

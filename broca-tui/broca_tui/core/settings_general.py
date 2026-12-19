@@ -1,8 +1,11 @@
 """基础配置分区的字段表：与 Web ``GeneralConfigPanel.vue`` 的区块一一对应。
 
-区块顺序（= Web）：基础信息 → 执行引擎配置 → Agent 暂停 → Session Runner →
-搜索 API。每个字段都带 Web 的同一份文案（标签 / 单位 / 提示 /
+区块顺序（= Web）：基础信息 → 执行引擎配置 → Session Runner → 搜索 API。
+每个字段都带 Web 的同一份文案（标签 / 单位 / 提示 /
 枚举取值 / 最小值），界面层只负责摆控件。
+
+「Agent 暂停」区块（``agent_pause_enabled`` / ``agent_pause_min_timeout`` /
+``bash_background_auto_notify``）已从配置页移除，配置文件里保留默认值。
 """
 
 from __future__ import annotations
@@ -107,14 +110,6 @@ _EXECUTION = Section(
             hint="普通工具调用超时时间（assign_task 除外）",
         ),
         FieldSpec(
-            "execution.agent_pause_min_timeout",
-            "暂停最短时长",
-            kind="int",
-            unit="秒",
-            minimum=1,
-            hint="agent_pause / /pause 的暂停时长下限：传更小的 timeout 会被抬到该值，不传则按该值暂停",
-        ),
-        FieldSpec(
             "execution.llm_timeout",
             "LLM 请求超时",
             kind="float",
@@ -183,32 +178,6 @@ _EXECUTION = Section(
             kind="enum",
             options=EXECUTION_MODES,
             hint="non_blocking 为非阻塞执行（默认），blocking 为阻塞执行（修改后需重启后端生效）",
-        ),
-    ),
-)
-
-_AGENT_PAUSE = Section(
-    key="pause",
-    title="Agent 暂停",
-    hint=(
-        "显式暂停（agent_pause 工具 / /pause 命令）与后台命令完成通知；不存在任何自动暂停"
-        "（configs.json 的 execution 分组，修改后对新启动的 session 生效）"
-    ),
-    fields=(
-        FieldSpec(
-            "execution.agent_pause_enabled",
-            "启用暂停机制",
-            kind="bool",
-            hint="关闭后 agent_pause 工具与 /pause 命令都会被拒绝，agent 状态永不进入 paused",
-        ),
-        FieldSpec(
-            "execution.bash_background_auto_notify",
-            "后台完成通知",
-            kind="bool",
-            hint=(
-                "bash 后台命令结束时自动产生一条完成通知（当作普通 AGENT_NOTIFY，可唤醒暂停；"
-                "每条命令会多一次 LLM 调用）。关闭后暂停中的等待只能靠超时结束"
-            ),
         ),
     ),
 )
@@ -334,7 +303,6 @@ _SEARCH = Section(
 GENERAL_SECTIONS: tuple[Section, ...] = (
     _BASE,
     _EXECUTION,
-    _AGENT_PAUSE,
     _RUNNER,
     _SEARCH,
 )
