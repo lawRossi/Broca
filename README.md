@@ -41,6 +41,7 @@ git clone https://github.com/lawRossi/Broca && cd broca
 sh scripts/install.sh          # 或 broca service install；一键安装到 ~/.broca/
 # 首次使用需填写 ~/.broca/configs/llm_config.json 中的 API Key
 # 安装脚本会询问是否启用 HTTPS，也可用 --https / --no-https / --skip-frontend 指定
+# 加 --desktop 可额外打包并安装桌面语音悬浮球（Electron 应用）
 broca service start            # 启动 supervisor 托管的后端 + nginx 前端站点
 ```
 
@@ -79,7 +80,7 @@ Agent ──→ LoopEngine (薄编排) ──→ LLM Strategy → Tool Strategy
 | [多智能体编排](docs/orchestration.md) | 4 种拓扑的 YAML 示例、有向图模型、黑板、路由、循环控制、Demo |
 | [Skill 与命令系统](docs/skills-and-commands.md) | Skill 定义/来源管理/进化、命令架构与可用命令 |
 | [决策、通信与媒体](docs/advanced-features.md) | System One 决策、`communicate` 三种模式、`ref://` 媒体物化 |
-| [前端与客户端](docs/clients.md) | Web / TUI / VS Code 三端能力、三层共享包、workspace/CI 命令、截图能力 |
+| [前端与客户端](docs/clients.md) | Web / TUI / VS Code / 桌面语音悬浮球四端能力、三层共享包、workspace/CI 命令、截图能力 |
 | [前端扩展开发指南](docs/frontend-extension-development.md) · [迁移对照表](docs/frontend-migration-map.md) | 扩展点/slot/token、平台适配与旧文件迁移索引 |
 | [配置参考](docs/configuration.md) | configs.json、LLM、媒体、决策、Agent、MCP、环境变量、端口、环境隔离 |
 | [插件开发指南](docs/plugin-development-guide.md) | 组件接口、作用域、注册方式、开发示例、信任边界 |
@@ -92,6 +93,7 @@ Agent ──→ LoopEngine (薄编排) ──→ LLM Strategy → Tool Strategy
 |------|------|
 | `broca` / `broca tui` | 启动 TUI（默认行为） |
 | `broca web [frontend\|backend]` | 启动 Web 开发服务 |
+| `broca desktop` | 构建并启动桌面语音悬浮球（Electron） |
 | `broca service install/start/stop/restart/status` | 一键安装 / 管理生产服务 |
 | `broca run <yaml>` | 从 YAML 配置运行 Crew 编排 |
 | `broca worktree create/delete/list` | 管理 git worktree + 会话 |

@@ -2,7 +2,7 @@
 
 > [← 返回 README](../README.md)
 
-Broca 提供三种客户端：Web 前端、TUI 终端界面、VS Code 扩展，均通过 Socket.IO 与后端实时交互。安装方式见 [快速开始](getting-started.md)。
+Broca 提供四种客户端：Web 前端、TUI 终端界面、VS Code 扩展、桌面语音悬浮球，均通过 Socket.IO 与后端实时交互。安装方式见 [快速开始](getting-started.md)。
 
 ## TUI 终端界面
 
@@ -410,3 +410,14 @@ webview 侧 `App.vue` 的 `selectSession()` 因此不再 `autoConnectAndSubscrib
 `broca-vscode/src/extension/sessionSwitch.test.ts`（`planOpenInNewPanel`）、
 `broca-vscode/src/webview/src/app.wiring.test.ts`（两端接线守卫）、
 `broca-web/frontend/src/views/__tests__/chat.view.test.ts`（新标签页）。
+
+## 桌面语音悬浮球（Electron）
+
+`broca-desktop/` — 基于 Electron 的桌面语音交互悬浮球（透明、无边框、置顶、可鼠标穿透）。
+
+- **特性**：Silero VAD 切段 → 后端 `voice-input` 扩展 WebSocket ASR → 发送到选定会话的 Agent；实时消息展示；Edge TTS 朗读回复（含回音消除保护）；会话/Agent 选择面板；配置弹窗
+- **安装为系统应用**：`sh scripts/install.sh --desktop`（macOS → `/Applications/Broca Desktop.app`，统一 ad-hoc 签名；Linux → AppImage + 应用入口）
+- **命令行启动**：`broca desktop`（`--dev` 开发模式 / `--no-build` 跳过构建）
+- **配置**：唯一来源 `~/.broca/desktop/config.json`，默认后端 `http://localhost:9000` / `http://localhost:6868`
+
+详见 [broca-desktop/README.md](../broca-desktop/README.md)。

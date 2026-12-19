@@ -199,6 +199,13 @@ Broca/
 │   └── src/
 │       ├── extension/              # 扩展主逻辑
 │       └── webview/                # Chat Webview
+├── broca-desktop/                  # 桌面语音悬浮球（Electron）
+│   ├── electron-builder.yml        # 打包/签名配置（mac dir + ad-hoc，linux AppImage）
+│   └── src/
+│       ├── main/                   # 主进程（窗口 / 托盘 / 配置 IPC / TTS / REST 代理）
+│       ├── preload/                # 预加载脚本（暴露 voiceApi）
+│       ├── renderer/               # 渲染进程（悬浮球 UI / VAD / ASR / TTS / socket）
+│       └── shared/                 # 主/渲染共享纯逻辑（配置、VAD 门控、回音消除、消息展示）
 ├── alembic/                        # 顶层数据库迁移
 ├── configs/                        # 配置文件
 │   ├── configs.json                # 全局配置（含 execution 段）

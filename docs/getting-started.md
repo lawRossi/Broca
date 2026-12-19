@@ -38,6 +38,7 @@ sh scripts/install.sh
 | ----------- | ------ | ---- |
 | `--https` / `--no-https` | 交互询问 | HTTPS 时生成自签证书，HTTP 5166 自动重定向到 8443 |
 | `--skip-frontend` | 关闭 | 不构建前端/扩展，只安装后端 |
+| `--desktop` | 关闭 | 额外构建桌面应用（Electron 语音悬浮球 `broca-desktop`），打包并安装为系统应用（macOS → `/Applications`，Linux → AppImage + 应用入口） |
 | `PORT` | `9000` | 后端 HTTP 端口 |
 | `BROCA_SOCKETIO_PORT` | `6868` | Socket.IO 端口 |
 | `BROCA_WEB_DIST` | 空 | 使用预构建前端 dist，跳过构建 |
@@ -91,6 +92,7 @@ broca service stop
 |------|------|
 | `broca` / `broca tui` | 启动 TUI 终端界面（默认行为） |
 | `broca web [frontend\|backend]` | 启动 Web 开发服务（默认 7001 / 9001） |
+| `broca desktop` | 构建并启动桌面语音悬浮球（Electron）；`--dev` 开发模式、`--no-build` 跳过构建 |
 | `broca service install/start/stop/restart/status` | 一键安装 / 管理生产服务 |
 | `broca run <yaml>` | 从 YAML 配置运行 Crew 编排（支持 `--validate` 仅校验） |
 | `broca worktree create/delete/list` | 管理 git worktree 及关联会话 |
@@ -167,3 +169,30 @@ code --install-extension broca-vscode/broca-chat-0.1.0.vsix
 安装完成后，VS Code 左侧活动栏会出现 Broca 图标，点击即可使用。
 
 **配置连接**：扩展设置 `broca.serverUrl` / `broca.wsUrl` 默认指向 `http://localhost:9000` 和 `http://localhost:6868`，与 `install.sh` 的生产端口一致。若连接 `broca web` 开发服务（9001 / 6666）或 worktree，请在 VS Code 设置中搜索 `broca` 改为实际端口。
+
+## 桌面语音悬浮球（Electron）
+
+`broca-desktop/` 是一个 Electron 桌面应用：透明置顶悬浮球，支持语音输入（VAD → 后端 `voice-input` 扩展 ASR）、实时消息展示与 TTS 朗读。
+
+**安装为系统应用**（macOS → `/Applications/Broca Desktop.app`；Linux → AppImage + 应用入口）：
+
+```bash
+sh scripts/install.sh --desktop
+```
+
+安装脚本会用 `electron-builder` 打包（macOS 统一 **ad-hoc 签名**，不依赖 Apple 账号，任何机器可自行构建运行）。也可在仓库根手动构建/打包：
+
+```bash
+pnpm --filter broca-desktop build     # 构建到 out/
+pnpm --filter broca-desktop package   # electron-builder 打包
+```
+
+**命令行启动**（开发 / 手动）：
+
+```bash
+broca desktop              # 构建并启动（electron-vite preview）
+broca desktop --dev        # 开发模式（改代码自动重建/热更新）
+broca desktop --no-build   # 跳过构建，直接用已有 out/ 启动
+```
+
+**配置**：唯一来源 `~/.broca/desktop/config.json`（首次启动生成），默认后端地址 `http://localhost:9000` / `http://localhost:6868`（生产端口）。详见 [broca-desktop/README.md](../broca-desktop/README.md)。
