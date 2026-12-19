@@ -423,147 +423,11 @@ if (Test-Path $frontendSrc) {
 }
 
 # ============================================================================
-# Step 6: 配置文件上传存储 (交互式)
+# Step 6: 写入前端环境配置（API 基地址使用相对路径，由 nginx/IIS 代理）
 # ============================================================================
-Write-Step "Step 6/9: 配置文件上传存储..."
+Write-Step "Step 6/9: 写入前端环境配置..."
 
 $envFile = "$frontendDst\.env.production"
-
-function Has-StorageConfig {
-    param([string]$path)
-    if (-not (Test-Path $path)) { return $false }
-    $content = Get-Content $path -Raw
-    # Cloudflare R2
-    if ($content -match 'VITE_CLOUDFLARE_ACCOUNT_ID=' -and $content -match 'VITE_CLOUDFLARE_ACCESS_KEY_ID=' -and $content -match 'VITE_CLOUDFLARE_SECRET_ACCESS_KEY=') {
-        return $true
-    }
-    # Supabase S3
-    if ($content -match 'VITE_SUPABASE_URL=' -and $content -match 'VITE_SUPABASE_S3_ACCESS_KEY_ID=' -and $content -match 'VITE_SUPABASE_S3_SECRET_ACCESS_KEY=') {
-        return $true
-    }
-    return $false
-}
-
-if (Has-StorageConfig $envFile) {
-    Write-Info "检测到文件上传存储已配置。如需要更改，请编辑 $envFile 后重新构建前端。"
-} else {
-    Write-Host ""
-    Write-Host "  Broca 前端支持文件上传功能，需要配置 S3 兼容的存储后端。"
-    Write-Host "  支持的存储后端："
-    Write-Host "    (1) Cloudflare R2  — 推荐，免费额度高，全球加速"
-    Write-Host "    (2) Supabase S3    — 如已使用 Supabase 可复用"
-    Write-Host ""
-    Write-Host "  你可以现在配置，也可以跳过（之后手动编辑 .env.production 再构建）。"
-    Write-Host ""
-
-    Write-Prompt "是否配置文件上传存储？(y/N) "
-    $configureStorage = Read-Host
-    if ($configureStorage -match '^[Yy]') {
-        Write-Host ""
-        Write-Host "  选择存储后端:"
-        Write-Host "    (1) Cloudflare R2"
-        Write-Host "    (2) Supabase S3"
-        Write-Prompt "  请选择 (1 或 2): "
-        $storageChoice = Read-Host
-
-        switch ($storageChoice) {
-            "1" {
-                Write-Host ""
-                Write-Host "  Cloudflare R2 配置"
-                Write-Host "  ────────────────────────────────────────"
-                Write-Host "  需要 R2 存储的以下信息（可在 Cloudflare Dashboard > R2 获取）："
-                Write-Host ""
-
-                Write-Prompt "  Account ID: "
-                $cfAccountId = Read-Host
-
-                Write-Prompt "  Access Key ID: "
-                $cfAccessKey = Read-Host
-
-                Write-Prompt "  Secret Access Key: "
-                $cfSecret = Read-Host -AsSecureString
-                $cfSecretPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto([System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($cfSecret))
-
-                Write-Prompt "  Bucket 名称 [upload]: "
-                $cfBucket = Read-Host
-                if ([string]::IsNullOrWhiteSpace($cfBucket)) { $cfBucket = "upload" }
-
-                Write-Prompt "  公开访问域名 (可选): "
-                $cfPubUrl = Read-Host
-
-                if (-not [string]::IsNullOrWhiteSpace($cfAccountId) -and -not [string]::IsNullOrWhiteSpace($cfAccessKey) -and -not [string]::IsNullOrWhiteSpace($cfSecretPlain)) {
-                    # 写入 .env.production
-                    @"
-VITE_CLOUDFLARE_ACCOUNT_ID=$cfAccountId
-VITE_CLOUDFLARE_ACCESS_KEY_ID=$cfAccessKey
-VITE_CLOUDFLARE_SECRET_ACCESS_KEY=$cfSecretPlain
-VITE_CLOUDFLARE_BUCKET=$cfBucket
-"@ | Out-File $envFile -Encoding UTF8
-                    if (-not [string]::IsNullOrWhiteSpace($cfPubUrl)) {
-                        "VITE_CLOUDFLARE_PUBLIC_URL=$cfPubUrl" | Out-File $envFile -Append -Encoding UTF8
-                    } else {
-                        "# VITE_CLOUDFLARE_PUBLIC_URL=https://pub-xxxx.r2.dev" | Out-File $envFile -Append -Encoding UTF8
-                    }
-                    "# VITE_SUPABASE_URL=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_SUPABASE_S3_ACCESS_KEY_ID=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_SUPABASE_S3_SECRET_ACCESS_KEY=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_SUPABASE_BUCKET=" | Out-File $envFile -Append -Encoding UTF8
-                    Write-Info "Cloudflare R2 存储配置已保存。"
-                } else {
-                    Write-Warn "配置不完整（Account ID、Access Key、Secret 为必填），已跳过。"
-                    Write-Host "  可之后编辑 $envFile 手动配置。"
-                }
-                break
-            }
-            "2" {
-                Write-Host ""
-                Write-Host "  Supabase S3 配置"
-                Write-Host "  ────────────────────────────────────────"
-                Write-Host ""
-
-                Write-Prompt "  Supabase URL: "
-                $supabaseUrl = Read-Host
-
-                Write-Prompt "  S3 Access Key ID: "
-                $supabaseAccessKey = Read-Host
-
-                Write-Prompt "  S3 Secret Access Key: "
-                $supabaseSecret = Read-Host -AsSecureString
-                $supabaseSecretPlain = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto([System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($supabaseSecret))
-
-                Write-Prompt "  Bucket 名称 [upload]: "
-                $supabaseBucket = Read-Host
-                if ([string]::IsNullOrWhiteSpace($supabaseBucket)) { $supabaseBucket = "upload" }
-
-                if (-not [string]::IsNullOrWhiteSpace($supabaseUrl) -and -not [string]::IsNullOrWhiteSpace($supabaseAccessKey) -and -not [string]::IsNullOrWhiteSpace($supabaseSecretPlain)) {
-                    @"
-VITE_SUPABASE_URL=$supabaseUrl
-VITE_SUPABASE_S3_ACCESS_KEY_ID=$supabaseAccessKey
-VITE_SUPABASE_S3_SECRET_ACCESS_KEY=$supabaseSecretPlain
-VITE_SUPABASE_BUCKET=$supabaseBucket
-"@ | Out-File $envFile -Encoding UTF8
-                    "# VITE_CLOUDFLARE_ACCOUNT_ID=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_CLOUDFLARE_ACCESS_KEY_ID=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_CLOUDFLARE_SECRET_ACCESS_KEY=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_CLOUDFLARE_BUCKET=" | Out-File $envFile -Append -Encoding UTF8
-                    "# VITE_CLOUDFLARE_PUBLIC_URL=" | Out-File $envFile -Append -Encoding UTF8
-                    Write-Info "Supabase S3 存储配置已保存。"
-                } else {
-                    Write-Warn "配置不完整（URL、Access Key、Secret 为必填），已跳过。"
-                    Write-Host "  可之后编辑 $envFile 手动配置。"
-                }
-                break
-            }
-            default {
-                Write-Warn "无效选择，跳过存储配置。"
-                Write-Host "  可之后编辑 $envFile 手动配置。"
-            }
-        }
-    } else {
-        Write-Info "跳过文件上传存储配置。"
-        Write-Host "  如需后续配置，请编辑 $envFile 后重新构建前端。"
-    }
-}
 
 # API 基地址使用相对路径（由 nginx/IIS 代理）
 "# VITE_API_BASE_URL=" | Out-File $envFile -Append -Encoding UTF8
@@ -957,7 +821,6 @@ $installInfo = @{
     has_node        = $HasNode
     frontend_mode   = $(if ($HasNode) { "static" } else { "none" })
     frontend_dist   = $(if ($HasNode) { "$frontendDst\dist" } else { $null })
-    storage_configured = (Has-StorageConfig $envFile)
     backend_port    = 9001
     frontend_port   = $(if ($HasNode) { 7001 } else { $null })
 }

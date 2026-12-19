@@ -17,9 +17,7 @@ export interface UploadResult {
   /** Original file size / MIME — media refs carry both. */
   readonly size?: number
   readonly type?: string
-  /** Cloud storage key (S3 channel) — build a `cloud` media ref from it. */
-  readonly storageKey?: string
-  /** Backend local absolute path (no-cloud channel) — build a `local` media ref. */
+  /** Backend local absolute path — build a `local` media ref from it. */
   readonly localPath?: string
 }
 

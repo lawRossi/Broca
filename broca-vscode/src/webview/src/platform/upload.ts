@@ -20,14 +20,13 @@ export interface HostUploadPayload {
   readonly fileSize: number
 }
 
-/** 扩展 `fileUploaded` 下行载荷（S3 直传带 storageKey，本地落盘带 localPath）。 */
+/** 扩展 `fileUploaded` 下行载荷（本地落盘带 localPath + sha256）。 */
 export interface HostUploadedFile {
   readonly name: string
   readonly url: string
   readonly path: string
   readonly size: number
   readonly type: string
-  readonly storageKey?: string
   readonly localPath?: string
   readonly sha256?: string
 }
@@ -93,7 +92,6 @@ export async function uploadFileViaHost(
           url: payload.url,
           size: payload.size,
           type: payload.type,
-          storageKey: payload.storageKey,
           localPath: payload.localPath,
           sha256: payload.sha256,
         }),

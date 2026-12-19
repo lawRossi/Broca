@@ -54,7 +54,7 @@ class MySandboxExecutor(ToolExecutor):
 | [Playwright](https://playwright.dev/python/)　　　　　　　 | Web 抓取　　　　　　　　　 |
 | [MCP SDK / FastMCP](https://modelcontextprotocol.io/)　　 | MCP 工具接入　　　　　　　 |
 | [Pillow](https://pillow.readthedocs.io/)　　　　　　　　　 | 图片压缩（媒体物化）　　　 |
-| [boto3](https://boto3.amazonaws.com/v1/documentation/api/latest/index.html) / [httpx](https://www.python-httpx.org/) | S3 兼容存储读取 / Files API 上传 |
+| [httpx](https://www.python-httpx.org/) | Files API 上传 |
 
 ### Web 后端
 
@@ -62,7 +62,7 @@ class MySandboxExecutor(ToolExecutor):
 | --------------------------------------------| --------------------|
 | [FastAPI](https://fastapi.tiangolo.com/)　 | REST API 框架　　　|
 | [Uvicorn](https://www.uvicorn.org/)　　　　| ASGI 服务器　　　　|
-| [Supabase](https://supabase.com/)　　　　　| 用户认证与文件上传 |
+| [Supabase](https://supabase.com/)　　　　　| 用户认证 |
 | [Alembic](https://alembic.sqlalchemy.org/) | 数据库迁移　　　　 |
 
 ### 前端

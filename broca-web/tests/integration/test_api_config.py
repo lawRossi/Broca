@@ -923,7 +923,7 @@ class TestGeneralConfigAPI:
         )
 
         # 子分组对象同样必须在 general 白名单里（按分组校验/写回）
-        assert {"execution", "storage", "search"} <= set(KNOWN_GENERAL_CONFIG_FIELDS)
+        assert {"execution", "search"} <= set(KNOWN_GENERAL_CONFIG_FIELDS)
 
         missing_exec = {f.name for f in dataclass_fields(ExecutionConfig)} - set(
             KNOWN_EXECUTION_CONFIG_FIELDS

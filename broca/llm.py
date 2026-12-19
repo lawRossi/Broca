@@ -124,13 +124,8 @@ class LiteLLMClient(LLMClientABC):
 
         # 请求时媒体物化器：把 ref:// 物化为 base64 / files_api file 块。
         # LiteLLMClient 为 singleton，缓存按调用时 (session_id, agent_id) 选择目录。
-        try:
-            storage = get_configs().storage
-        except Exception:  # pragma: no cover - 容错
-            storage = None
         self._materializer = MediaMaterializer(
             config=self.config,
-            storage=storage,
             files_api_factory=make_files_api_factory(self.config),
             cache_factory=lambda s, a: MediaCache(s, a),
         )
@@ -138,33 +133,25 @@ class LiteLLMClient(LLMClientABC):
     @staticmethod
     def _resolve_file_ref_url(file: dict, file_url: str) -> str:
         """Build a ``ref://`` placeholder for an uploaded file part, or fall back
-        to the original ``file_url`` for backward compatibility.
+        to the original ``file_url``.
 
-        Kind is decided by explicit fields (no implicit heuristics):
-        1. non-empty ``storage_key`` → cloud (key=storage_key)
-        2. non-empty ``local_path`` → local (path=local_path)
-        3. absolute ``path`` → local (path=path)
-        4. relative ``path`` + url present → cloud (key=path)  [legacy shape]
-        5. otherwise → keep original ``file_url`` (no ref)
+        Only local refs are supported (external/cloud storage was removed):
+        1. non-empty ``local_path`` → local (path=local_path)
+        2. absolute ``path`` → local (path=path)
+        3. otherwise → keep original ``file_url`` (no ref)
         """
         sha256 = file.get("sha256") or ""
         mime = file.get("type") or ""
         size = file.get("size") or 0
 
-        storage_key = file.get("storage_key")
         local_path = file.get("local_path")
         path = file.get("path")
 
         meta: dict | None = None
-        if storage_key:
-            meta = {"kind": "cloud", "key": storage_key}
-        elif local_path:
+        if local_path:
             meta = {"kind": "local", "path": local_path}
         elif isinstance(path, str) and path and os.path.isabs(path):
             meta = {"kind": "local", "path": path}
-        elif isinstance(path, str) and path and file_url:
-            # Legacy shape: {"path": "uploads/..", "url": "https://r2.."}
-            meta = {"kind": "cloud", "key": path}
 
         if meta is None:
             return file_url

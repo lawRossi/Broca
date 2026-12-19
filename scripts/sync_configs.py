@@ -3,7 +3,7 @@
 
 由 install.sh 与 install.ps1 共同调用，统一跨平台的配置复制逻辑：
   1. configs.json      — 首次创建（复制源码并改写所有路径字段为实际安装路径）；
-                          已存在时合并缺失的子对象字段（execution/storage/search 等），
+                          已存在时合并缺失的子对象字段（execution/search 等），
                           保留用户自定义值。
   2. llm_config.json   — 首次创建（同时复制模板）。
   3. agents/           — 递归复制（覆盖更新）。

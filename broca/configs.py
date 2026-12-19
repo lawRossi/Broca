@@ -84,36 +84,6 @@ class ExecutionConfig:
 
 
 @dataclass
-class StorageConfig:
-    """文件上传存储配置（configs.json 的 storage 分组）"""
-
-    backend: str = ""  # "cloudflare" | "supabase" | ""
-    # Cloudflare R2
-    cloudflare_account_id: str = ""
-    cloudflare_access_key_id: str = ""
-    cloudflare_secret_access_key: str = ""
-    cloudflare_bucket: str = "upload"
-    cloudflare_public_url: str = ""
-    # Supabase S3
-    supabase_url: str = ""
-    supabase_s3_access_key_id: str = ""
-    supabase_s3_secret_access_key: str = ""
-    supabase_bucket: str = "upload"
-
-    @classmethod
-    def from_config(cls, config: dict) -> "StorageConfig":
-        """从 dict 创建/更新实例，过滤未知字段（就地修改 config dict）。"""
-        instance = cls()
-        known = {f.name for f in fields(cls)}
-        for key in list(config.keys()):
-            if key not in known:
-                del config[key]
-        for key, value in config.items():
-            setattr(instance, key, value)
-        return instance
-
-
-@dataclass
 class SearchConfig:
     """搜索 API 配置（configs.json 的 search 分组）"""
 
@@ -170,7 +140,6 @@ class BrocaConfig:
         self.api_server_url: str | None = None
         # 子配置
         self.execution = ExecutionConfig()
-        self.storage = StorageConfig()
         self.search = SearchConfig()
 
     @classmethod
@@ -182,9 +151,6 @@ class BrocaConfig:
             elif key == "execution" and isinstance(config[key], dict):
                 agent_config.execution = ExecutionConfig.from_config(config[key])
                 config[key] = agent_config.execution
-            elif key == "storage" and isinstance(config[key], dict):
-                agent_config.storage = StorageConfig.from_config(config[key])
-                config[key] = agent_config.storage
             elif key == "search" and isinstance(config[key], dict):
                 agent_config.search = SearchConfig.from_config(config[key])
                 config[key] = agent_config.search

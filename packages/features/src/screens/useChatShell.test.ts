@@ -42,7 +42,6 @@ function uploadedFile(overrides: Record<string, unknown> = {}) {
     path: '/tmp/a.txt',
     size: 3,
     type: 'text/plain',
-    storage_key: 'k-1',
     local_path: '/tmp/a.txt',
     sha256: 'sha',
     upload_time: '2026-01-01T00:00:00.000Z',
@@ -126,7 +125,7 @@ describe('useChatShell — 发送与动作', () => {
     shell.handlers.sendWithFiles({ text: '  hi  ', files: [uploadedFile() as never] })
 
     expect(messageSpy).toHaveBeenCalledWith('hi', undefined, [
-      expect.objectContaining({ name: 'a.txt', sha256: 'sha', storage_key: 'k-1', local_path: '/tmp/a.txt' }),
+      expect.objectContaining({ name: 'a.txt', sha256: 'sha', local_path: '/tmp/a.txt' }),
     ])
     expect(send).toHaveBeenCalledWith(
       webViewToExtensionChannels.sendMessage.name,

@@ -185,13 +185,13 @@ class TestDataclassFields:
         assert "runner_heartbeat_interval" in field_names
         assert "runner_ipc_queue_size" in field_names
 
-    def test_storage_config_fields(self):
-        from broca.configs import StorageConfig
+    def test_storage_config_removed(self):
+        """外部存储（Cloudflare R2 / Supabase S3）配置已移除。"""
+        import broca.configs as configs_mod
+        from broca.configs import BrocaConfig
 
-        field_names = {f.name for f in fields(StorageConfig)}
-        assert "backend" in field_names
-        assert "cloudflare_bucket" in field_names
-        assert "supabase_bucket" in field_names
+        assert not hasattr(configs_mod, "StorageConfig")
+        assert not hasattr(BrocaConfig(), "storage")
 
     def test_search_config_fields(self):
         from broca.configs import SearchConfig

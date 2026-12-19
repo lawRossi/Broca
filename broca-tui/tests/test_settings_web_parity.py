@@ -194,26 +194,6 @@ async def test_general_sections_match_web(offline_backend):
             assert " ".join(section.hint.split())[:24] in " ".join(texts), section.title
 
 
-@pytest.mark.asyncio
-async def test_general_storage_fields_follow_backend(offline_backend):
-    """「文件上传存储」是条件区块：只有 `storage.backend` 选中后端时才展开其字段。"""
-    app = _make_app()
-    async with app.run_test(size=(140, 45)) as pilot:
-        panel = await _open_panel(pilot, app, "general")
-        assert panel.has_control("storage-backend")
-        assert not panel.has_control("storage-cloudflare-account-id"), "未选后端却展开了字段"
-
-        await _set_select(pilot, panel, "storage-backend", "cloudflare")
-        assert await _wait_until(pilot, lambda: panel.has_control("storage-cloudflare-account-id")), (
-            "选了 cloudflare 后端但字段没有展开"
-        )
-        assert not panel.has_control("storage-supabase-url"), "另一侧的字段被一起渲染了"
-
-        await _set_select(pilot, panel, "storage-backend", "supabase")
-        assert await _wait_until(pilot, lambda: panel.has_control("storage-supabase-url"))
-        assert not panel.has_control("storage-cloudflare-account-id")
-
-
 # ---------------------------------------------------------------------------
 # LLMConfigPanel.vue：默认项 + 提供商卡片 + 模型卡片
 # ---------------------------------------------------------------------------

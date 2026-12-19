@@ -239,17 +239,6 @@ class TestNonWireImageMime:
         assert "image_url" not in part
 
     @pytest.mark.asyncio
-    async def test_svg_cloud_ref_downgraded_to_text_link(self):
-        mat = MediaMaterializer(make_config())
-        ref = encode_media_ref(
-            {"kind": "cloud", "key": "uploads/x.svg", "url": "https://cdn/x.svg",
-             "sha256": "a", "mime": "image/svg+xml", "size": 100}
-        )
-        out = await mat.materialize_messages(image_msg(ref), "prov", "m")
-        assert out[0]["content"][0]["type"] == "text"
-        assert "https://cdn/x.svg" in out[0]["content"][0]["text"]
-
-    @pytest.mark.asyncio
     async def test_svg_mime_with_charset_param_downgraded(self):
         mat = MediaMaterializer(make_config())
         ref = encode_media_ref(

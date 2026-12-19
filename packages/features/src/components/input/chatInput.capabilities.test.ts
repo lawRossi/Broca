@@ -84,7 +84,6 @@ describe('shared ChatInput attachments (C05/C07)', () => {
       size: 12,
       type: 'image/png',
       sha256: 'sha-x',
-      storage_key: 'uploads/20260101/shot.png',
       local_path: '/tmp/shot.png',
     }
     const adapter: AttachmentAdapter = { upload: vi.fn().mockResolvedValue(uploaded) }

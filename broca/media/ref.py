@@ -8,12 +8,11 @@
 
 编码格式：``ref://`` + base64url(json.dumps(meta))（无 padding）。
 
-两种 kind：
-- ``cloud``: ``{kind, key, url, sha256, mime, size}`` —— 已上传云存储。
+唯一 kind：
 - ``local``: ``{kind, path, url, sha256, mime, size}`` —— 本地文件，物化直接读盘。
 
-其中 ``url`` 用于前端展示（cloud 为公网 URL，local 为后端 /files/raw 预览地址），
-``key`` / ``path`` 用于服务端物化取数。``url`` 允许为空（如 TUI 场景无展示需求）。
+其中 ``url`` 用于前端展示（后端 /files/raw 预览地址），``path`` 用于服务端物化取数。
+``url`` 允许为空（如 TUI 场景无展示需求）。
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ REF_SCHEME = "ref://"
 _COMMON_REQUIRED = ("kind", "url", "sha256", "mime", "size")
 # 各 kind 额外的必填字段
 _KIND_REQUIRED = {
-    "cloud": ("key",),
     "local": ("path",),
 }
 _VALID_KINDS = tuple(_KIND_REQUIRED.keys())
@@ -49,8 +47,8 @@ def encode_media_ref(meta: dict[str, Any]) -> str:
     """把 ref 元数据编码为 ``ref://...`` 字符串。
 
     Args:
-        meta: 至少含 ``kind``（``cloud``|``local``）、``url``、``sha256``、``mime``、
-            ``size``；``cloud`` 额外含 ``key``，``local`` 额外含 ``path``。
+        meta: 至少含 ``kind``（``local``）、``url``、``sha256``、``mime``、``size``，
+            以及 ``local`` 额外的 ``path``。
 
     Returns:
         ``ref://`` 前缀的自包含字符串。

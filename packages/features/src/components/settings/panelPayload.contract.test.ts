@@ -57,12 +57,6 @@ const llm: LLMWireConfig = { openai, [LLM_DEFAULT_KEY]: { provider: 'openai', mo
 const general: GeneralConfig = {
   log_level: 'INFO',
   execution: { llm_retry_delay: 3, agent_pause_enabled: true },
-  storage: {
-    backend: 'cloudflare',
-    cloudflare_account_id: 'acc',
-    cloudflare_access_key_id: 'ak',
-    cloudflare_secret_access_key: 'sk',
-  },
 }
 const tools: ToolPermissionConfig = { tools: { bash: 'ask', read_file: 'allow' } }
 const mcp: McpConfig = { demo: { url: 'https://mcp.example.com', headers: { Authorization: 'Bearer x' } } }

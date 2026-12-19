@@ -1,7 +1,7 @@
 """Task 3.4: 端到端回归测试（media ref → 物化 → wire）。
 
 场景：
-1. 云端图片（parse_message 产出 ref）→ get_stream_response 最终 wire 为 base64。
+1. 本地图片（parse_message 产出 ref）→ get_stream_response 最终 wire 为 base64。
 2. DeepSeek files_api 配置 → POST /files 上传 → wire 为双 key 块；上传失败 → LLMError。
 3. 历史重建后再请求 → 仍为 base64（缓存命中，不重复读取存储字节）。
 4. 缓存 TTL vs 文件保留期：缓存命中时源文件已删仍可物化；缓存未命中且源文件已删 → 报错。
@@ -49,7 +49,8 @@ def image_msg(ref):
     ]}]
 
 
-def user_message_with_cloud_file(png: bytes):
+def user_message_with_local_file(png: bytes, path):
+    path.write_bytes(png)
     return Message(
         message_id=f"msg_{uuid.uuid4().hex[:16]}",
         session_id="s",
@@ -59,9 +60,9 @@ def user_message_with_cloud_file(png: bytes):
             "content": "hi",
             "files": [{
                 "name": "a.png",
-                "url": "https://cdn/a.png",
+                "url": f"/api/files/raw?path={path}",
                 "type": "image/png",
-                "storage_key": "uploads/a.png",
+                "local_path": str(path),
                 "sha256": hashlib.sha256(png).hexdigest(),
                 "size": len(png),
             }],
@@ -87,29 +88,23 @@ def _fake_acompletion(captured):
     return fake
 
 
-class TestScenario1CloudToBase64:
+class TestScenario1LocalToBase64:
     @pytest.mark.asyncio
-    async def test_cloud_ref_materializes_to_base64(self, monkeypatch):
+    async def test_local_ref_materializes_to_base64(self, tmp_path, monkeypatch):
         png = make_png()
+        p = tmp_path / "a.png"
         client = LiteLLMClient(config=make_config())
-        # 1. parse_message 产出 ref（cloud）
-        parsed = client.parse_message("deepseek", "m", user_message_with_cloud_file(png))
-        img_part = [p for p in parsed["content"] if p.get("type") == "image_url"][0]
+        # 1. parse_message 产出 ref（local）
+        parsed = client.parse_message("deepseek", "m", user_message_with_local_file(png, p))
+        img_part = [p2 for p2 in parsed["content"] if p2.get("type") == "image_url"][0]
         ref_url = img_part["image_url"]["url"]
         assert decode_media_ref(ref_url) is not None  # 是 ref，不是 base64
         assert not ref_url.startswith("data:")
 
-        # 2. mock 云端读取 + acompletion
-        from broca.media import storage as storage_mod
-
-        async def fake_read(st, ref):
-            return png
-
-        monkeypatch.setattr(storage_mod, "read_cloud_bytes", fake_read)
         captured = {}
         monkeypatch.setattr("broca.llm.acompletion", _fake_acompletion(captured))
 
-        # 3. 发请求
+        # 2. 发请求 → 物化为 base64
         await _drain(client.get_stream_response(
             "deepseek", "m", [parsed], None, agent_id="a1", session_id="s1",
         ))
@@ -182,26 +177,28 @@ class TestScenario2DeepSeekFilesApi:
 
 class TestScenario3CacheReuse:
     @pytest.mark.asyncio
-    async def test_second_request_hits_cache_no_storage_read(self, monkeypatch):
+    async def test_second_request_hits_cache_no_disk_read(self, tmp_path, monkeypatch):
         png = make_png()
+        p = tmp_path / "a.png"
         client = LiteLLMClient(config=make_config())
-        parsed = client.parse_message("deepseek", "m", user_message_with_cloud_file(png))
-        from broca.media import storage as storage_mod
+        parsed = client.parse_message("deepseek", "m", user_message_with_local_file(png, p))
+        from broca.media.materializer import MediaMaterializer
 
         reads = {"n": 0}
+        orig = MediaMaterializer._read_local_bytes
 
-        async def fake_read(st, ref):
+        async def counting(self, ref):
             reads["n"] += 1
-            return png
+            return await orig(self, ref)
 
-        monkeypatch.setattr(storage_mod, "read_cloud_bytes", fake_read)
+        monkeypatch.setattr(MediaMaterializer, "_read_local_bytes", counting)
         captured = {}
         monkeypatch.setattr("broca.llm.acompletion", _fake_acompletion(captured))
 
         for _ in range(2):
             await _drain(client.get_stream_response("deepseek", "m", [parsed], None,
                                                     agent_id="a1", session_id="s1"))
-        # 第二次命中 base64 缓存 → 仅读取一次存储
+        # 第二次命中 base64 缓存 → 仅读取一次磁盘
         assert reads["n"] == 1
 
 

@@ -363,7 +363,7 @@ padding、`12px` 标题字号、`600` 字重、`18px` 的图标按钮高度）�
 
    | 端口 | 宿主来源 | 缺失后的症状 |
    |---|---|---|
-   | `:attachment-adapter`（`hostBridge.uploadFile`） | Web：S3 直传 / 后端落盘；VS Code：webview 读 base64 → 扩展 `uploadFile` → `fileUploaded` | 📎 与**粘贴/拖拽**都不出现、不生效 |
+   | `:attachment-adapter`（`hostBridge.uploadFile`） | Web：后端落盘；VS Code：webview 读 base64 → 扩展 `uploadFile` → `fileUploaded` | 📎 与**粘贴/拖拽**都不出现、不生效 |
    | `:draft-storage`（`platform.storage`） | 两端 `StoragePort` | 草稿不跨页面保留 |
 
    **语音输入不是端口，是组件 token**（Phase 3 起）：`ChatInput` 只注入 `BrocaRegistryKey`，用

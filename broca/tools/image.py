@@ -5,12 +5,9 @@ Reads a local image file and injects an image_url message into the LLM
 context so the model can "see" the image.
 
 The injected ``image_url`` uses a lightweight ``ref://`` reference (see
-``broca.media.ref``) instead of embedding bytes or a fragile public URL:
-
-- If cloud storage (Cloudflare R2 / Supabase) is configured, the file is
-  uploaded and the ref is ``kind="cloud"`` (with a public display URL).
-- Otherwise no upload happens and the ref is ``kind="local"`` (display URL
-  points at the backend ``/api/files/raw`` endpoint).
+``broca.media.ref``) instead of embedding bytes or a fragile public URL. The
+ref is always ``kind="local"`` (display URL points at the backend
+``/api/files/raw`` endpoint); no external/cloud upload happens.
 
 The actual wire representation (base64 / files_api file_id) is produced later,
 only right before the request is sent to the LLM.
@@ -27,11 +24,9 @@ import asyncio
 import hashlib
 import mimetypes
 import uuid
-from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
-from broca.configs import get_configs
 from broca.logging_config import get_logger
 from broca.media.materializer import MediaMaterializer
 from broca.media.ref import encode_media_ref
@@ -74,13 +69,6 @@ def _generate_unique_filename(original_name: str) -> str:
     return f"{sanitized}_{unique_id}.{ext}" if ext else f"{sanitized}_{unique_id}"
 
 
-def _generate_storage_path(original_name: str) -> str:
-    """Generate S3 storage path: uploads/YYYYMMDD/{encoded_filename}_{uuid6}.ext"""
-    safe_filename = _generate_unique_filename(original_name)
-    date_str = datetime.now().strftime("%Y%m%d")
-    return f"uploads/{date_str}/{safe_filename}"
-
-
 def _sha256_file(path: Path, chunk_size: int = 1024 * 1024) -> str:
     """Compute the SHA-256 hex digest of a file by reading it in chunks."""
     h = hashlib.sha256()
@@ -102,7 +90,7 @@ def _local_preview_url(abs_path: Path) -> str:
 
 
 class ReadImage(Tool):
-    """Read a local image file and upload it to cloud storage so the LLM can see it."""
+    """Read a local image file and inject it into the LLM context so it can see it."""
     is_readonly = True
 
     @property
@@ -169,23 +157,6 @@ class ReadImage(Tool):
             logger.warning("Could not check image modality, assuming not supported")
             return False
 
-    def _create_s3_client(self, storage) -> "boto3.client":
-        """Create a boto3 S3 client based on StorageConfig (delegates to media.storage)."""
-        from broca.media.storage import build_s3_client
-
-        return build_s3_client(storage)
-
-    def _get_public_url_base(self, storage) -> str:
-        """Get the public URL base for uploaded files (delegates to media.storage)."""
-        from broca.media.storage import get_public_url_base
-
-        return get_public_url_base(storage)
-
-    def _get_bucket(self, storage) -> str:
-        from broca.media.storage import get_bucket
-
-        return get_bucket(storage)
-
     # ------------------------------------------------------------------
     # main execution
     # ------------------------------------------------------------------
@@ -249,56 +220,17 @@ class ReadImage(Tool):
                 content=f"读取图片文件失败: {e}",
             )
 
-        # 4. Branch: cloud storage configured → upload & build cloud ref;
-        #    otherwise → no upload, build local ref (no cloud storage required).
-        storage = get_configs().storage
-        use_cloud = bool(
-            storage.backend and storage.backend in ("cloudflare", "supabase")
-        )
-
-        if use_cloud:
-            storage_path = _generate_storage_path(file_path.name)
-            bucket = self._get_bucket(storage)
-
-            def _sync_upload():
-                s3_client = self._create_s3_client(storage)
-                s3_client.upload_file(
-                    str(file_path),
-                    bucket,
-                    storage_path,
-                    ExtraArgs={"ContentType": mime_type},
-                )
-
-            try:
-                await asyncio.to_thread(_sync_upload)
-            except Exception as e:
-                logger.error(f"Image upload failed: {e}")
-                return ToolResult(
-                    status=ToolStatus.ERROR,
-                    content=f"图片上传失败: {e}",
-                )
-
-            public_url_base = self._get_public_url_base(storage)
-            display_url = f"{public_url_base}/{storage_path}"
-            ref_meta = {
-                "kind": "cloud",
-                "key": storage_path,
-                "url": display_url,
-                "sha256": sha256,
-                "mime": mime_type,
-                "size": size,
-            }
-        else:
-            # Local ref: no S3 upload. Display url points at backend /api/files/raw.
-            display_url = _local_preview_url(abs_path)
-            ref_meta = {
-                "kind": "local",
-                "path": str(abs_path),
-                "url": display_url,
-                "sha256": sha256,
-                "mime": mime_type,
-                "size": size,
-            }
+        # 4. Build a local ref (no external upload). Display url points at the
+        #    backend /api/files/raw endpoint.
+        display_url = _local_preview_url(abs_path)
+        ref_meta = {
+            "kind": "local",
+            "path": str(abs_path),
+            "url": display_url,
+            "sha256": sha256,
+            "mime": mime_type,
+            "size": size,
+        }
 
         # Check if model supports image input
         supports_image = self._check_modality(context)
@@ -343,11 +275,8 @@ class ReadImage(Tool):
             "type": mime_type,
             "sha256": sha256,
             "size": size,
+            "local_path": ref_meta["path"],
         }
-        if ref_meta["kind"] == "cloud":
-            file_data["storage_key"] = ref_meta["key"]
-        else:
-            file_data["local_path"] = ref_meta["path"]
 
         db_data = {
             "content": "Image Readed",

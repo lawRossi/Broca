@@ -1,6 +1,5 @@
 import * as vscode from 'vscode'
 import { pushEnvelope } from '@broca/protocol'
-import { createHash } from 'crypto'
 import { AuthManager } from './auth'
 import { ConfigManager } from './config'
 import { ApiClient } from './api'
@@ -1266,107 +1265,9 @@ export class ChatWebViewManager {
     payload: { fileName: string; fileType: string; base64Data: string; fileSize: number },
   ) {
     try {
-      // 生成唯一文件名和路径（不依赖 userId，使用 uploads/日期 路径）
-      const parts = payload.fileName.split('.')
-      const extension = parts.length > 1 ? parts.pop() : ''
-      const nameWithoutExt = parts.join('.')
-      const uniqueId = Math.random().toString(36).substring(6)
-      // 使用 encodeURIComponent 编码非 ASCII 字符（如中文），避免 S3 Key 编码问题
-      const sanitizedName = encodeURIComponent(nameWithoutExt)
-      const safeFilename = extension ? `${sanitizedName}_${uniqueId}.${extension}` : `${sanitizedName}_${uniqueId}`
-
-      const now = new Date()
-      const year = now.getFullYear()
-      const month = String(now.getMonth() + 1).padStart(2, '0')
-      const day = String(now.getDate()).padStart(2, '0')
-      const path = `uploads/${year}${month}${day}/${safeFilename}`
-
-      // 将 base64 转为 Buffer
-      const buffer = Buffer.from(payload.base64Data, 'base64')
-
-      // 从后端 API 获取 storage 配置（与 Web 端一致）
-      const general = await this.apiClient.getGeneralConfig()
-      const storage = general?.storage
-      let s3Endpoint: string
-      let s3Bucket: string
-      let s3Credentials: { accessKeyId: string; secretAccessKey: string }
-      let publicUrlBase: string
-
-      if (
-        storage?.backend === 'cloudflare' &&
-        storage.cloudflare_account_id &&
-        storage.cloudflare_access_key_id &&
-        storage.cloudflare_secret_access_key
-      ) {
-        // Cloudflare R2
-        const accountId = storage.cloudflare_account_id
-        s3Endpoint = `https://${accountId}.r2.cloudflarestorage.com`
-        s3Bucket = storage.cloudflare_bucket || 'upload'
-        s3Credentials = {
-          accessKeyId: storage.cloudflare_access_key_id,
-          secretAccessKey: storage.cloudflare_secret_access_key,
-        }
-        publicUrlBase = storage.cloudflare_public_url || `https://${s3Bucket}.${accountId}.r2.dev`
-      } else if (
-        storage?.backend === 'supabase' &&
-        storage.supabase_url &&
-        storage.supabase_s3_access_key_id &&
-        storage.supabase_s3_secret_access_key
-      ) {
-        // Supabase Storage (S3 兼容端点)
-        const supabaseUrl = storage.supabase_url
-        s3Endpoint = `${supabaseUrl}/storage/v1/s3`
-        s3Bucket = storage.supabase_bucket || 'upload'
-        s3Credentials = {
-          accessKeyId: storage.supabase_s3_access_key_id,
-          secretAccessKey: storage.supabase_s3_secret_access_key,
-        }
-        publicUrlBase = `${supabaseUrl}/storage/v1/object/public/${s3Bucket}`
-      } else {
-        // 未配置云存储 → 与 Web 端一致，走后端本地落盘通道（`POST /api/files/upload`）。
-        // 这样「无云存储」环境下 VS Code 的 📎 / 粘贴上传也不再整体失败。
-        await this.uploadFileToBackend(panel, payload)
-        return
-      }
-
-      // 统一使用 S3 兼容 API 上传
-      const { S3Client, PutObjectCommand } = await import('@aws-sdk/client-s3')
-      const s3Client = new S3Client({
-        region: 'auto',
-        endpoint: s3Endpoint,
-        credentials: s3Credentials,
-        forcePathStyle: true,
-      })
-
-      await s3Client.send(
-        new PutObjectCommand({
-          Bucket: s3Bucket,
-          Key: path,
-          Body: buffer,
-          ContentType: payload.fileType,
-          // Path is unique per upload (timestamp + random id) → bytes at a
-          // given key never change. Cloudflare R2 custom domains only cache
-          // objects that carry Cache-Control; without it every <img> load is
-          // cf-cache-status: DYNAMIC and pays a full round-trip to the bucket.
-          CacheControl: 'public, max-age=31536000, immutable',
-        }),
-      )
-
-      const url = `${publicUrlBase}/${path}`
-
-      const sha = createHash('sha256').update(buffer).digest('hex')
-      this.postToPanel(panel, {
-        type: 'fileUploaded',
-        payload: {
-          name: payload.fileName,
-          url,
-          path,
-          size: payload.fileSize,
-          type: payload.fileType,
-          storageKey: path,
-          sha256: sha,
-        },
-      } as ExtensionToWebView)
+      // 统一走后端本地落盘通道（`POST /api/files/upload`）。
+      // 外部对象存储（Cloudflare R2 / Supabase S3）直传通道已移除。
+      await this.uploadFileToBackend(panel, payload)
     } catch (error: any) {
       console.error('[UploadFile] Failed:', error.message)
       this.postToPanel(panel, {
@@ -1377,7 +1278,7 @@ export class ChatWebViewManager {
   }
 
   /**
-   * 无云存储时的兜底通道：`POST /api/files/upload`（后端本地落盘）。
+   * 本地落盘通道：`POST /api/files/upload`（后端本地盘）。
    *
    * 返回的 `url` 是后端产出的 API 相对地址（`/api/files/raw?path=…`），webview 侧
    * 用 `mediaBaseUrl`（`${serverUrl}/api`）解析成绝对地址后渲染缩略图；`local_path`

@@ -1,7 +1,7 @@
-"""基础配置分区的字段表：与 Web ``GeneralConfigPanel.vue`` 的六个区块一一对应。
+"""基础配置分区的字段表：与 Web ``GeneralConfigPanel.vue`` 的区块一一对应。
 
 区块顺序（= Web）：基础信息 → 执行引擎配置 → Agent 暂停 → Session Runner →
-文件上传存储 → 搜索 API。每个字段都带 Web 的同一份文案（标签 / 单位 / 提示 /
+搜索 API。每个字段都带 Web 的同一份文案（标签 / 单位 / 提示 /
 枚举取值 / 最小值），界面层只负责摆控件。
 """
 
@@ -14,7 +14,6 @@ from broca_tui.core.settings_spec import (
     FETCH_PROVIDERS,
     LOG_LEVELS,
     SEARCH_PROVIDERS,
-    STORAGE_BACKENDS,
     TOOL_EXECUTION_MODES,
     FieldSpec,
     Section,
@@ -286,88 +285,6 @@ _RUNNER = Section(
     ),
 )
 
-_STORAGE = Section(
-    key="storage",
-    title="文件上传存储",
-    hint="配置文件上传的 S3 兼容存储后端（configs.json 的 storage 分组，修改后即时生效）",
-    fields=(
-        FieldSpec(
-            "storage.backend",
-            "存储后端",
-            kind="enum",
-            options=STORAGE_BACKENDS,
-            hint="选择存储后端以启用文件上传功能（留空 = 不启用）",
-        ),
-        # ---- Cloudflare R2（storage.backend == cloudflare 时展示）----
-        FieldSpec(
-            "storage.cloudflare_account_id",
-            "Account ID",
-            group="cloudflare",
-            placeholder="Cloudflare Account ID",
-            hint="Cloudflare Dashboard → R2 → 概览页面查看",
-        ),
-        FieldSpec(
-            "storage.cloudflare_access_key_id",
-            "Access Key ID",
-            group="cloudflare",
-            placeholder="API Token Access Key ID",
-            hint="Cloudflare Dashboard → R2 → 管理 API 令牌",
-        ),
-        FieldSpec(
-            "storage.cloudflare_secret_access_key",
-            "Secret Access Key",
-            group="cloudflare",
-            placeholder="API Token Secret Access Key",
-            secret=True,
-            hint="与 Access Key ID 成对使用，保存后即时生效",
-        ),
-        FieldSpec(
-            "storage.cloudflare_bucket",
-            "Bucket 名称",
-            group="cloudflare",
-            placeholder="upload",
-            hint="留空默认使用 upload",
-        ),
-        FieldSpec(
-            "storage.cloudflare_public_url",
-            "公开访问域名",
-            group="cloudflare",
-            placeholder="可选，留空自动生成 https://<bucket>.<account>.r2.dev",
-            hint="自定义公开访问域名（如使用 Cloudflare 自定义域名时填写）",
-        ),
-        # ---- Supabase S3（storage.backend == supabase 时展示）----
-        FieldSpec(
-            "storage.supabase_url",
-            "Project URL",
-            group="supabase",
-            placeholder="如 https://xxx.supabase.co",
-            hint="Supabase Dashboard → Settings → API → Project URL",
-        ),
-        FieldSpec(
-            "storage.supabase_s3_access_key_id",
-            "S3 Access Key ID",
-            group="supabase",
-            placeholder="S3 Access Key ID",
-            hint="Supabase Dashboard → Storage → Settings → S3 Credentials",
-        ),
-        FieldSpec(
-            "storage.supabase_s3_access_key_secret",
-            "S3 Secret Access Key",
-            group="supabase",
-            placeholder="S3 Secret Access Key",
-            secret=True,
-            hint="与 S3 Access Key ID 成对使用，保存后即时生效",
-        ),
-        FieldSpec(
-            "storage.supabase_bucket",
-            "Bucket 名称",
-            group="supabase",
-            placeholder="upload",
-            hint="留空默认使用 upload",
-        ),
-    ),
-)
-
 _SEARCH = Section(
     key="search",
     title="搜索 API",
@@ -413,17 +330,16 @@ _SEARCH = Section(
     ),
 )
 
-#: 基础配置的六个区块（**顺序即界面顺序**）。
+#: 基础配置的区块（**顺序即界面顺序**）。
 GENERAL_SECTIONS: tuple[Section, ...] = (
     _BASE,
     _EXECUTION,
     _AGENT_PAUSE,
     _RUNNER,
-    _STORAGE,
     _SEARCH,
 )
 
-#: 基础配置展示的全部字段（区块展开；含 storage 的条件字段）。
+#: 基础配置展示的全部字段（区块展开）。
 GENERAL_FIELDS: tuple[FieldSpec, ...] = tuple(
     spec for section in GENERAL_SECTIONS for spec in section.fields
 )
@@ -444,16 +360,6 @@ GENERAL_OMITTED: dict[str, str] = {
 GENERAL_EXTRA: dict[str, str] = {
     "execution.tool_execution_mode": "Web「执行引擎配置」区块的工具执行模式下拉",
     "execution.execution_mode": "Web「执行引擎配置」区块的 Agent 执行模式下拉",
-    "storage.backend": "Web「文件上传存储」区块的存储后端下拉",
-    "storage.cloudflare_account_id": "Web「文件上传存储」的 Cloudflare 分支",
-    "storage.cloudflare_access_key_id": "Web「文件上传存储」的 Cloudflare 分支",
-    "storage.cloudflare_secret_access_key": "Web「文件上传存储」的 Cloudflare 分支",
-    "storage.cloudflare_bucket": "Web「文件上传存储」的 Cloudflare 分支",
-    "storage.cloudflare_public_url": "Web「文件上传存储」的 Cloudflare 分支",
-    "storage.supabase_url": "Web「文件上传存储」的 Supabase 分支",
-    "storage.supabase_s3_access_key_id": "Web「文件上传存储」的 Supabase 分支",
-    "storage.supabase_s3_access_key_secret": "Web「文件上传存储」的 Supabase 分支",
-    "storage.supabase_bucket": "Web「文件上传存储」的 Supabase 分支",
     "search.default_search_provider": "Web「搜索 API」区块的默认搜索 Provider 下拉",
     "search.default_fetch_provider": "Web「搜索 API」区块的默认抓取 Provider 下拉",
 }

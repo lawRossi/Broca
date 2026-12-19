@@ -40,24 +40,6 @@ def validate_general(config: dict) -> Optional[str]:
         if spec.minimum is not None and value < spec.minimum:
             return f"{spec.label} 必须是不小于 {_num(spec.minimum)} 的数字"
 
-    backend = str(dig(config, "storage.backend") or "")
-    required = {
-        "cloudflare": (
-            ("storage.cloudflare_account_id", "Account ID"),
-            ("storage.cloudflare_access_key_id", "Access Key ID"),
-            ("storage.cloudflare_secret_access_key", "Secret Access Key"),
-        ),
-        "supabase": (
-            ("storage.supabase_url", "Project URL"),
-            ("storage.supabase_s3_access_key_id", "S3 Access Key ID"),
-            ("storage.supabase_s3_access_key_secret", "S3 Secret Access Key"),
-        ),
-    }
-    labels = {"cloudflare": "Cloudflare R2", "supabase": "Supabase S3"}
-    for wire, label in required.get(backend, ()):
-        if not str(dig(config, wire) or "").strip():
-            return f"选择 {labels[backend]} 后，{label} 为必填项"
-
     for spec in GENERAL_FIELDS:
         if spec.kind != "enum" or not spec.options:
             continue

@@ -44,7 +44,6 @@ KNOWN_GENERAL_CONFIG_FIELDS = (
     "socket_server_url",
     "api_server_url",
     "execution",
-    "storage",
     "search",
 )
 # execution 分组下的已知字段（执行引擎相关；顺序保持写回）
@@ -86,19 +85,6 @@ _EXECUTION_ENUM_FIELDS = {
     "tool_execution_mode": VALID_TOOL_EXECUTION_MODES,
     "execution_mode": VALID_EXECUTION_MODES,
 }
-# storage 分组下的已知字段（文件上传存储相关）
-KNOWN_STORAGE_CONFIG_FIELDS = (
-    "backend",
-    "cloudflare_account_id",
-    "cloudflare_access_key_id",
-    "cloudflare_secret_access_key",
-    "cloudflare_bucket",
-    "cloudflare_public_url",
-    "supabase_url",
-    "supabase_s3_access_key_id",
-    "supabase_s3_secret_access_key",
-    "supabase_bucket",
-)
 VALID_LOG_LEVELS = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
 VALID_PERMISSIONS = {"allow", "ask", "forbidden"}
 # search 分组下的已知字段（搜索 API 密钥、地址与默认 provider）
@@ -111,7 +97,6 @@ KNOWN_SEARCH_CONFIG_FIELDS = (
 )
 VALID_SEARCH_PROVIDERS = {"tavily", "anysearch"}
 VALID_FETCH_PROVIDERS = {"anysearch", "playwright"}
-VALID_STORAGE_BACKENDS = {"cloudflare", "supabase"}
 
 
 def _resolve_general_config_path() -> Path:
@@ -346,33 +331,6 @@ def _validate_execution_config(config: Any) -> None:
             )
 
 
-def _validate_storage_config(config: Any) -> None:
-    """校验 storage 分组：必须 object；所有字段值必须为字符串（允许空）；未知字段直接报错。"""
-    if not isinstance(config, dict):
-        raise HTTPException(status_code=400, detail="Storage config field 'storage' must be an object")
-    unknown = [key for key in config if key not in KNOWN_STORAGE_CONFIG_FIELDS]
-    if unknown:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"Unknown storage config field(s): {sorted(unknown)}. "
-                f"Allowed fields: {list(KNOWN_STORAGE_CONFIG_FIELDS)}"
-            ),
-        )
-    for key, value in config.items():
-        if value is not None and not isinstance(value, str):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Storage config field '{key}' must be a string",
-            )
-    backend = config.get("backend")
-    if backend is not None and backend != "" and backend not in VALID_STORAGE_BACKENDS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Storage config field 'backend' must be one of {sorted(VALID_STORAGE_BACKENDS)} or empty string",
-        )
-
-
 def _validate_search_config(config: Any) -> None:
     """校验 search 分组：必须 object；所有字段值必须为字符串；
     provider 字段值必须合法；未知字段直接报错。"""
@@ -440,8 +398,6 @@ def _validate_general_config(config: Any) -> None:
     for key, value in config.items():
         if key == "execution":
             _validate_execution_config(value)
-        elif key == "storage":
-            _validate_storage_config(value)
         elif key == "search":
             _validate_search_config(value)
         elif key in KNOWN_GENERAL_CONFIG_FIELDS:
@@ -471,14 +427,6 @@ def _filter_general_config(config: dict[str, Any]) -> dict[str, Any]:
                     fk: exec_src[fk]
                     for fk in KNOWN_EXECUTION_CONFIG_FIELDS
                     if fk in exec_src
-                }
-        elif key == "storage":
-            storage_src = config[key]
-            if isinstance(storage_src, dict):
-                result[key] = {
-                    fk: storage_src[fk]
-                    for fk in KNOWN_STORAGE_CONFIG_FIELDS
-                    if fk in storage_src
                 }
         elif key == "search":
             search_src = config[key]

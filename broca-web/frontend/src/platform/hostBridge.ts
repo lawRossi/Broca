@@ -45,7 +45,7 @@ export const webHostBridge: HostBridge = {
       content instanceof File
         ? content
         : new File([content instanceof Blob ? content : new Blob([String(content)])], request.name)
-    // C07: S3 direct upload with sha256 when configured, backend local disk otherwise.
+    // 统一走后端本地落盘通道（返回 local_path + sha256）。
     const result = await uploadToStorage(file, request.path)
     return {
       path: result.path,
@@ -53,7 +53,6 @@ export const webHostBridge: HostBridge = {
       url: result.url,
       size: result.size ?? file.size,
       type: result.type || file.type,
-      storageKey: result.storage_key,
       localPath: result.local_path,
     }
   },

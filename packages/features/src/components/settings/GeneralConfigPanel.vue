@@ -5,7 +5,7 @@
  * 结构对齐 `main` 分支 web 版 `views/settings/GeneralConfigPanel.vue`：
  * 顶部工具栏（保存状态 + 配置文件路径 + 重置 / 保存）、
  * 基础字段（数据库目录 / 日志文件 / 日志级别 / LLM 配置文件 / SocketIO / API 地址）、
- * 执行引擎配置、Session Runner、文件上传存储、搜索 API 五个区块。
+ * 执行引擎配置、Session Runner、搜索 API 四个区块。
  * 语音参数（ASR）不再由核心设置页管理：它属于 `extensions/voice-input` 的扩展配置文件
  * （`<configs.json 同目录>/extensions/voice-input/configs.json`，Phase 3 Task 3.5）。
  */
@@ -299,10 +299,6 @@ const EXECUTION_MODE_OPTIONS = [
   { label: 'Non-blocking（非阻塞，默认）', value: 'non_blocking', disabled: false },
   { label: 'Blocking（阻塞）', value: 'blocking', disabled: false },
 ]
-const STORAGE_BACKEND_OPTIONS = [
-  { label: 'Cloudflare R2（推荐，免费额度高，全球加速）', value: 'cloudflare', disabled: false },
-  { label: 'Supabase S3', value: 'supabase', disabled: false },
-]
 const LOG_LEVEL_OPTIONS = LOG_LEVELS.map((value) => ({ label: value, value, disabled: false }))
 const SEARCH_PROVIDER_OPTIONS = SEARCH_PROVIDERS.map((value) => ({ label: value, value, disabled: false }))
 const FETCH_PROVIDER_OPTIONS = FETCH_PROVIDERS.map((value) => ({ label: value, value, disabled: false }))
@@ -319,41 +315,6 @@ function validate(): string | null {
     if (value === undefined || value === null) continue
     if (typeof value !== 'number' || Number.isNaN(value) || value < field.min) {
       return `${field.label} 必须是不小于 ${field.min} 的数字`
-    }
-  }
-  const backend = String(read('storage.backend') ?? '')
-  if (backend === 'cloudflare') {
-    for (const key of [
-      'storage.cloudflare_account_id',
-      'storage.cloudflare_access_key_id',
-      'storage.cloudflare_secret_access_key',
-    ]) {
-      if (!String(read(key) ?? '').trim()) {
-        return `选择 Cloudflare R2 后，${
-          {
-            'storage.cloudflare_account_id': 'Account ID',
-            'storage.cloudflare_access_key_id': 'Access Key ID',
-            'storage.cloudflare_secret_access_key': 'Secret Access Key',
-          }[key]
-        } 为必填项`
-      }
-    }
-  }
-  if (backend === 'supabase') {
-    for (const key of [
-      'storage.supabase_url',
-      'storage.supabase_s3_access_key_id',
-      'storage.supabase_s3_access_key_secret',
-    ]) {
-      if (!String(read(key) ?? '').trim()) {
-        return `选择 Supabase S3 后，${
-          {
-            'storage.supabase_url': 'Project URL',
-            'storage.supabase_s3_access_key_id': 'S3 Access Key ID',
-            'storage.supabase_s3_access_key_secret': 'S3 Secret Access Key',
-          }[key]
-        } 为必填项`
-      }
     }
   }
   return null
@@ -408,8 +369,6 @@ async function resetForm(): Promise<void> {
   cancelAutoSave()
   reset(props.modelValue)
 }
-
-const storageBackend = computed(() => String(read('storage.backend') ?? ''))
 </script>
 
 <template>
@@ -597,144 +556,6 @@ const storageBackend = computed(() => String(read('storage.backend') ?? ''))
             <p class="broca-general__hint">{{ field.hint }}</p>
           </div>
         </div>
-      </div>
-
-      <div class="broca-general__section broca-general__section--divided">
-        <h3>文件上传存储</h3>
-        <p class="broca-general__section-hint">
-          配置文件上传的 S3 兼容存储后端（configs.json 的 storage 分组，修改后即时生效）
-        </p>
-        <div class="broca-general__row">
-          <label class="broca-general__label">存储后端</label>
-          <div class="broca-general__control">
-            <UiSelect
-              size="small"
-              clearable
-              :model-value="storageBackend"
-              :options="STORAGE_BACKEND_OPTIONS"
-              placeholder="请选择存储后端"
-              data-testid="general-storage-backend"
-              @update:model-value="setText('storage.backend', String($event ?? ''))"
-            />
-            <p v-if="!storageBackend" class="broca-general__hint broca-general__hint--warn">
-              请选择存储后端以启用文件上传功能
-            </p>
-          </div>
-        </div>
-
-        <template v-if="storageBackend === 'cloudflare'">
-          <div class="broca-general__row">
-            <label class="broca-general__label">Account ID</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="Cloudflare Account ID"
-                :model-value="textOf('storage.cloudflare_account_id')"
-                @update:model-value="setText('storage.cloudflare_account_id', $event)"
-              />
-              <p class="broca-general__hint">Cloudflare Dashboard → R2 → 概览页面查看</p>
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">Access Key ID</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="API Token Access Key ID"
-                :model-value="textOf('storage.cloudflare_access_key_id')"
-                @update:model-value="setText('storage.cloudflare_access_key_id', $event)"
-              />
-              <p class="broca-general__hint">Cloudflare Dashboard → R2 → 管理 API 令牌</p>
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">Secret Access Key</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                show-password
-                placeholder="API Token Secret Access Key"
-                :model-value="textOf('storage.cloudflare_secret_access_key')"
-                @update:model-value="setText('storage.cloudflare_secret_access_key', $event)"
-              />
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">Bucket 名称</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="upload"
-                :model-value="textOf('storage.cloudflare_bucket') || 'upload'"
-                @update:model-value="setText('storage.cloudflare_bucket', $event)"
-              />
-              <p class="broca-general__hint">留空默认使用 upload</p>
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">公开访问域名</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="可选，留空自动生成 https://<bucket>.<account>.r2.dev"
-                :model-value="textOf('storage.cloudflare_public_url')"
-                @update:model-value="setText('storage.cloudflare_public_url', $event)"
-              />
-              <p class="broca-general__hint">自定义公开访问域名（如使用 Cloudflare 自定义域名时填写）</p>
-            </div>
-          </div>
-        </template>
-
-        <template v-if="storageBackend === 'supabase'">
-          <div class="broca-general__row">
-            <label class="broca-general__label">Project URL</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="如 https://xxx.supabase.co"
-                :model-value="textOf('storage.supabase_url')"
-                @update:model-value="setText('storage.supabase_url', $event)"
-              />
-              <p class="broca-general__hint">Supabase Dashboard → Settings → API → Project URL</p>
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">S3 Access Key ID</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="S3 Access Key ID"
-                :model-value="textOf('storage.supabase_s3_access_key_id')"
-                @update:model-value="setText('storage.supabase_s3_access_key_id', $event)"
-              />
-              <p class="broca-general__hint">Supabase Dashboard → Storage → Settings → S3 Credentials</p>
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">S3 Secret Access Key</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                show-password
-                placeholder="S3 Secret Access Key"
-                :model-value="textOf('storage.supabase_s3_access_key_secret')"
-                @update:model-value="setText('storage.supabase_s3_access_key_secret', $event)"
-              />
-            </div>
-          </div>
-          <div class="broca-general__row">
-            <label class="broca-general__label">Bucket 名称</label>
-            <div class="broca-general__control">
-              <UiInput
-                size="small"
-                placeholder="upload"
-                :model-value="textOf('storage.supabase_bucket') || 'upload'"
-                @update:model-value="setText('storage.supabase_bucket', $event)"
-              />
-              <p class="broca-general__hint">留空默认使用 upload</p>
-            </div>
-          </div>
-        </template>
       </div>
 
       <div class="broca-general__section broca-general__section--divided">

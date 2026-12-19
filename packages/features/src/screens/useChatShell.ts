@@ -178,7 +178,7 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
 
   /**
    * C05/C07 附件上传端口：两端同一套（VS Code webview 读成 base64 交给扩展宿主上传，
-   * 扩展再落 S3 或后端本地盘）。`sha256` / `storage_key` / `local_path` 必须一并回传，
+   * 扩展再落后端本地盘）。`sha256` / `local_path` 必须一并回传，
    * 后端才能据此物化媒体引用。
    */
   const attachmentAdapter: AttachmentAdapter | undefined = platform.hostBridge
@@ -192,7 +192,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
             size: result.size ?? file.size,
             type: result.type || file.type,
             sha256: result.sha256,
-            storage_key: result.storageKey,
             local_path: result.localPath,
           }
         },
@@ -264,7 +263,7 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
       })
       return
     }
-    // `UploadedFileData` → 消息体需要的 media-ref 形状（保留 sha256/storage_key/local_path）。
+    // `UploadedFileData` → 消息体需要的 media-ref 形状（保留 sha256/local_path）。
     const files = payload.files.length
       ? payload.files.map((file) => ({
           name: file.name,
@@ -272,7 +271,6 @@ export function useChatShell(options: UseChatShellOptions = {}): ChatShellBindin
           path: file.path,
           size: file.size,
           type: file.type,
-          storage_key: file.storage_key,
           local_path: file.local_path,
           sha256: file.sha256,
           upload_time: file.upload_time,

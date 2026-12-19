@@ -96,9 +96,9 @@ class TestParseMessageCleanPart:
                 "files": [
                     {
                         "name": "a.png",
-                        "url": "https://cdn/a.png",
+                        "url": "/api/files/raw?path=/tmp/a.png",
                         "type": "image/png",
-                        "storage_key": "uploads/a.png",
+                        "local_path": "/tmp/a.png",
                         "sha256": "abc",
                         "size": 10,
                     }

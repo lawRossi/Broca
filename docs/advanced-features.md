@@ -115,11 +115,11 @@ communication_policy:
 
 ## 媒体处理
 
-**核心文件**: `broca/media/`（`ref.py`、`materializer.py`、`files_api.py`、`deepseek_files.py`、`cache.py`、`storage.py`）
+**核心文件**: `broca/media/`（`ref.py`、`materializer.py`、`files_api.py`、`deepseek_files.py`、`cache.py`）
 
 图片/文件以轻量、自包含的 `ref://` 字符串持久化在消息历史中（而非 base64 或会过期的公开 URL），仅在 LLM 请求发出前由 `MediaMaterializer` 物化为线上格式；调用方的上下文历史不会被修改。
 
-- **引用格式**：`ref://` + unpadded base64url(JSON)，元数据含 `kind`（`cloud` / `local`）、`url`（展示用）、`sha256`、`mime`、`size`，以及 `key`（云端对象键）或 `path`（本地路径）
+- **引用格式**：`ref://` + unpadded base64url(JSON)，元数据含 `kind`（`local`）、`url`（展示用）、`sha256`、`mime`、`size`，以及 `path`（本地路径）
 - **物化决策**（逐 part）：
   1. 模型未声明对应模态 → 降级为文本 `文件链接：<url>`
   2. 配置了 Files API 且大小未超 `max_size_mb`（默认 64） → 上传并注入 `file_id`
@@ -127,6 +127,5 @@ communication_policy:
   4. 超限时对图片按最长边 2048 压缩并多档质量重试；仍超限或读取/上传失败则抛错（**不会静默回退到裸 URL**）
 - **Files API**：`FilesApiStrategy` 抽象 + `register_strategy` 注册，当前实现为 DeepSeek Files API（`multipart/form-data` 上传，支持 `expires_after`），响应中的 `file_id` 同时以 `{"type": "file", "file": {"file_id": ...}}` 形式提供给 LiteLLM
 - **缓存**：`MediaCache` 按 `{root}/{session_id}/{agent_id}/` 分目录持久化，TTL 3 天，原子写入；base64、file_id、压缩字节均可缓存；会话删除时由 `SessionCleanupService` 一并清理
-- **云端读取**：`storage.py` 支持 S3 兼容存储（Cloudflare / Supabase）与 httpx HTTP 回退
 
 `LiteLLMClient` 在 `acompletion()` / `get_stream_response()` 前调用 `materialize_messages()`；`read_image` 工具负责生成引用元数据并注入多模态消息。相关配置见 [媒体配置](configuration.md#媒体配置)。

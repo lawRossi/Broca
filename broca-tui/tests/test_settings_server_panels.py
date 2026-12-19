@@ -497,9 +497,9 @@ def test_extra_registry_points_at_keys_the_generated_map_misses():
 
 
 def test_general_sections_cover_every_shown_field():
-    """基础配置的六个区块必须把 GENERAL_FIELDS 全部收进去（字段不能「漏渲染」）。"""
+    """基础配置的区块必须把 GENERAL_FIELDS 全部收进去（字段不能「漏渲染」）。"""
     from broca_tui.core.settings_fields import GENERAL_SECTIONS
 
     sectioned = {spec.wire for section in GENERAL_SECTIONS for spec in section.fields}
     assert sectioned == {spec.wire for spec in GENERAL_FIELDS}
-    assert len(GENERAL_SECTIONS) == 6, [section.title for section in GENERAL_SECTIONS]
+    assert len(GENERAL_SECTIONS) == 5, [section.title for section in GENERAL_SECTIONS]

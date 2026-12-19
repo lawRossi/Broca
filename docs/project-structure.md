@@ -23,7 +23,6 @@ Broca/
 │   │   ├── files_api.py            # FilesApiStrategy 抽象 + 注册表
 │   │   ├── deepseek_files.py       # DeepSeek Files API 实现
 │   │   ├── cache.py                # 每 Agent 持久化缓存（TTL 3 天）
-│   │   ├── storage.py              # S3 / HTTP 字节读取
 │   │   └── errors.py               # 媒体错误类型
 │   ├── session/                    # 会话管理
 │   │   ├── database.py             # 数据库连接

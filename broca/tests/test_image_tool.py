@@ -3,30 +3,25 @@ ReadImage Tool 单元测试
 
 覆盖：
 - 文件校验（不存在 / 非图片格式）
-- 存储配置校验（未配置 / Cloudflare / Supabase）
-- S3 上传成功/失败（mock boto3）
+- 本地 ref 构造（read_image 始终走本地 ref，不触网）
 - ToolResult extra_context_messages 格式
 - 消息序列顺序（tool result 在 user image message 之前）
 - build_history_from_session 重建
 - parse_message 多模态消息处理
 """
 
-import asyncio
 import json
 import os
 import tempfile
 import uuid
-from datetime import datetime
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from broca.tools.tool import ToolCallContext, ToolResult, ToolStatus
 from broca.tools.image import (
     ReadImage,
-    _generate_storage_path,
     _generate_unique_filename,
-    SUPPORTED_IMAGE_EXTENSIONS,
 )
 from broca.tools.tool_manager import ToolManager
 
@@ -67,38 +62,6 @@ def mock_agent():
 
 
 @pytest.fixture
-def mock_storage_cloudflare():
-    s = MagicMock()
-    s.backend = "cloudflare"
-    s.cloudflare_account_id = "test-account-123"
-    s.cloudflare_access_key_id = "access-key"
-    s.cloudflare_secret_access_key = "secret-key"
-    s.cloudflare_bucket = "test-bucket"
-    s.cloudflare_public_url = "https://cdn.example.com"
-    s.supabase_url = ""
-    s.supabase_s3_access_key_id = ""
-    s.supabase_s3_secret_access_key = ""
-    s.supabase_bucket = ""
-    return s
-
-
-@pytest.fixture
-def mock_storage_supabase():
-    s = MagicMock()
-    s.backend = "supabase"
-    s.supabase_url = "https://abc.supabase.co"
-    s.supabase_s3_access_key_id = "sb-access"
-    s.supabase_s3_secret_access_key = "sb-secret"
-    s.supabase_bucket = "sb-bucket"
-    s.cloudflare_account_id = ""
-    s.cloudflare_access_key_id = ""
-    s.cloudflare_secret_access_key = ""
-    s.cloudflare_bucket = ""
-    s.cloudflare_public_url = ""
-    return s
-
-
-@pytest.fixture
 def dummy_image(tmp_path):
     """Create a temporary dummy image file."""
     img = tmp_path / "test.png"
@@ -133,14 +96,6 @@ class TestGenerateFilename:
     def test_no_extension(self):
         result = _generate_unique_filename("file")
         assert "." not in result[-1:]
-
-
-class TestGenerateStoragePath:
-    def test_format(self):
-        path = _generate_storage_path("photo.png")
-        date_str = datetime.now().strftime("%Y%m%d")
-        assert path.startswith(f"uploads/{date_str}/")
-        assert path.endswith(".png")
 
 
 # ── Tool metadata ─────────────────────────────────────────────
@@ -197,30 +152,24 @@ class TestFileValidation:
         result = await tool._execute(
             {"file_path": "test.png"}, ctx
         )
-        # Will fail at storage config (not at file validation),
-        # which proves file was found
-        if result.status == ToolStatus.ERROR:
-            assert "文件不存在" not in result.content
+        # Workspace-relative path resolves to the existing file → success
+        assert result.status == ToolStatus.SUCCESS
 
 
-# ── Storage config validation ─────────────────────────────────
+# ── Local ref (no external storage) ──────────────────────────
 
 
-class TestStorageValidation:
+class TestLocalRefDefault:
     @pytest.mark.asyncio
-    async def test_no_storage_configured_uses_local_ref(
+    async def test_always_local_ref(
         self, tool, context, mock_agent, dummy_image
     ):
-        """No cloud storage → local ref (no error, no S3 call)."""
+        """read_image 始终产出 local ref（不依赖任何存储配置，不触网）。"""
         ctx = ToolCallContext()
         ctx.workspace = context.workspace
         ctx.agent = mock_agent
 
-        mock_cfg = MagicMock()
-        mock_cfg.storage = MagicMock()
-        mock_cfg.storage.backend = ""
-        with patch("broca.tools.image.get_configs", return_value=mock_cfg):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
+        result = await tool._execute({"file_path": dummy_image}, ctx)
         assert result.status == ToolStatus.SUCCESS
         assert result.extra_context_messages
         from broca.media.ref import decode_media_ref
@@ -231,28 +180,6 @@ class TestStorageValidation:
         meta = decode_media_ref(url)
         assert meta is not None and meta["kind"] == "local"
         assert os.path.exists(meta["path"])
-
-    @pytest.mark.asyncio
-    async def test_invalid_backend_uses_local_ref(
-        self, tool, context, mock_agent, dummy_image
-    ):
-        """Unknown backend ("s3") is treated as no-cloud → local ref."""
-        ctx = ToolCallContext()
-        ctx.workspace = context.workspace
-        ctx.agent = mock_agent
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = MagicMock()
-        mock_cfg.storage.backend = "s3"  # not cloudflare/supabase
-        with patch("broca.tools.image.get_configs", return_value=mock_cfg):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
-        assert result.status == ToolStatus.SUCCESS
-        from broca.media.ref import decode_media_ref
-
-        url = result.extra_context_messages[0]["llm_message"]["content"][0][
-            "image_url"
-        ]["url"]
-        assert decode_media_ref(url)["kind"] == "local"
 
 
 class TestLocalRef:
@@ -271,12 +198,7 @@ class TestLocalRef:
         ctx.workspace = str(tmp_path)
         ctx.agent = mock_agent
 
-        mock_cfg = MagicMock()
-        mock_cfg.storage = MagicMock()
-        mock_cfg.storage.backend = ""
-
-        with patch("broca.tools.image.get_configs", return_value=mock_cfg):
-            result = await tool._execute({"file_path": str(img)}, ctx)
+        result = await tool._execute({"file_path": str(img)}, ctx)
 
         assert result.status == ToolStatus.SUCCESS
         extra = result.extra_context_messages[0]
@@ -300,133 +222,12 @@ class TestLocalRef:
 
 
 
-# ── S3 upload ─────────────────────────────────────────────────
+# ── Model no-image support ────────────────────────────────────
 
 
-class TestS3Upload:
+class TestModelNoImageSupport:
     @pytest.mark.asyncio
-    async def test_upload_success_cloudflare(
-        self, tool, context, mock_agent, mock_storage_cloudflare, dummy_image
-    ):
-        ctx = ToolCallContext()
-        ctx.workspace = context.workspace
-        ctx.agent = mock_agent
-
-        mock_s3 = MagicMock()
-        mock_s3.upload_file = MagicMock()  # success
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_cloudflare
-
-        with (
-            patch("broca.tools.image.get_configs", return_value=mock_cfg),
-            patch.object(
-                ReadImage, "_create_s3_client", return_value=mock_s3
-            ),
-            patch.object(
-                ReadImage,
-                "_get_public_url_base",
-                return_value="https://cdn.example.com",
-            ),
-        ):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
-
-        assert result.status == ToolStatus.SUCCESS
-        assert "图片已读取" in result.content
-        # S3 client was called
-        mock_s3.upload_file.assert_called_once()
-        call_args = mock_s3.upload_file.call_args
-        assert call_args[0][1] == "test-bucket"  # bucket
-        assert call_args[0][2].startswith("uploads/")  # storage path
-
-        # extra_context_messages
-        assert len(result.extra_context_messages) == 1
-        extra = result.extra_context_messages[0]
-        assert extra["role"] == "user"
-        assert extra["llm_message"]["role"] == "user"
-        content = extra["llm_message"]["content"]
-        assert isinstance(content, list)
-        assert content[0]["type"] == "image_url"
-        assert "url" in content[0]["image_url"]
-        # ref is cloud kind with storage key
-        from broca.media.ref import decode_media_ref
-
-        meta = decode_media_ref(content[0]["image_url"]["url"])
-        assert meta["kind"] == "cloud"
-        assert meta["key"].startswith("uploads/")
-        assert meta["url"].startswith("https://")
-        # DB data
-        assert extra["data"]["files"][0]["name"] == "test.png"
-        assert "https://" in extra["data"]["files"][0]["url"]
-        assert extra["data"]["files"][0]["storage_key"].startswith("uploads/")
-        assert "sha256" in extra["data"]["files"][0]
-        assert "size" in extra["data"]["files"][0]
-
-    @pytest.mark.asyncio
-    async def test_upload_success_supabase(
-        self, tool, context, mock_agent, mock_storage_supabase, dummy_image
-    ):
-        ctx = ToolCallContext()
-        ctx.workspace = context.workspace
-        ctx.agent = mock_agent
-
-        mock_s3 = MagicMock()
-        mock_s3.upload_file = MagicMock()
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_supabase
-
-        with (
-            patch("broca.tools.image.get_configs", return_value=mock_cfg),
-            patch.object(
-                ReadImage, "_create_s3_client", return_value=mock_s3
-            ),
-            patch.object(
-                ReadImage,
-                "_get_public_url_base",
-                return_value="https://abc.supabase.co/storage/v1/object/public/sb-bucket",
-            ),
-        ):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
-
-        assert result.status == ToolStatus.SUCCESS
-        mock_s3.upload_file.assert_called_once()
-        call_args = mock_s3.upload_file.call_args
-        assert call_args[0][1] == "sb-bucket"
-
-    @pytest.mark.asyncio
-    async def test_upload_failure(
-        self, tool, context, mock_agent, mock_storage_cloudflare, dummy_image
-    ):
-        ctx = ToolCallContext()
-        ctx.workspace = context.workspace
-        ctx.agent = mock_agent
-
-        mock_s3 = MagicMock()
-        mock_s3.upload_file = MagicMock(
-            side_effect=Exception("Connection timeout")
-        )
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_cloudflare
-
-        with (
-            patch("broca.tools.image.get_configs", return_value=mock_cfg),
-            patch.object(
-                ReadImage, "_create_s3_client", return_value=mock_s3
-            ),
-        ):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
-
-        assert result.status == ToolStatus.ERROR
-        assert "上传失败" in result.content
-        assert "Connection timeout" in result.content
-        assert result.extra_context_messages == []
-
-    @pytest.mark.asyncio
-    async def test_model_no_image_support(
-        self, tool, context, mock_storage_cloudflare, dummy_image
-    ):
+    async def test_model_no_image_support(self, tool, context, dummy_image):
         """When model doesn't support image, return text-only URL."""
         mock_agent_no_image = MagicMock()
         mock_agent_no_image.llm_client = MagicMock()
@@ -447,48 +248,11 @@ class TestS3Upload:
         ctx.workspace = context.workspace
         ctx.agent = mock_agent_no_image
 
-        mock_s3 = MagicMock()
-        mock_s3.upload_file = MagicMock()
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_cloudflare
-
-        with (
-            patch("broca.tools.image.get_configs", return_value=mock_cfg),
-            patch.object(
-                ReadImage, "_create_s3_client", return_value=mock_s3
-            ),
-            patch.object(
-                ReadImage,
-                "_get_public_url_base",
-                return_value="https://cdn.example.com",
-            ),
-        ):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
+        result = await tool._execute({"file_path": dummy_image}, ctx)
 
         assert result.status == ToolStatus.SUCCESS
         assert "不支持图片输入" in result.content
         assert result.extra_context_messages == []
-
-
-# ── S3 client creation ────────────────────────────────────────
-
-
-class TestS3ClientCreation:
-    def test_cloudflare_endpoint(self, tool, mock_storage_cloudflare):
-        client = tool._create_s3_client(mock_storage_cloudflare)
-        # boto3 S3 client is created successfully
-        assert client is not None
-
-    def test_supabase_endpoint(self, tool, mock_storage_supabase):
-        client = tool._create_s3_client(mock_storage_supabase)
-        assert client is not None
-
-    def test_unsupported_backend(self, tool):
-        s = MagicMock()
-        s.backend = "azure"
-        with pytest.raises(ValueError, match="Unsupported storage backend"):
-            tool._create_s3_client(s)
 
 
 # ── Message sequence verification ─────────────────────────────
@@ -793,38 +557,23 @@ class TestBuildHistoryReconstruction:
         )
 
 
-# ── Integration: full tool execution with mocked S3 ──────────
+# ── Integration: full tool execution ─────────────────────────
 
 
 class TestFullToolExecution:
     """End-to-end test: tool execution → ToolResult → message structure."""
 
     @pytest.mark.asyncio
-    async def test_full_flow(self, tool, mock_agent, mock_storage_cloudflare, dummy_image):
-        """Full flow: validate → upload → construct message → ToolResult."""
+    async def test_full_flow(self, tool, mock_agent, dummy_image):
+        """Full flow: validate → build local ref → construct message → ToolResult."""
         ctx = ToolCallContext()
         ctx.workspace = tempfile.gettempdir()
         ctx.agent = mock_agent
 
-        mock_s3 = MagicMock()
-        mock_s3.upload_file = MagicMock()
-
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_cloudflare
-
-        with (
-            patch("broca.tools.image.get_configs", return_value=mock_cfg),
-            patch.object(ReadImage, "_create_s3_client", return_value=mock_s3),
-            patch.object(
-                ReadImage,
-                "_get_public_url_base",
-                return_value="https://cdn.example.com",
-            ),
-        ):
-            result = await tool.execute(
-                arguments=json.dumps({"file_path": dummy_image}),
-                context=ctx,
-            )
+        result = await tool.execute(
+            arguments=json.dumps({"file_path": dummy_image}),
+            context=ctx,
+        )
 
         assert result.status == ToolStatus.SUCCESS
         assert len(result.extra_context_messages) == 1
@@ -891,23 +640,17 @@ class TestNonWireImageFormat:
         assert result.extra_context_messages == []
 
     @pytest.mark.asyncio
-    async def test_svg_rejected_before_any_upload(
-        self, tool, context, mock_agent, dummy_svg, mock_storage_cloudflare
+    async def test_svg_rejected_before_any_injection(
+        self, tool, context, mock_agent, dummy_svg
     ):
-        """降级发生在存储分支之前：配置了云存储也不应触发上传。"""
+        """SVG 在注入前被拒绝：不产生任何 image_url 上下文。"""
         ctx = ToolCallContext()
         ctx.workspace = context.workspace
         ctx.agent = mock_agent
 
-        mock_cfg = MagicMock()
-        mock_cfg.storage = mock_storage_cloudflare
-        with patch("broca.tools.image.get_configs", return_value=mock_cfg), patch.object(
-            ReadImage, "_create_s3_client"
-        ) as mock_create:
-            result = await tool._execute({"file_path": dummy_svg}, ctx)
+        result = await tool._execute({"file_path": dummy_svg}, ctx)
 
         assert result.status == ToolStatus.ERROR
-        mock_create.assert_not_called()
         assert result.extra_context_messages == []
 
     @pytest.mark.asyncio
@@ -919,11 +662,7 @@ class TestNonWireImageFormat:
         ctx.workspace = context.workspace
         ctx.agent = mock_agent
 
-        mock_cfg = MagicMock()
-        mock_cfg.storage = MagicMock()
-        mock_cfg.storage.backend = ""
-        with patch("broca.tools.image.get_configs", return_value=mock_cfg):
-            result = await tool._execute({"file_path": dummy_image}, ctx)
+        result = await tool._execute({"file_path": dummy_image}, ctx)
 
         assert result.status == ToolStatus.SUCCESS
         assert len(result.extra_context_messages) == 1

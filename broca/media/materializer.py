@@ -72,7 +72,6 @@ class MediaMaterializer:
     def __init__(
         self,
         config: dict | None = None,
-        storage: Any = None,
         files_api_factory: FilesApiFactory | None = None,
         cache_factory: CacheFactory | None = None,
         max_edge: int = 2048,
@@ -80,7 +79,6 @@ class MediaMaterializer:
         """
         Args:
             config: LLM 配置 dict（含 provider/models/meta）。
-            storage: ``StorageConfig``，用于 cloud ref 取字节（Task 2.2）。
             files_api_factory: 按 provider/model/files_api_cfg 返回 FilesApiStrategy
                 的工厂；未提供时若配置了 files_api 将报错（Phase 3 提供真实实现）。
             cache_factory: 按 (session_id, agent_id) 返回 per-agent 持久化缓存；
@@ -88,7 +86,6 @@ class MediaMaterializer:
             max_edge: 压缩时图片长边上限（默认 2048）。
         """
         self.config = config or {}
-        self.storage = storage
         self.files_api_factory = files_api_factory
         self.cache_factory = cache_factory
         self.max_edge = max_edge
@@ -300,12 +297,10 @@ class MediaMaterializer:
         )
 
     async def _read_bytes(self, ref: dict) -> bytes:
-        """读取 ref 指向的原始字节。Task 2.1 仅实现 local；cloud 于 Task 2.2 补齐。"""
+        """读取 ref 指向的原始字节（仅支持 local ref）。"""
         kind = ref.get("kind")
         if kind == "local":
             return await self._read_local_bytes(ref)
-        if kind == "cloud":
-            return await self._read_cloud_bytes(ref)
         raise MediaMaterializeError(
             f"不支持的 media ref kind: {kind!r}",
             file_name=self._ref_display_name(ref),
@@ -331,19 +326,6 @@ class MediaMaterializer:
         except OSError as e:
             raise MediaMaterializeError(
                 f"读取本地媒体文件失败：{path}: {e}",
-                file_name=self._ref_display_name(ref),
-                cause=e,
-            ) from e
-
-    async def _read_cloud_bytes(self, ref: dict) -> bytes:
-        """cloud ref 取字节：优先 boto3，缺配置时按 url 用 httpx 兜底。"""
-        from broca.media.storage import read_cloud_bytes
-
-        try:
-            return await read_cloud_bytes(self.storage, ref)
-        except Exception as e:
-            raise MediaMaterializeError(
-                f"读取云端媒体失败：{self._ref_display_name(ref)}: {e}",
                 file_name=self._ref_display_name(ref),
                 cause=e,
             ) from e

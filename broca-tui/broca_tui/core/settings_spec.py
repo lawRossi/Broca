@@ -4,7 +4,7 @@
 本身就有几百行。这里只放三样东西：
 
 * :class:`FieldSpec` / :class:`Section` —— 字段与区块的描述；
-* 取值域常量（日志级别、权限值、存储后端、搜索 provider、MCP 传输方式、模态……）；
+* 取值域常量（日志级别、权限值、搜索 provider、MCP 传输方式、模态……）；
 * 路径与值工具：``dig`` / ``assign_path`` / ``deep_merge`` / :func:`diff_maps`（合并式
   保存的核心）/ 文本解析。
 
@@ -36,7 +36,6 @@ __all__ = [
     "PERMISSION_VALUES",
     "PERMISSION_VALUE_DESCRIPTIONS",
     "SEARCH_PROVIDERS",
-    "STORAGE_BACKENDS",
     "Section",
     "TOOL_EXECUTION_MODES",
     "TOOL_PERMISSION_DESCRIPTION",
@@ -80,12 +79,6 @@ TOOL_EXECUTION_MODES: tuple[tuple[str, str], ...] = (
 EXECUTION_MODES: tuple[tuple[str, str], ...] = (
     ("non_blocking", "Non-blocking（非阻塞，默认）"),
     ("blocking", "Blocking（阻塞）"),
-)
-
-#: 文件上传存储后端（``storage.backend``）。
-STORAGE_BACKENDS: tuple[tuple[str, str], ...] = (
-    ("cloudflare", "Cloudflare R2（推荐，免费额度高，全球加速）"),
-    ("supabase", "Supabase S3"),
 )
 
 #: 搜索默认 provider（``SEARCH_PROVIDERS``）。
@@ -170,7 +163,7 @@ class FieldSpec:
         options: ``enum`` 的取值域 ``((value, label), ...)``。
         minimum: 数字字段的最小值（与 Web 校验一致）。
         secret: 是否为敏感值（输入框按密码渲染）。
-        group: 条件分组的 key（``storage:cloudflare`` 等；空串 = 常显）。
+        group: 条件分组的 key（空串 = 常显）。
     """
 
     wire: str

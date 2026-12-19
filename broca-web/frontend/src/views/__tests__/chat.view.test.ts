@@ -230,7 +230,6 @@ vi.mock('@broca/features', async () => {
                 size: result.size ?? file.size,
                 type: result.type || file.type,
                 sha256: result.sha256,
-                storage_key: result.storageKey,
                 local_path: result.localPath,
               }
             },
@@ -250,7 +249,6 @@ vi.mock('@broca/features', async () => {
               path: file.path,
               size: file.size,
               type: file.type,
-              storage_key: file.storage_key,
               local_path: file.local_path,
               sha256: file.sha256,
             }))
@@ -630,7 +628,7 @@ describe('Web Chat 视图接线（R3.1）', () => {
           sha256: 'sha-x',
           size: 12,
           type: 'image/png',
-          storageKey: 'uploads/shot.png',
+          localPath: 'uploads/shot.png',
         }),
       ),
       openFile: vi.fn(),
@@ -650,7 +648,7 @@ describe('Web Chat 视图接线（R3.1）', () => {
     expect(workspace.props('draftStorage')).toBe(mock.platform.storage)
     expect(workspace.props('draftKey')).toBe('s-1')
 
-    // 附件走宿主上传桥，且必须带上 media ref 需要的字段（sha256 / storage_key / mime / size）。
+    // 附件走宿主上传桥，且必须带上 media ref 需要的字段（sha256 / local_path / mime / size）。
     const adapter = workspace.props('attachmentAdapter') as { upload(file: File): Promise<Record<string, unknown>> }
     expect(adapter).toBeDefined()
     const uploaded = await adapter.upload(new File(['x'], 'shot.png', { type: 'image/png' }))
@@ -660,7 +658,7 @@ describe('Web Chat 视图接线（R3.1）', () => {
       path: 'uploads/shot.png',
       url: 'https://cdn/shot.png',
       sha256: 'sha-x',
-      storage_key: 'uploads/shot.png',
+      local_path: 'uploads/shot.png',
       type: 'image/png',
       size: 12,
     })
@@ -677,7 +675,7 @@ describe('Web Chat 视图接线（R3.1）', () => {
       size: 12,
       type: 'image/png',
       sha256: 'sha-x',
-      storage_key: 'uploads/shot.png',
+      local_path: 'uploads/shot.png',
     }
     wrapper.findComponent({ name: 'ChatWorkspace' }).vm.$emit('sendWithFiles', { text: '', files: [file] })
     await flushPromises()
@@ -687,7 +685,7 @@ describe('Web Chat 视图接线（R3.1）', () => {
         name: 'shot.png',
         path: 'uploads/shot.png',
         sha256: 'sha-x',
-        storage_key: 'uploads/shot.png',
+        local_path: 'uploads/shot.png',
       }),
     ])
     wrapper.unmount()

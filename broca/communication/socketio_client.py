@@ -594,7 +594,7 @@ class SocketIOClient(Communicator):
 
         Args:
             files: 附件列表（每个元素是 ``{name, url, path, size, type,
-                storage_key?, local_path?, sha256?}``）。引擎的
+                local_path?, sha256?}``）。引擎的
                 ``_setup_turn`` 只认 ``Message.data["files"]``，多模态图片
                 就是靠它变成 ``image_url`` part 的；TUI / VS Code / Web 三端
                 走同一条字段，别再各发明一套。

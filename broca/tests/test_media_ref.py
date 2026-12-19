@@ -1,4 +1,4 @@
-"""media ref 编解码工具单元测试。"""
+"""media ref 编解码工具单元测试（仅 local kind；外部存储已移除）。"""
 
 import base64
 import json
@@ -13,15 +13,6 @@ from broca.media.ref import (
 )
 
 
-CLOUD_META = {
-    "kind": "cloud",
-    "key": "uploads/20260101/photo_ab12.png",
-    "url": "https://cdn.example.com/uploads/20260101/photo_ab12.png",
-    "sha256": "abc123",
-    "mime": "image/png",
-    "size": 1234,
-}
-
 LOCAL_META = {
     "kind": "local",
     "path": "/tmp/图片 test.png",
@@ -33,14 +24,9 @@ LOCAL_META = {
 
 
 class TestRoundTrip:
-    def test_cloud_roundtrip(self):
-        ref = encode_media_ref(CLOUD_META)
-        assert ref.startswith(REF_SCHEME)
-        decoded = decode_media_ref(ref)
-        assert decoded == CLOUD_META
-
     def test_local_roundtrip(self):
         ref = encode_media_ref(LOCAL_META)
+        assert ref.startswith(REF_SCHEME)
         decoded = decode_media_ref(ref)
         assert decoded == LOCAL_META
 
@@ -69,7 +55,7 @@ class TestRoundTrip:
 
 class TestIsMediaRef:
     def test_true_for_valid_ref(self):
-        assert is_media_ref(encode_media_ref(CLOUD_META)) is True
+        assert is_media_ref(encode_media_ref(LOCAL_META)) is True
 
     @pytest.mark.parametrize(
         "value",
@@ -90,14 +76,31 @@ class TestIsMediaRef:
 
 class TestDecodeInvalid:
     def test_missing_kind(self):
-        payload = {k: v for k, v in CLOUD_META.items() if k != "kind"}
+        payload = {k: v for k, v in LOCAL_META.items() if k != "kind"}
         ref = REF_SCHEME + base64.urlsafe_b64encode(
             json.dumps(payload).encode()
         ).decode().rstrip("=")
         assert decode_media_ref(ref) is None
 
     def test_invalid_kind(self):
-        payload = dict(CLOUD_META, kind="ftp")
+        payload = dict(LOCAL_META, kind="ftp")
+        ref = REF_SCHEME + base64.urlsafe_b64encode(
+            json.dumps(payload).encode()
+        ).decode().rstrip("=")
+        assert decode_media_ref(ref) is None
+
+    def test_cloud_kind_rejected(self):
+        """外部存储已移除：cloud kind 不再被接受（encode 报错、decode 返回 None）。"""
+        payload = {
+            "kind": "cloud",
+            "key": "uploads/a.png",
+            "url": "https://cdn/a.png",
+            "sha256": "s",
+            "mime": "image/png",
+            "size": 1,
+        }
+        with pytest.raises(ValueError):
+            encode_media_ref(payload)
         ref = REF_SCHEME + base64.urlsafe_b64encode(
             json.dumps(payload).encode()
         ).decode().rstrip("=")
@@ -105,13 +108,6 @@ class TestDecodeInvalid:
 
     def test_missing_required_field(self):
         payload = {k: v for k, v in LOCAL_META.items() if k != "path"}
-        ref = REF_SCHEME + base64.urlsafe_b64encode(
-            json.dumps(payload).encode()
-        ).decode().rstrip("=")
-        assert decode_media_ref(ref) is None
-
-    def test_cloud_missing_key(self):
-        payload = {k: v for k, v in CLOUD_META.items() if k != "key"}
         ref = REF_SCHEME + base64.urlsafe_b64encode(
             json.dumps(payload).encode()
         ).decode().rstrip("=")

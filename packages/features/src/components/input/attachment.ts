@@ -12,8 +12,6 @@ export interface UploadedFileData {
   readonly path: string
   readonly size?: number
   readonly type?: string
-  /** Cloud storage key (S3 直传通道) — required to build a `cloud` media ref. */
-  readonly storage_key?: string
   /** Backend local absolute path — required to build a `local` media ref. */
   readonly local_path?: string
   /** Content SHA-256 (hex) — media-ref cache key on the backend. */

@@ -1074,7 +1074,6 @@ function collectSendableFiles(): UserMessageFileRef[] {
       type: d.type,
       local_path: d.local_path,
       sha256: d.sha256,
-      storage_key: d.storage_key,
       upload_time: d.upload_time,
     })
   }

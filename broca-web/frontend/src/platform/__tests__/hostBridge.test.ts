@@ -62,7 +62,6 @@ describe('webHostBridge', () => {
       url: 'https://example.test/x',
       size: 5,
       type: 'text/plain',
-      storageKey: undefined,
       localPath: '/tmp/x',
     })
   })

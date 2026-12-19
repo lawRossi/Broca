@@ -44,7 +44,6 @@ export interface MessageFileRef {
   path: string
   size: number
   type: string
-  storage_key?: string
   local_path?: string
   sha256?: string
 }

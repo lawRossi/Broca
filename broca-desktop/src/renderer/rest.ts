@@ -303,7 +303,6 @@ export interface UploadedFileData {
   type?: string
   local_path?: string
   sha256?: string
-  storage_key?: string
   upload_time?: string
 }
 
