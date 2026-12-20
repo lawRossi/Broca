@@ -10,10 +10,12 @@ ReadImage Tool 单元测试
 - parse_message 多模态消息处理
 """
 
+import asyncio
 import json
 import os
 import tempfile
 import uuid
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -677,6 +679,91 @@ class TestNonWireImageFormat:
         assert "png" in desc
         param_desc = tool.parameters["properties"]["file_path"]["description"].lower()
         assert "svg" in param_desc
+
+
+# ── Fire-and-forget upload copy (frontend preview whitelist) ──
+
+
+class TestUploadCopy:
+    """read_image 现在会把图片异步复制进白名单 uploads 目录。
+
+    回归背景：read_image 只产出 ``/api/files/raw?path=<原路径>``，而 ``/files/raw``
+    有路径白名单（``~/.broca`` + 已注册 session workspace）。当图片在 /tmp 等
+    白名单外路径时，前端 ``<img src>`` 直接 403 → 破图。现在改为 fire-and-forget
+    复制到 ``<broca_home>/uploads/YYYYMMDD/`` 并让展示 URL 指向该副本；ref 的
+    ``path`` 仍指向原文件（保证 LLM 物化读得到）。
+    """
+
+    async def _drain(self):
+        from broca.tools import image as image_mod
+
+        if image_mod._upload_tasks:
+            await asyncio.gather(*list(image_mod._upload_tasks))
+
+    @pytest.mark.asyncio
+    async def test_display_url_points_to_whitelisted_copy(
+        self, tool, context, mock_agent, tmp_path
+    ):
+        from urllib.parse import parse_qs, urlparse
+
+        from broca.media.ref import decode_media_ref
+        from broca.tools import image as image_mod
+
+        img = tmp_path / "shot.png"
+        content = b"\x89PNG\r\n\x1a\n" + b"\x07" * 40
+        img.write_bytes(content)
+
+        ctx = ToolCallContext()
+        ctx.workspace = str(tmp_path)
+        ctx.agent = mock_agent
+
+        result = await tool._execute({"file_path": str(img)}, ctx)
+        assert result.status == ToolStatus.SUCCESS
+        extra = result.extra_context_messages[0]
+
+        # ref 的 path 仍指向原文件（LLM 物化读得到），url 指向副本
+        meta = decode_media_ref(extra["llm_message"]["content"][0]["image_url"]["url"])
+        assert meta["path"] == str(img.resolve())
+
+        # 展示 URL 指向 whitelist 内的 uploads 副本
+        file_url = extra["data"]["files"][0]["url"]
+        assert file_url.startswith("/api/files/raw?path=")
+        copy_path = Path(parse_qs(urlparse(file_url).query)["path"][0])
+        uploads_root = image_mod._uploads_root().resolve()
+        assert copy_path.resolve().is_relative_to(uploads_root)
+        assert copy_path != img.resolve()
+
+        # 等 fire-and-forget 复制完成：副本内容与原图一致
+        await self._drain()
+        assert copy_path.exists()
+        assert copy_path.read_bytes() == content
+
+    @pytest.mark.asyncio
+    async def test_no_redundant_copy_when_source_already_in_uploads(
+        self, tool, context, mock_agent
+    ):
+        """源文件已在 uploads 目录内 → 就地引用，不再重复复制。"""
+        from urllib.parse import parse_qs, urlparse
+
+        from broca.tools import image as image_mod
+
+        src_dir = image_mod._uploads_root() / "20260101"
+        src_dir.mkdir(parents=True, exist_ok=True)
+        img = src_dir / "already.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x01" * 20)
+
+        ctx = ToolCallContext()
+        ctx.workspace = str(src_dir)
+        ctx.agent = mock_agent
+
+        result = await tool._execute({"file_path": str(img)}, ctx)
+        assert result.status == ToolStatus.SUCCESS
+
+        file_url = result.extra_context_messages[0]["data"]["files"][0]["url"]
+        copy_path = Path(parse_qs(urlparse(file_url).query)["path"][0])
+        assert copy_path.resolve() == img.resolve()
+        # 没有排任何后台复制任务
+        assert not image_mod._upload_tasks
 
     @pytest.mark.asyncio
     async def test_known_but_non_wire_format_gets_conversion_hint(

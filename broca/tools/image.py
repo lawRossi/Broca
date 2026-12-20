@@ -9,6 +9,14 @@ The injected ``image_url`` uses a lightweight ``ref://`` reference (see
 ref is always ``kind="local"`` (display URL points at the backend
 ``/api/files/raw`` endpoint); no external/cloud upload happens.
 
+For the frontend preview to work regardless of where the source file lives, the
+tool **also copies the image into the whitelisted ``<broca_home>/uploads`` dir**
+(the same place ``POST /files/upload`` stores user uploads) and points the
+display URL at that copy. The copy is **fire-and-forget** (``asyncio.create_task``
+with a held reference) so reading an image never blocks on disk I/O; the ref's
+``path`` still references the original file (which is guaranteed to exist) for
+LLM materialization.
+
 The actual wire representation (base64 / files_api file_id) is produced later,
 only right before the request is sent to the LLM.
 
@@ -23,7 +31,9 @@ turn would fail. See ``MediaMaterializer.is_wire_image_mime``.
 import asyncio
 import hashlib
 import mimetypes
+import shutil
 import uuid
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
@@ -87,6 +97,58 @@ def _local_preview_url(abs_path: Path) -> str:
     """
     return f"/api/files/raw?path={quote(str(abs_path), safe='')}"
 
+
+def _uploads_root() -> Path:
+    """``<broca_home>/uploads`` — the directory ``/api/files/raw`` whitelists.
+
+    Mirrors ``broca-web/backend/app/api/files.py::_uploads_root`` so a read_image
+    copy lands where the frontend preview endpoint can serve it (no 403 for files
+    that live outside any session workspace). Computed dynamically so tests that
+    patch ``HOME`` (``conftest._isolate_home``) stay isolated.
+    """
+    return Path.home() / ".broca" / "uploads"
+
+
+def _is_within_uploads(path: Path) -> bool:
+    """True when ``path`` is already inside the whitelisted uploads dir."""
+    try:
+        return path.resolve().is_relative_to(_uploads_root().resolve())
+    except (OSError, RuntimeError):
+        return False
+
+
+def _upload_destination(original_name: str) -> Path:
+    """Destination for a read_image upload copy.
+
+    Reuses the ``uploads/YYYYMMDD/<encodedName>_<uuid6>.<ext>`` layout and naming
+    rule of the ``/files/upload`` endpoint (``_generate_unique_filename``) so the
+    whitelist / retention rules apply uniformly to both channels.
+    """
+    date_str = datetime.now().strftime("%Y%m%d")
+    return _uploads_root() / date_str / _generate_unique_filename(original_name)
+
+
+# Strong references to in-flight upload copies so they are never GC'd mid-copy.
+# The runner-side ``TaskSet`` guard only scans ``session_runner/``, but holding a
+# reference here keeps the fire-and-forget copy safe and lets tests drain it.
+_upload_tasks: set[asyncio.Task] = set()
+
+
+async def _persist_upload(src: Path, dest: Path) -> None:
+    """Copy ``src`` to the whitelisted uploads dir (fire-and-forget friendly)."""
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(shutil.copyfile, src, dest)
+        logger.debug(f"read_image persisted upload: {src} -> {dest}")
+    except Exception as e:  # a failed copy must never kill the turn
+        logger.warning(f"read_image upload copy failed ({src} -> {dest}): {e}")
+
+
+def _schedule_upload(src: Path, dest: Path) -> None:
+    """Fire-and-forget the upload copy (strong ref held; exceptions logged)."""
+    task = asyncio.create_task(_persist_upload(src, dest), name="read_image-upload")
+    _upload_tasks.add(task)
+    task.add_done_callback(_upload_tasks.discard)
 
 
 class ReadImage(Tool):
@@ -220,9 +282,19 @@ class ReadImage(Tool):
                 content=f"读取图片文件失败: {e}",
             )
 
-        # 4. Build a local ref (no external upload). Display url points at the
-        #    backend /api/files/raw endpoint.
-        display_url = _local_preview_url(abs_path)
+        # 4. Persist a durable copy into the whitelisted uploads dir (fire-and-forget)
+        #    so the frontend `/api/files/raw` preview never 403s for a file that lives
+        #    outside every session workspace. The ref's `path` keeps pointing at the
+        #    ORIGINAL file (guaranteed to exist) for LLM materialization; only the
+        #    display `url` switches to the copy. Files already inside the uploads dir
+        #    are served in place (no redundant copy).
+        if _is_within_uploads(abs_path):
+            display_path = abs_path
+        else:
+            display_path = _upload_destination(file_path.name)
+            _schedule_upload(abs_path, display_path)
+
+        display_url = _local_preview_url(display_path)
         ref_meta = {
             "kind": "local",
             "path": str(abs_path),
