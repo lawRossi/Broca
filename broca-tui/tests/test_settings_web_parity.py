@@ -88,25 +88,40 @@ async def _open_panel(
     return panel
 
 
+def _collapsed_toggles(panel) -> list:
+    """当前仍显示「展开」的提供商开关（= 还没点开的卡片数）。"""
+    return [
+        button
+        for button in panel.query(Button)
+        if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
+        and _text(button).strip() == "展开"
+    ]
+
+
 async def _expand_llm_providers(pilot, panel) -> None:
     """点开所有收起的提供商卡片。
 
     提供商卡片默认**全部收起**（与 Web ``LLMConfigPanel.resetView`` 一致），要断言卡片
     内部字段就得先点「展开」。
+
+    每次点「展开」后都等**收起卡数量真的减少**再继续（而不是只等 ``panel.ready``）：
+    ``Button.press()`` 只是投递消息、重绘 worker 也异步，点完这一瞬 ``panel.ready`` 还是
+    True，只等它会在满载时提前放行、与在途重绘赛跑（历史 flaky）。
     """
     for _ in range(20):  # 防御：按一次必须少一张收起卡，否则立刻失败而不是死循环
-        collapsed = [
-            button
-            for button in panel.query(Button)
-            if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
-            and _text(button).strip() == "展开"
-        ]
+        collapsed = _collapsed_toggles(panel)
         if not collapsed:
-            return
+            break
+        before = len(collapsed)
         collapsed[0].press()
-        assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
-        await pilot.pause(0.02)
-    raise AssertionError("提供商卡片一直点不开")
+        assert await _wait_until(
+            pilot, lambda: len(_collapsed_toggles(panel)) < before
+        ), "展开提供商后表单没重绘完"
+    else:
+        raise AssertionError("提供商卡片一直点不开")
+    # 循环结束可能还有一次重绘在途（ready 已被 _schedule_rerender 同步置 False），等它落地
+    assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
+    await pilot.pause(0.05)
 
 
 def _select_ready(select) -> bool:
@@ -233,16 +248,87 @@ async def test_llm_panel_covers_every_web_editable_part(offline_backend):
         assert panel.has_control("deepseek-deepseek-v4-extra-body")
         assert panel.has_control("deepseek-deepseek-v4-params")
 
-        # 增删入口：添加提供商 / 添加模型 / 重命名 / 复制 / 删除模型 / 删除提供商
+        # 增删入口：添加提供商 / 添加模型 / 复制 / 删除模型 / 删除提供商
+        # （重命名不再是独立按钮 —— 点击别名标签直接内联改名，见下）
         for key in (
             "add-provider",
             "add-model-deepseek",
-            "rename-model-deepseek-deepseek-v4",
             "copy-model-deepseek-deepseek-v4",
             "del-model-deepseek-deepseek-v4",
             "del-provider-deepseek",
         ):
             assert panel.has_control(key), f"LLM 分区缺少动作入口 {key}"
+
+        # 别名标签可点击内联改名：不再有 rename 按钮，改由带 editable 类的标签承接点击
+        assert not panel.has_control("rename-model-deepseek-deepseek-v4"), (
+            "重命名按钮应已移除（改为点击别名标签内联改名）"
+        )
+        assert panel.query(".settings-model-head .settings-tag-editable"), (
+            "模型卡片缺少可点击内联改名的别名标签"
+        )
+
+
+@pytest.mark.asyncio
+async def test_llm_model_alias_click_inline_rename(offline_backend):
+    """点模型别名标签 → 就地输入新别名 → 回车提交 → 模型被改名（无独立重命名按钮）。
+
+    回归：原「重命名」按钮走弹窗；改成点别名标签直接内联编辑后，别名键的改名逻辑
+    （保持键顺序 / 同步 __default__）仍要生效，且提交后还原成标签、不残留输入框。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+
+        alias_label = panel.query_one(".settings-model-head .settings-tag-editable")
+        await pilot.click(alias_label)
+        assert await _wait_until(
+            pilot, lambda: panel.has_control("alias-edit")
+        ), "点击别名标签后应就地出现内联输入框"
+
+        edit = panel.control("alias-edit")
+        edit.focus()
+        await pilot.pause(0.05)
+        edit.value = "renamed-model"
+        await pilot.press("enter")
+
+        assert await _wait_until(
+            pilot, lambda: "renamed-model" in panel.model_aliases("deepseek")
+        ), "回车提交后模型别名应更新为 renamed-model"
+        assert "deepseek-v4" not in panel.model_aliases("deepseek"), "旧别名应被替换掉"
+        assert not panel.has_control("alias-edit"), "提交后应还原为标签，不残留输入框"
+
+
+@pytest.mark.asyncio
+async def test_llm_model_alias_inline_input_is_visible(offline_backend):
+    """点别名标签后内联输入框必须留出内容行（不能「点开文字就消失」）。
+
+    回归：``.settings-alias-input`` 曾把 ``height`` 锁成 1，却继承了全局
+    ``Input { border: solid ... }``（2 行边框）——边框把仅有的 1 行内容区挤没，
+    输入框文字（别名本身）直接看不见。与 ``.settings-input:focus`` 同款坑：聚焦态
+    的 ``Input:focus`` 是 ``border: tall``，也必须在 ``.settings-alias-input:focus``
+    里钉回 ``border: none``。这里断言未聚焦与聚焦两种状态下内容区都 ≥ 1 行。
+    """
+    app = _make_app()
+    async with app.run_test(size=(140, 60)) as pilot:
+        panel = await _open_panel(pilot, app, "llm")
+
+        alias_label = panel.query_one(".settings-model-head .settings-tag-editable")
+        await pilot.click(alias_label)
+        assert await _wait_until(pilot, lambda: panel.has_control("alias-edit"))
+
+        edit = panel.control("alias-edit")
+        await pilot.pause(0.2)
+        assert edit.content_region.height >= 1, (
+            "内联改名输入框内容区高度为 0 —— 边框挤掉了文字行，别名看不见"
+        )
+
+        # 聚焦态同样不能因为 Input:focus 的 tall 边框把内容行挤没
+        edit.focus()
+        await pilot.pause(0.2)
+        assert edit.content_region.height >= 1, (
+            "内联改名输入框聚焦后内容区高度为 0 —— 聚焦态边框挤掉了文字行"
+        )
+        assert edit.value, "输入框应带着原别名作为初始值"
 
 
 @pytest.mark.asyncio
@@ -334,6 +420,9 @@ async def test_llm_modality_toggle_and_extra_params_write_back(offline_backend):
         assert await _wait_until(
             pilot, lambda: "video" in panel._form["deepseek"]["models"]["deepseek-v4"]["meta"]["modality"]
         ), "勾选 video 后配置里没有 meta.modality.video"
+        # 勾选会触发重绘（_ready 已同步置 False），等重绘落地再点卡片里的其它按钮：
+        # 重绘中途 `_actions` 回调表被清空，此时按「参数」会点了个寂寞（历史 flaky）。
+        assert await _wait_until(pilot, lambda: panel.ready), "勾选模态后表单没重绘完"
 
         # 多模态参数弹窗现在应列出 video 这一栏（Web 同款「参数」弹窗）
         panel.control("deepseek-deepseek-v4-modality-params").press()

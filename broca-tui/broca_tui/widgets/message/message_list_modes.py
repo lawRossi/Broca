@@ -16,7 +16,16 @@ from textual.widgets import Label
 from broca_tui.widgets.message.message_card import MessageCard
 from broca_tui.widgets.message.message_card_model import message_turn_id
 
-__all__ = ["MessageListModesMixin"]
+__all__ = ["DETAIL_RENDER_LIMIT", "MessageListModesMixin"]
+
+#: 明细模式贴底时一次最多渲染多少张消息卡片（尾部窗口）。
+#:
+#: 切换显示模式（简洁 ↔ 明细）会换掉整列卡片：旧实现把 ``self._messages`` 全量
+#: mount 一遍，卡片数一多（长会话 + 运行中 turn 累积的实时消息）切换就要几秒，
+#: 期间流式输出被阻塞。改成尾部窗口后，切换只 mount 最近这么多张；更早的消息由
+#: 「上滑」逐窗揭示（见 ``message_list_scroll._reveal_more_local``）。运行中的 turn
+#: 永远在列表尾部，因此一定落在窗口内。
+DETAIL_RENDER_LIMIT = 30
 
 
 class MessageListModesMixin:
@@ -100,10 +109,28 @@ class MessageListModesMixin:
             return
 
         if not self._messages:
+            self._detail_window_start = 0
+            self._has_hidden_messages = False
             area.remove_children()
             area.mount(Label(self._empty_text(), classes="empty-message"))
             self._note_content_rebuilt()
             return
+
+        # 尾部窗口：贴底时只渲染最后 DETAIL_RENDER_LIMIT 条（切换 / 流式都不 mount
+        # 全量卡片，流式每帧的布局也就 O(limit)）；用户上滑读历史时**冻结**起点、
+        # 只增不减 —— 既不把正在读的卡片滑掉，又能在上滑到顶时由
+        # ``_reveal_more_local`` 逐窗揭示更早的已加载消息。
+        total = len(self._messages)
+        if self._user_scrolled_up:
+            start = min(self._detail_window_start, total)
+            # 数据被整体替换（撤销 / 清空）后旧起点可能越过新长度：回落到尾部
+            if total and start >= total:
+                start = max(0, total - DETAIL_RENDER_LIMIT)
+        else:
+            start = max(0, total - DETAIL_RENDER_LIMIT)
+        self._detail_window_start = start
+        self._has_hidden_messages = start > 0
+        visible = self._messages[start:]
 
         # 跳过已投递 Prune 的卡片（同一 tick 里可能连渲染两次）
         existing = [
@@ -118,7 +145,7 @@ class MessageListModesMixin:
             child.remove()
 
         before = self._capture_anchor()
-        desired_ids = [message.get("message_id") for message in self._messages]
+        desired_ids = [message.get("message_id") for message in visible]
         prepended = self._prepended_count(
             [card.message.get("message_id") for card in existing], desired_ids
         )
@@ -154,7 +181,7 @@ class MessageListModesMixin:
         # 运行中的轮次 id：其消息不得显示撤销入口（对齐简洁模式 TurnCard 只在终态暴露撤销）。
         running_turn_ids = self._running_turn_ids()
         cursor = 0  # 下一个「留下来的卡片」在 survivors 里的下标
-        for message in self._messages:
+        for message in visible:
             message_id = message.get("message_id")
             turn_id = message_turn_id(message)
             undo_blocked = bool(turn_id) and turn_id in running_turn_ids

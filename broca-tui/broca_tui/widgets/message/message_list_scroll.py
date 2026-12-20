@@ -25,6 +25,9 @@ from __future__ import annotations
 
 from textual.containers import ScrollableContainer
 
+from broca_tui.widgets.message.message_list_concise import CONCISE_RENDER_LIMIT
+from broca_tui.widgets.message.message_list_modes import DETAIL_RENDER_LIMIT
+
 __all__ = ["MessageListScrollMixin"]
 
 #: 保位校准的时间参数：卡片 mount 后的虚拟高度分几帧才收敛（先按原始 payload 排一遍、
@@ -42,6 +45,42 @@ _BOTTOM_TOLERANCE = 2
 
 class MessageListScrollMixin:
     """滚动姿态与翻页触发（由 :class:`MessageList` 装配）。"""
+
+    # -- 渲染窗口（尾部窗口）的「上滑揭示」 ----------------------------------
+
+    def _has_hidden_items(self) -> bool:
+        """当前渲染窗口之外是否还有更早的数据（已加载但被尾部窗口挡掉）。"""
+        if getattr(self, "_display_mode", "concise") == "detail":
+            return bool(getattr(self, "_has_hidden_messages", False))
+        return bool(getattr(self, "_has_hidden_turns", False))
+
+    def _reveal_more_local(self) -> bool:
+        """把尾部窗口往前再放一窗（揭示已加载但还没渲染的更早项）。
+
+        返回 ``True`` 表示本次「加载更多」由本地揭示满足，不需要去服务器翻页。
+        只有本地没有更早的数据（窗口已顶到数据源头部）时才返回 ``False``，让上层
+        走真正的翻页请求。
+        """
+        if not self._has_hidden_items():
+            return False
+        detail = getattr(self, "_display_mode", "concise") == "detail"
+        if detail:
+            before = getattr(self, "_detail_window_start", 0)
+            new = max(0, before - DETAIL_RENDER_LIMIT)
+            if new >= before:
+                return False
+            self._detail_window_start = new
+            self._render_message_cards(auto_scroll=False)
+            # 贴底规则可能把窗口又推回尾部（内容装得下视口时）：那并没有真的揭示出
+            # 更早的消息，返回 False 让上层走服务器翻页、也避免每次轮询空转重渲染。
+            return getattr(self, "_detail_window_start", before) < before
+        before = getattr(self, "_concise_window_start", 0)
+        new = max(0, before - CONCISE_RENDER_LIMIT)
+        if new >= before:
+            return False
+        self._concise_window_start = new
+        self._render_turn_cards(auto_scroll=False)
+        return getattr(self, "_concise_window_start", before) < before
 
     # -- 翻页 prepend 的判定 ------------------------------------------------
 
@@ -220,7 +259,7 @@ class MessageListScrollMixin:
 
         wants_more = bool(
             is_at_top
-            and self.has_more
+            and (self.has_more or self._has_hidden_items())
             and self._on_load_more_turns
             and self._initial_loaded
             and not self.loading
@@ -238,6 +277,10 @@ class MessageListScrollMixin:
     def _trigger_load_more(self) -> None:
         """发一次「加载更多」并开启限流窗口。"""
         self._pending_load_more = False
+        # 先看本地尾部窗口外还有没有已加载的更早项：有就直接揭示（不再请求服务器），
+        # 否则才去服务器翻页。揭示要重排卡片，靠 `_hold_anchor` 把视口钉住。
+        if self._reveal_more_local():
+            return
         self._scroll_cooldown_active = True
         if self._on_load_more_turns:
             self._on_load_more_turns()

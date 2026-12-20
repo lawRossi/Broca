@@ -5,7 +5,7 @@
 * 默认提供商 / 默认模型（``__default__``）；
 * 提供商：``base_url`` / ``api_key`` / ``files_api``（type / purpose / max_size_mb /
   expires_seconds）、删除提供商、添加提供商；
-* 模型：别名（重命名）、``model``、``max_tokens``、``context_window``、
+* 模型：别名（**点击别名标签直接内联改名**，无独立「重命名」按钮）、``model``、``max_tokens``、``context_window``、
   ``extra_body``（JSON）、多模态（text/image/audio/video 勾选 + 各自参数 JSON）、
   额外参数（除保留字段外的所有键，整块 JSON）、复制模型、删除模型、添加模型。
 
@@ -23,8 +23,9 @@ import copy
 import re
 from typing import Any, Iterable, Optional
 
+from textual import events
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, Label, Static
+from textual.widgets import Button, Input, Label, Static
 
 from broca_tui.core.settings_fields import (
     LLM_DEFAULT_KEY,
@@ -42,7 +43,6 @@ from broca_tui.widgets.dialogs.settings_panels.base import ConfigFormPanel, Wire
 from broca_tui.widgets.dialogs.settings_panels.dialogs import (
     AddModelDialog,
     AddProviderDialog,
-    TextPromptDialog,
 )
 from broca_tui.widgets.dialogs.settings_panels.llm_model import ModelCardMixin
 
@@ -343,30 +343,23 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
         models[alias] = config
         self._rerender()
 
-    def open_rename_model(self, provider_id: str, alias: str) -> None:
-        self.app.push_screen(
-            TextPromptDialog(
-                title=f"重命名模型（{provider_id}/{alias}）",
-                label="新的模型别名",
-                placeholder="如 deepseek-v4-flash",
-                initial=alias,
-            ),
-            lambda result, p=provider_id, a=alias: self.rename_model(p, a, result),
-        )
+    def rename_model(self, provider_id: str, old_alias: str, new_alias: Optional[str]) -> bool:
+        """把模型别名 ``old_alias`` 改为 ``new_alias``（键顺序保持原位；重名只报错不覆盖）。
 
-    def rename_model(self, provider_id: str, old_alias: str, new_alias: Optional[str]) -> None:
+        只改 ``self._form``，**不重绘**（由调用方统一 ``_rerender``）；成功返回 ``True``。
+        """
         if not new_alias:
-            return
+            return False
         new_alias = new_alias.strip()
         if not new_alias or new_alias == old_alias:
-            return
+            return False
         provider = self._form.get(provider_id)
         if not isinstance(provider, dict):
-            return
+            return False
         models = llm_models(provider)
         if new_alias in models:
             self._set_error(f"模型别名「{new_alias}」已存在")
-            return
+            return False
         rebuilt: dict[str, Any] = {}
         for key, value in provider.get("models", {}).items():
             rebuilt[new_alias if key == old_alias else key] = value
@@ -375,7 +368,7 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
         if defaults["provider"] == provider_id and defaults["model"] == old_alias:
             self._form[LLM_DEFAULT_KEY] = {"provider": provider_id, "model": new_alias}
         self._set_error("")
-        self._rerender()
+        return True
 
     def model_table(self, provider_id: str) -> dict[str, Any]:
         """取（必要时补建）某提供商的 ``models`` 表，保证是可写的 dict。"""
@@ -419,11 +412,28 @@ class LLMPanel(ModelCardMixin, ConfigFormPanel):
             self._sync_default_model(provider_id)
         self._rerender()
 
+    # -- 别名内联改名（点别名标签直接改，替代原「重命名」按钮）---------------
+
+    def on_click(self, event: events.Click) -> None:
+        """点别名标签 → 就地进入内联改名（只接管可编辑标签的点击）。"""
+        widget = event.widget
+        if widget is not None and widget.has_class("settings-tag-editable"):
+            event.stop()
+            self.start_alias_edit(widget)
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == self.wid("alias-edit"):
+            event.stop()
+            self.commit_alias_edit(event.input)
+
+    def on_input_blurred(self, event: Input.Blurred) -> None:
+        if event.input.id == self.wid("alias-edit"):
+            event.stop()
+            self.commit_alias_edit(event.input)
+
     def _rerender(self) -> None:
         """结构变化后重绘（值都在 ``self._form`` 里，重绘不丢草稿）。"""
-        self.run_worker(
-            self.refresh_body(), group=f"cfg-{self.id_prefix}-body", exclusive=True
-        )
+        self._schedule_rerender()
 
     def validate_form(self) -> Optional[str]:
         return validate_llm(self._form)

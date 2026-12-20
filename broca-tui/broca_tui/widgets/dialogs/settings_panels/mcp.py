@@ -167,7 +167,7 @@ class McpPanel(ConfigFormPanel):
             server.setdefault("command", "")
         else:
             server.setdefault("url", "")
-        self.run_worker(self.refresh_body(), group=f"cfg-{self.id_prefix}-body", exclusive=True)
+        self._schedule_rerender()
 
     # -- 动作 -------------------------------------------------------------
 
@@ -183,7 +183,7 @@ class McpPanel(ConfigFormPanel):
             return
         self._set_error("")
         self._form[name] = result["server"]
-        self.run_worker(self.refresh_body(), group=f"cfg-{self.id_prefix}-body", exclusive=True)
+        self._schedule_rerender()
 
     def open_rename_dialog(self, name: str) -> None:
         self.app.push_screen(
@@ -211,7 +211,7 @@ class McpPanel(ConfigFormPanel):
             rebuilt[new if key == old else key] = value
         self._form = rebuilt
         self._set_error("")
-        self.run_worker(self.refresh_body(), group=f"cfg-{self.id_prefix}-body", exclusive=True)
+        self._schedule_rerender()
 
     async def remove_server(self, name: str) -> None:
         self._form.pop(name, None)

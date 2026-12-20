@@ -62,6 +62,25 @@ describe('asr（ASR WebSocket 客户端）', () => {
     expect(ws.closed).toBe(true)
   })
 
+  it('transcribeSegment sends config client_vad frame before pcm (skip backend re-VAD)', async () => {
+    lastWs = null
+    const pcm = new Float32Array(1600).fill(0.5)
+    const p = transcribeSegment('ws://x/api/asr/stream', pcm, {
+      WebSocketImpl: MockWS as unknown as typeof WebSocket,
+      frameBytes: 400,
+      timeoutMs: 5000,
+    })
+    const ws = lastWs as unknown as MockWS
+    ws.emit({ type: 'status', state: 'ready' })
+    // 第一帧必须是 config（在音频帧之前）
+    const first = JSON.parse(ws.sent[0] as string)
+    expect(first).toEqual({ type: 'config', sample_rate: 16000, client_vad: true })
+    // 之后才是二进制音频帧
+    expect(ws.sent[1]).toBeInstanceOf(ArrayBuffer)
+    ws.emit({ type: 'status', state: 'done' })
+    await p
+  })
+
   it('transcribeSegment rejects on error frame', async () => {
     lastWs = null
     const p = transcribeSegment('ws://x/api/asr/stream', new Float32Array(16), {

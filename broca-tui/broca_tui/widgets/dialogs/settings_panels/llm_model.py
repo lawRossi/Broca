@@ -2,7 +2,7 @@
 
 对齐 Web 的模型表格行：一行一个模型 ——
 
-* 卡片头：别名 + 重命名 / 复制 / 删除模型；
+* 卡片头：别名（**点击别名标签直接内联改名**，无独立「重命名」按钮）+ 复制 / 删除模型；
 * **字段行**：实际模型名 / Max Tokens / 上下文窗口 **并排一行**（不是三行堆叠）；
 * **多模态行**：4 个模态勾选 + 「参数」按钮；
 * **高级行**：``extra_body`` / 更多参数 两个入口按钮。
@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import Any
 
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Label
+from textual.widgets import Input, Label
 
 from broca_tui.core.settings_fields import (
     LLM_MODALITIES,
@@ -68,14 +68,13 @@ class ModelCardMixin:
         return Vertical(*children, classes="settings-subcard settings-model-card")
 
     def model_head(self, provider_id: str, alias: str) -> Any:
-        """卡片头：别名标签 + 重命名 / 复制 / 删除模型。"""
+        """卡片头：可点击内联改名的别名标签 + 复制 / 删除模型。"""
+        alias_label = Label(f"{alias}", classes="settings-tag settings-tag-editable")
+        # 别名里有小数点（glm-4.7）不能用 id 反解，直接把定位信息挂在控件上（点击处理器读）。
+        alias_label.provider_id = provider_id  # type: ignore[attr-defined]
+        alias_label.alias = alias  # type: ignore[attr-defined]
         return Horizontal(
-            Label(f"{alias}", classes="settings-tag"),
-            self.action_button(
-                "重命名",
-                key=f"rename-model-{provider_id}-{alias}",
-                on_press=lambda p=provider_id, a=alias: self.open_rename_model(p, a),
-            ),
+            alias_label,
             self.action_button(
                 "复制",
                 key=f"copy-model-{provider_id}-{alias}",
@@ -88,6 +87,38 @@ class ModelCardMixin:
             ),
             classes="settings-card-head settings-model-head",
         )
+
+    # -- 别名内联改名 ------------------------------------------------------
+
+    def start_alias_edit(self, label: Any) -> None:
+        """点别名标签 → 就地换成输入框（回车 / 失焦提交，值不变则还原）。"""
+        provider_id = getattr(label, "provider_id", None)
+        alias = getattr(label, "alias", None)
+        parent = label.parent
+        if not provider_id or alias is None or parent is None:
+            return
+        edit = Input(
+            value=alias,
+            id=self.wid("alias-edit"),
+            classes="settings-alias-input",
+        )
+        edit.provider_id = provider_id  # type: ignore[attr-defined]
+        edit.original_alias = alias  # type: ignore[attr-defined]
+        label.remove()
+        parent.mount(edit, before=0)
+        self.set_timer(0.05, lambda: edit.focus())
+
+    def commit_alias_edit(self, edit: Any) -> None:
+        """提交内联改名：空 / 未变只还原，否则改名后统一重绘（成功与失败都还原成标签）。"""
+        if getattr(edit, "_alias_committed", False):
+            return
+        edit._alias_committed = True  # type: ignore[attr-defined]
+        provider_id = getattr(edit, "provider_id", None)
+        old_alias = getattr(edit, "original_alias", None)
+        new_alias = (edit.value or "").strip()
+        if provider_id and old_alias is not None:
+            self.rename_model(provider_id, old_alias, new_alias)
+        self._rerender()
 
     def model_fields_row(
         self, provider_id: str, alias: str, model: dict[str, Any], meta: dict[str, Any]

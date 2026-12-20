@@ -30,6 +30,7 @@ from broca_tui.stores.chat.history import TURN_PAGE_SIZE
 from broca_tui.stores.chat.messages import MESSAGE_PAGE_SIZE
 from broca_tui.widgets.message.message_card import MessageCard
 from broca_tui.widgets.message.message_list import MessageList
+from broca_tui.widgets.message.message_list_modes import DETAIL_RENDER_LIMIT
 from broca_tui.widgets.message.message_list_scroll import MessageListScrollMixin
 from tests._themed_app import ThemedApp
 
@@ -106,9 +107,18 @@ def _turn_requests(backend) -> int:
 # ---------------------------------------------------------------------------
 
 
+def _detail_cards(area: Vertical) -> list[MessageCard]:
+    return [c for c in area.children if isinstance(c, MessageCard)]
+
+
 @pytest.mark.asyncio
 async def test_detail_mode_load_more_keeps_viewport(offline_backend):
-    """明细模式上滑翻页后：视口留在原处（不跳顶、不坠底），且还能翻下一页。"""
+    """明细模式上滑翻页后：视口留在原处（不跳顶、不坠底），且还能翻下一页。
+
+    贴底时明细模式只渲染尾部窗口（:data:`DETAIL_RENDER_LIMIT` 张），上滑到顶会**先**
+    「本地揭示」已加载但被窗口挡掉的更早消息（不发请求），窗口顶到数据源头部后才去
+    服务器翻页。所以一次「翻到第 2 页」是「揭示 → 翻页」两拍。
+    """
     total_pages = 3
     offline_backend.messages = [
         _message_row(i) for i in range(MESSAGE_PAGE_SIZE * total_pages)
@@ -126,10 +136,20 @@ async def test_detail_mode_load_more_keeps_viewport(offline_backend):
         await _settle(pilot, lambda: len(store.messages) == MESSAGE_PAGE_SIZE)
         await _settle(pilot)
         assert scroll.max_scroll_y > 0, "首屏内容应高于视口，否则本用例失去意义"
-        first_page_cards = [c for c in area.children if isinstance(c, MessageCard)]
-        assert len(first_page_cards) == MESSAGE_PAGE_SIZE
+        first_page_cards = _detail_cards(area)
+        assert len(first_page_cards) == min(MESSAGE_PAGE_SIZE, DETAIL_RENDER_LIMIT), (
+            "贴底只渲染尾部窗口"
+        )
 
-        # -- 第 1 次上滑到顶部 ---------------------------------------------
+        # -- 第 1 拍：上滑到顶 → 本地揭示被窗口挡掉的更早消息（不发请求） -------
+        scroll.scroll_to(y=0, animate=False)
+        await _settle(
+            pilot, lambda: len(_detail_cards(area)) == MESSAGE_PAGE_SIZE, attempts=60
+        )
+        await _settle(pilot, attempts=20)  # 等保位校准收敛
+        assert _message_requests(offline_backend) == 1, "本地揭示阶段不该发翻页请求"
+
+        # -- 第 2 拍：再上滑到顶（窗口已顶到头部）→ 触发服务器翻第 2 页 --------
         scroll.scroll_to(y=0, animate=False)
         await _settle(
             pilot, lambda: len(store.messages) == MESSAGE_PAGE_SIZE * 2, attempts=60
@@ -144,12 +164,12 @@ async def test_detail_mode_load_more_keeps_viewport(offline_backend):
         assert scroll.scroll_y < scroll.max_scroll_y - 2, "翻页后不得坠到列表底部"
         assert ml._user_scrolled_up is True, "用户没动，上滑状态不能被翻页改掉"
 
-        # 已有卡片必须就地保留（不能整列表拆掉重建）
-        kept = [c for c in area.children if isinstance(c, MessageCard)]
+        # 已有卡片必须就地保留（不能整列表拆掉重建）；揭示到头部后两页全部渲染
+        kept = _detail_cards(area)
         assert all(card in kept for card in first_page_cards), "翻页不得重建已有卡片"
         assert len(kept) == MESSAGE_PAGE_SIZE * 2
 
-        # -- 第 2 次上滑：判据仍然有效，能继续翻页 -------------------------
+        # -- 继续上滑翻到第 3 页（窗口已在头部，直接翻页） --------------------
         scroll.scroll_to(y=0, animate=False)
         await _settle(
             pilot, lambda: len(store.messages) == MESSAGE_PAGE_SIZE * 3, attempts=60
@@ -175,11 +195,20 @@ async def test_detail_mode_paging_does_not_reset_prev_scroll_baseline(offline_ba
         store = screen._chat_store
         ml = screen.query_one("#message-list", MessageList)
         scroll = ml.query_one("#turn-scroll", ScrollableContainer)
+        area = ml.query_one("#turn-area", Vertical)
 
         screen.action_toggle_display_mode()
         await _settle(pilot, lambda: len(store.messages) == MESSAGE_PAGE_SIZE)
         await _settle(pilot)
 
+        # 先本地揭示到头部（窗口顶到数据源头部）
+        scroll.scroll_to(y=0, animate=False)
+        await _settle(
+            pilot, lambda: len(_detail_cards(area)) == MESSAGE_PAGE_SIZE, attempts=60
+        )
+        await _settle(pilot, attempts=20)
+
+        # 再上滑 → 服务器翻第 2 页
         scroll.scroll_to(y=0, animate=False)
         await _settle(
             pilot, lambda: len(store.messages) == MESSAGE_PAGE_SIZE * 2, attempts=60

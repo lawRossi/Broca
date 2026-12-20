@@ -29,7 +29,15 @@ from broca_tui.core.turn_timeline import (
 from broca_tui.widgets.message.message_card import MessageCard
 from broca_tui.widgets.message.turn_card import TurnCard
 
-__all__ = ["MessageListConciseMixin", "item_key"]
+__all__ = ["CONCISE_RENDER_LIMIT", "MessageListConciseMixin", "item_key"]
+
+#: 简洁模式贴底时一次最多渲染多少个时间线节点（turn 卡 + 独立系统/错误卡）。
+#:
+#: 与明细模式同一个尾部窗口思路（见 ``message_list_modes.DETAIL_RENDER_LIMIT``）：
+#: 明细 → 简洁切换会重建整列 TurnCard，长会话里 turn 一多就慢；改成尾部窗口后只
+#: mount 最近这么多张，更早的由「上滑」逐窗揭示。运行中的 turn 排在时间线末尾
+#: （:mod:`broca_tui.core.turn_order`），因此一定在窗口内。
+CONCISE_RENDER_LIMIT = 20
 
 #: 空状态文案（与 Web ``emptyStateMessage`` 同一套分支）。
 EMPTY_CONNECTING = "正在自动连接..."
@@ -83,26 +91,45 @@ class MessageListConciseMixin:
 
         items = self._concise_timeline()
         if not items:
+            self._concise_window_start = 0
+            self._has_hidden_turns = False
             area.remove_children()
             area.mount(self._empty_label())
             self._note_content_rebuilt()
             return
 
+        # 尾部窗口：贴底时只渲染时间线最后 CONCISE_RENDER_LIMIT 项；用户上滑读历史时
+        # 冻结起点、只增不减（同明细模式）。窗口外仍有更早项时置 ``_has_hidden_turns``，
+        # 供滚动逻辑「上滑揭示」（先揭示本地已加载的，再去服务器翻页）。
+        total = len(items)
+        if self._user_scrolled_up:
+            start = min(self._concise_window_start, total)
+            if total and start >= total:
+                start = max(0, total - CONCISE_RENDER_LIMIT)
+        else:
+            start = max(0, total - CONCISE_RENDER_LIMIT)
+        self._concise_window_start = start
+        self._has_hidden_turns = start > 0
+
         # 空状态占位符先清掉
         for child in [c for c in area.children if item_key(c) is None]:
             child.remove()
 
+        # 先按**完整**时间线算 specs（闭包很便宜），再切窗口：这样窗口首张卡的
+        # ``consecutive_agent`` 仍按它真正的上一张算，不会因切片丢掉间距判据。
+        specs = self._concise_specs(items)
+        visible_specs = specs[start:]
+
         before = self._capture_anchor()
         prepended = self._prepended_count(
             [item_key(child) for child in area.children if item_key(child)],
-            [item.key for item in items],
+            [spec.key for spec in visible_specs],
         )
         # 用户正在读历史时，「加载更多」把更早的卡片插到顶部后要保住视口（见
         # `message_list_scroll.py`：不保位会让上滑翻页的判据再也武装不起来）
         keep_anchor = bool(prepended) and self._user_scrolled_up
 
-        specs = self._concise_specs(items)
-        self._reconcile_children(area, specs)
+        self._reconcile_children(area, visible_specs)
         if keep_anchor:
             self._hold_anchor(before)
             return

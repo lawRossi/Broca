@@ -168,6 +168,19 @@ class ConfigFormPanel(QueryMixin, ControlMixin, Vertical):
         """表单是否已渲染完毕（挂载中的 Select 会有一帧 `value is NULL`）。"""
         return self._ready
 
+    def _schedule_rerender(self) -> None:
+        """结构变化后异步重绘（值都在 ``self._form`` 里，重绘不丢草稿）。
+
+        **先同步置 ``_ready = False`` 再排 worker**：``run_worker`` 只是排期，worker 真
+        正开跑前 ``_ready`` 仍是上一轮的 ``True``。若只等 ``ready`` 再继续（测试/调用方），
+        就会在这个窗口里提前放行、与在途重绘赛跑（历史 flaky：展开提供商后立刻改默认
+        模型，偶发「改了没生效」）。提前置 False 让 ``ready`` 立刻反映「有重绘在途」。
+        """
+        self._ready = False
+        self.run_worker(
+            self.refresh_body(), group=f"cfg-{self.id_prefix}-body", exclusive=True
+        )
+
     def on_config_loaded(self) -> None:
         """配置加载完成、首次渲染之前的钩子（子类初始化「展开态」这类视图状态）。"""
         return None

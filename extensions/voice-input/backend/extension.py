@@ -272,6 +272,10 @@ async def asr_stream_endpoint(ws: WebSocket) -> None:
                                 "message": f"Unsupported sample_rate {sr}. Only 16000 is supported.",
                             }
                         )
+                    elif payload.get("client_vad"):
+                        # 客户端声明已在本地做好 VAD 切段（desktop）：整段透传，不再二次 VAD，
+                        # 保留本地的前导静音、避免首字被截（见 asr_service.ASRSession.client_vad）。
+                        stream.client_vad = True
                 elif msg_type == "stop":
                     # 用户点停止：先 flush VAD 里残余的语音段（否则「还没静音 350ms 就停止」
                     # 的最后一句会丢），把尾段作为 final 下发，再回 done 让客户端收尾断开。

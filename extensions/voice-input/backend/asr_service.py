@@ -46,11 +46,21 @@ class ASRSession:
     实例；recognizer 是无状态的（每次 ``create_stream()`` 新建流），可全局共享。
     """
 
-    __slots__ = ("vad", "sample_rate")
+    __slots__ = ("vad", "sample_rate", "client_vad", "_raw_samples")
 
-    def __init__(self, vad: "sherpa_onnx.VoiceActivityDetector", sample_rate: int) -> None:
+    def __init__(
+        self,
+        vad: "sherpa_onnx.VoiceActivityDetector",
+        sample_rate: int,
+        client_vad: bool = False,
+    ) -> None:
         self.vad = vad
         self.sample_rate = sample_rate
+        #: True = 客户端已在本地做好 VAD 切段（desktop 每段单独建一次 WS）。
+        #: 此时**不再**对整段二次 VAD（否则会削掉本地保留的 pre-speech 前导静音 +
+        #: 叠加 Silero 检测延迟，导致首字被截），而是累积原始 PCM、``stop`` 时整段解码。
+        self.client_vad = client_vad
+        self._raw_samples: List[float] = []
 
 
 class ASRService:
@@ -144,6 +154,11 @@ class ASRService:
         if self._recognizer is None:
             return ("", False)
 
+        if session.client_vad:
+            # 客户端已切好整段：不跑 VAD，只累积原始 PCM，等 stop 时整段解码。
+            session._raw_samples.extend(samples)
+            return ("", False)
+
         session.vad.accept_waveform(samples)
         text = self._drain_segments(session)
         if text:
@@ -159,6 +174,12 @@ class ASRService:
         """Flush remaining audio (VAD), recognise the trailing segment, return its text."""
         if self._recognizer is None:
             return ""
+        if session.client_vad:
+            samples = session._raw_samples
+            session._raw_samples = []
+            if not samples:
+                return ""
+            return _dedup_consecutive(self._decode(samples, session.sample_rate))
         session.vad.flush()
         return self._drain_segments(session)
 

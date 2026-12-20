@@ -180,25 +180,41 @@ async def _open_panel(pilot, app: BrocaTUIApp, panel_id: str) -> ConfigFormPanel
     return panel
 
 
+def _collapsed_toggles(panel) -> list:
+    """当前仍显示「展开」的提供商开关（= 还没点开的卡片数）。"""
+    return [
+        button
+        for button in panel.query(Button)
+        if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
+        and _text(button).strip() == "展开"
+    ]
+
+
 async def _expand_llm_providers(pilot, panel) -> None:
     """点开所有收起的提供商卡片。
 
     提供商卡片默认**全部收起**（与 Web ``LLMConfigPanel.resetView`` 一致），要操作卡片
     内部字段（``<provider>-base-url`` / ``<provider>-<alias>-model`` …）得先点「展开」。
+
+    每次点「展开」后都等**收起卡数量真的减少**再继续（而不是只等 ``panel.ready``）：
+    ``Button.press()`` 只是投递消息、重绘 worker 也异步，点完这一瞬 ``panel.ready`` 还是
+    True，只等它会在满载时提前放行、与在途重绘赛跑（历史 flaky：展开后立刻改默认模型，
+    偶发「改了没生效」）。收起数减少 = 这次重绘确实落地了。
     """
     for _ in range(20):  # 防御：按一次必须少一张收起卡，否则立刻失败而不是死循环
-        collapsed = [
-            button
-            for button in panel.query(Button)
-            if str(button.id or "").startswith(f"cfg-{panel.id_prefix}-toggle-")
-            and _text(button).strip() == "展开"
-        ]
+        collapsed = _collapsed_toggles(panel)
         if not collapsed:
-            return
+            break
+        before = len(collapsed)
         collapsed[0].press()
-        assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
-        await pilot.pause(0.02)
-    raise AssertionError("提供商卡片一直点不开")
+        assert await _wait_until(
+            pilot, lambda: len(_collapsed_toggles(panel)) < before
+        ), "展开提供商后表单没重绘完"
+    else:
+        raise AssertionError("提供商卡片一直点不开")
+    # 循环结束可能还有一次重绘在途（ready 已被 _schedule_rerender 同步置 False），等它落地
+    assert await _wait_until(pilot, lambda: panel.ready), "展开提供商后表单没重绘完"
+    await pilot.pause(0.05)
 
 
 def _set_field(panel: ConfigFormPanel, panel_id: str, field_id: str, value: str) -> None:

@@ -90,6 +90,9 @@ export function transcribeSegment(
     function sendAll(): void {
       if (sending) return
       sending = true
+      // 声明「本地已 VAD 切好整段」：后端据此跳过二次 VAD、整段解码，保住 pre-speech 前导静音
+      // （否则后端 Silero VAD 会从自己的 onset 起切，削掉首字）。必须在音频帧之前发。
+      ws.send(JSON.stringify({ type: 'config', sample_rate: 16000, client_vad: true }))
       const bytes = new Uint8Array(float32To16Bit(pcm).buffer)
       let offset = 0
       while (offset < bytes.length) {

@@ -97,6 +97,11 @@ SenseVoiceSmall 是非自回归 CTC、整段一次出字，所以每个语音段
 `/api/asr/stream` **不带** `backend.prefix`：`ws_router` 固定挂 `/api`（客户端硬编码了这条路径，
 见 `broca-vscode/src/extension/asrClient.ts` 与 `@broca/protocol` 的 `ASR_STREAM_PATH`）。
 
+上行 `config` 帧支持 `{"type":"config","sample_rate":16000,"client_vad":true}`：客户端声明已在
+**本地 VAD 切好整段**（desktop 每段单独建一次 WS）时置位，后端据此**跳过二次 VAD、整段一次性
+解码**，保留客户端保留的 pre-speech 前导静音、避免首字被截（否则后端 Silero VAD 会从自己的
+onset 起切、叠加检测延迟 → 前面少字）。Web / VS Code / TUI 连续推流路径不发该标志，仍用后端 VAD。
+
 鉴权：loopback 放行；远端必须带 `?token=<jwt>`（`ws_router` 不带 `verify_token`，
 HTTPBearer 与 WebSocket 握手不兼容）。
 

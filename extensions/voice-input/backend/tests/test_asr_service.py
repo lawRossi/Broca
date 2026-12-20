@@ -30,11 +30,13 @@ class FakeVad:
         self._to_emit: list[list[FakeSegment]] = []
         self._flush_segments: list[FakeSegment] = []
         self.flushed = 0
+        self.accepted = 0
 
     def queue_on_accept(self, *segments: FakeSegment):
         self._to_emit.append(list(segments))
 
     def accept_waveform(self, samples):
+        self.accepted += 1
         if self._to_emit:
             self._queue.extend(self._to_emit.pop(0))
 
@@ -119,4 +121,37 @@ def test_process_audio_is_safe_when_model_not_loaded(voice_ext):
     session = asr_service.ASRSession(FakeVad(), 16000)
 
     assert svc.process_audio(session, [0.0] * 512) == ("", False)
+    assert svc.finish_session(session) == ""
+
+
+def test_client_vad_passthrough_skips_backend_vad_and_decodes_whole_segment(voice_ext):
+    """client_vad 模式：不跑后端 VAD，累积原始 PCM，stop（finish_session）时整段解码。
+
+    这是修「前面少字」的核心：本地已切好整段（含前导静音），后端不得二次 VAD 削掉首字。
+    """
+    asr_service, svc = _make_service(voice_ext, FakeRecognizer(["你好世界"]))
+    vad = FakeVad()
+    # 即便 VAD 被调用本会吐段，client_vad 模式下也不应触发它
+    vad.queue_on_accept(FakeSegment([0.1] * 100))
+    session = asr_service.ASRSession(vad, 16000, client_vad=True)
+
+    # 流式阶段不产出（整段要等 stop 才解码）
+    assert svc.process_audio(session, [0.1] * 512) == ("", False)
+    assert svc.process_audio(session, [0.2] * 512) == ("", False)
+    # 后端 VAD 完全没被喂
+    assert vad.accepted == 0
+    assert vad.flushed == 0
+
+    # stop → 整段一次性解码
+    assert svc.finish_session(session) == "你好世界"
+    assert vad.flushed == 0
+    # 缓冲已清空，重复 finish 不再产文本
+    assert svc.finish_session(session) == ""
+
+
+def test_client_vad_passthrough_empty_buffer_returns_empty(voice_ext):
+    """client_vad 模式但没收到任何音频 → finish 返回空，不崩。"""
+    asr_service, svc = _make_service(voice_ext, FakeRecognizer(["不该出现"]))
+    session = asr_service.ASRSession(FakeVad(), 16000, client_vad=True)
+
     assert svc.finish_session(session) == ""

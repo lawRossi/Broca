@@ -117,7 +117,14 @@ async def test_detail_mode_header_only_visible_at_top(offline_backend):
         )
 
         scroll.scroll_to(y=0, animate=False)
-        await _settle(pilot, attempts=6)
+        # 尾部渲染窗口下，滚到顶会先「本地揭示」被窗口挡掉的更早消息并保住视口
+        # （内容在视口上方变长，头部还没露出来）；要一直滚到窗口顶到数据源头部，
+        # 头部才会出现。所以这里反复滚到顶，直到头部可见。
+        for _ in range(8):
+            await _settle(pilot, attempts=12)
+            if _header_visible(ml):
+                break
+            scroll.scroll_to(y=0, animate=False)
         assert _header_visible(ml), "滚到顶部时头部必须出现"
 
 

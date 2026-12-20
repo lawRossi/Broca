@@ -32,6 +32,7 @@ from textual.containers import ScrollableContainer, Vertical
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.widgets.message.message_card import MessageCard
 from broca_tui.widgets.message.message_list import MessageList
+from broca_tui.widgets.message.message_list_modes import DETAIL_RENDER_LIMIT
 from tests._themed_app import ThemedApp
 
 pytestmark = pytest.mark.asyncio
@@ -109,7 +110,11 @@ def _history_rows(count: int) -> list[dict]:
 
 
 async def _detail_mode_screen(pilot, app, count: int):
-    """进入明细模式并灌入 ``count`` 条历史消息，返回 (ml, area, scroll)。"""
+    """进入明细模式并灌入 ``count`` 条历史消息，返回 (ml, area, scroll)。
+
+    贴底时明细模式只渲染尾部 :data:`DETAIL_RENDER_LIMIT` 张卡（见
+    ``message_list_modes``），所以期望挂载的卡片数是 ``min(count, LIMIT)``。
+    """
     screen = app.screen
     ml = screen.query_one("#message-list", MessageList)
     area = ml.query_one("#turn-area", Vertical)
@@ -121,7 +126,8 @@ async def _detail_mode_screen(pilot, app, count: int):
     store = screen._chat_store
     store.messages = _history_rows(count)
     store._notify_change(force=True)
-    await _settle(pilot, lambda: len(area.children) == count, attempts=120)
+    expected = min(count, DETAIL_RENDER_LIMIT)
+    await _settle(pilot, lambda: len(area.children) == expected, attempts=120)
     store._stop_change_timer()
     return screen, ml, area, scroll, store
 
@@ -151,11 +157,13 @@ async def test_unchanged_cards_are_not_redrawn(offline_backend):
             await pilot.pause()
             assert redraws == [], f"内容未变却重绘了 {len(redraws)} 张卡"
 
-            # 只换掉其中一条（流式增量的形状：同一个 message_id 的新字典）
+            # 只换掉其中一条（流式增量的形状：同一个 message_id 的新字典）。
+            # 明细模式贴底只渲染尾部窗口（DETAIL_RENDER_LIMIT 张），所以取**末尾**的
+            # 一条 agent_response（必在窗口内），而不是从头找第一条（可能已被窗口挡掉）。
             index = next(
                 i
-                for i, message in enumerate(store.messages)
-                if message["message_type"] == "agent_response"
+                for i in range(len(store.messages) - 1, -1, -1)
+                if store.messages[i]["message_type"] == "agent_response"
             )
             updated = {
                 **store.messages[index],

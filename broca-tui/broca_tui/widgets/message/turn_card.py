@@ -24,10 +24,11 @@ from rich.markdown import Markdown
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.widget import Widget
-from textual.widgets import Button, Label, Static
+from textual.widgets import Button, Label
 
 from broca_tui.core.models import TurnSummary
 from broca_tui.widgets.common.events import FileDiffRequested
+from broca_tui.widgets.common.selectable_static import SelectableStatic
 from broca_tui.widgets.message.turn_card_css import TURN_CARD_CSS
 from broca_tui.widgets.message.turn_card_sections import TurnCardSectionsMixin
 from broca_tui.widgets.message.turn_card_state import TurnCardStateMixin
@@ -225,7 +226,9 @@ class TurnCard(
         ):
             yield Label("🤖", classes="turn-response-icon")
             with Vertical(classes="turn-response-content", id="response-content"):
-                yield Static(
+                # SelectableStatic：Markdown 是 Rich renderable，默认 Static 会渲染成
+                # RichVisual 导致 get_selection 返回 None（回复文字选不中），见该模块 docstring。
+                yield SelectableStatic(
                     Markdown(
                         self._format_response(self._turn.final_response or ""),
                         code_theme="friendly",

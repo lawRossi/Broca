@@ -36,6 +36,8 @@ class FakeASRService:
         self.received_frames = 0
         #: True 时 process_audio 返回一个已切断语音段（``final``），否则返回 partial。
         self.emit_final = False
+        #: 最近一次 create_session 的返回值（用于断言 config 帧是否置上了 client_vad）。
+        self.last_session: object | None = None
 
     async def ensure_loaded(self) -> None:
         self.loaded = True
@@ -45,7 +47,11 @@ class FakeASRService:
 
     def create_session(self) -> object:
         self.sessions += 1
-        return object()
+        # 用可写属性的对象（真实 ASRSession 有 __slots__ 含 client_vad；object() 不能设属性）
+        from types import SimpleNamespace
+
+        self.last_session = SimpleNamespace(client_vad=False)
+        return self.last_session
 
     def process_audio(self, stream: object, samples: list[float]) -> tuple[str, bool]:
         self.received_frames += 1
@@ -114,6 +120,29 @@ def test_ws_router_stop_flushes_trailing_segment(voice_ext, fake_service):
         assert ws.receive_json() == {"type": "status", "state": "done"}
 
     assert fake_service.finished >= 1
+
+
+def test_ws_router_config_client_vad_marks_session(voice_ext, fake_service):
+    """``{"type":"config","client_vad":true}`` 把会话标记为客户端已切段（跳过二次 VAD）。
+
+    这是 desktop 修「前面少字」的开关：desktop 在 ready 后、发音频前发这个 config 帧。
+    """
+    client = TestClient(_ws_app(voice_ext))
+
+    with client.websocket_connect(ASR_WS_PATH, headers=LOOPBACK_HEADERS) as ws:
+        assert ws.receive_json() == {"type": "status", "state": "loading"}
+        assert ws.receive_json() == {"type": "status", "state": "ready"}
+
+        ws.send_json({"type": "config", "sample_rate": 16000, "client_vad": True})
+        ws.send_bytes(b"\x00\x00" * 160)
+        ws.send_json({"type": "stop"})
+        # config 之后应有音频帧的 partial + stop 的 final + done
+        assert ws.receive_json()["type"] == "partial"
+        assert ws.receive_json() == {"type": "final", "text": "尾句"}
+        assert ws.receive_json() == {"type": "status", "state": "done"}
+
+    assert fake_service.last_session is not None
+    assert getattr(fake_service.last_session, "client_vad", False) is True
 
 
 def test_route_absent_without_extension():

@@ -36,6 +36,7 @@ from textual.widgets import Label, Static
 from broca_tui.core.models import TurnSummary
 from broca_tui.screens.chat import ChatScreen
 from broca_tui.widgets.message.message_list import MessageList
+from broca_tui.widgets.message.message_list_concise import CONCISE_RENDER_LIMIT
 from broca_tui.widgets.message.turn_card import TurnCard
 from tests._themed_app import ThemedApp
 
@@ -238,6 +239,11 @@ class _ChatHost(ThemedApp):
 
 
 async def _concise_screen(pilot, app, count: int):
+    """进入简洁模式并灌入 ``count`` 个 turn，返回 (screen, ml, area, scroll, store)。
+
+    贴底时简洁模式只渲染尾部 :data:`CONCISE_RENDER_LIMIT` 张卡（见
+    ``message_list_concise``），所以期望挂载的卡片数是 ``min(count, LIMIT)``。
+    """
     screen = app.screen
     ml = screen.query_one("#message-list", MessageList)
     area = ml.query_one("#turn-area", Vertical)
@@ -252,8 +258,9 @@ async def _concise_screen(pilot, app, count: int):
         make_turn(turn_id=f"turn-{i}", sequence_number=i + 1) for i in range(count)
     ]
     store._notify_change(force=True)
+    expected = min(count, CONCISE_RENDER_LIMIT)
     for _ in range(200):
-        if len(area.children) == count:
+        if len(area.children) == expected:
             break
         await pilot.pause(0.05)
     store._stop_change_timer()

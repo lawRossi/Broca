@@ -43,6 +43,7 @@ from textual.widgets import Button, Label, Static
 
 from broca_tui.core.message_view import message_kind
 from broca_tui.widgets.common.events import UndoRequested
+from broca_tui.widgets.common.selectable_static import SelectableStatic
 from broca_tui.widgets.message.message_card_css import MESSAGE_CARD_CSS
 from broca_tui.widgets.message.message_card_model import (
     CAN_UNDO_MESSAGE_TYPES,
@@ -194,7 +195,8 @@ class MessageCard(Vertical):
             yield Static("", classes="message-card-error-text", id="error-text")
             yield Label("", classes="message-card-recovery-hint", id="recovery-hint")
 
-        yield Static("", classes="message-card-body", id="message-card-body")
+        # SelectableStatic：明细模式正文（Markdown）也要能选中复制，理由见该模块 docstring
+        yield SelectableStatic("", classes="message-card-body", id="message-card-body")
 
     def on_mount(self) -> None:
         # 首帧直接画分区，不走 `update_message`：那条路会做变更检测，把

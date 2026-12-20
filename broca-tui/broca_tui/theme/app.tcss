@@ -2469,6 +2469,38 @@ Button.settings-nav-item.is-current {
     content-align: left middle;
 }
 
+/* 可点击内联改名的别名标签：下划线 + hover 提亮，暗示「点这里能改」。
+   标签不可聚焦，不存在按钮那类「hover 沾粘」问题（见文件头约定 5）。 */
+.settings-tag-editable {
+    text-style: underline;
+}
+
+.settings-tag-editable:hover {
+    background: $primary 40%;
+}
+
+/* 内联改名输入框：与别名标签同高，避免卡片头跳动。
+   必须显式 ``border: none``：全局 ``Input`` 是 ``border: solid``（2 行），而这里把
+   ``height`` 锁成 1 —— 边框会把仅有的 1 行内容区挤没，点开输入框后文字就「消失」了
+   （与 ``.settings-input`` 同款坑）。 */
+.settings-alias-input {
+    height: 1;
+    width: 24;
+    margin: 0 1 0 0;
+    padding: 0 1;
+    border: none;
+    background: $surface;
+    color: $text;
+}
+
+.settings-alias-input:focus {
+    /* ``Input:focus`` 默认是 ``border: tall``（(0,1,1)），会压过 ``.settings-alias-input``
+       的 ``border: none``（(0,1,0)）；聚焦后凭空长出的边框同样会挤没内容行。这里用
+       (0,2,0) 把边框钉回 none，聚焦只改背景。 */
+    border: none;
+    background: $primary 15%;
+}
+
 .settings-row-name {
     width: 28;
     height: 1;

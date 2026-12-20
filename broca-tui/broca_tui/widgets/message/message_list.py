@@ -81,6 +81,14 @@ class MessageList(
         self._turn_summaries: list[TurnSummary] = []
         self._messages: list[dict] = []
         self._display_mode: str = "concise"
+        # 尾部渲染窗口（见 message_list_modes / message_list_concise）：
+        # 贴底时只渲染最近 N 条（切换/流式都不一次性 mount 全量），用户上滑读历史时
+        # 冻结起点并逐窗揭示。``_window_start`` 是「当前窗口首条」在数据源里的下标。
+        self._detail_window_start: int = 0
+        self._concise_window_start: int = 0
+        # 窗口之外是否还有更早的数据（驱动「上滑揭示」与滚动翻页判据）
+        self._has_hidden_messages: bool = False
+        self._has_hidden_turns: bool = False
         self._agent_name_map: dict[str, str] = {}
         # 「当前 agent」：用户消息的 `You → @agent` 标签判据（Web `currentAgentId`）
         self._current_agent_id: str = ""
@@ -163,6 +171,11 @@ class MessageList(
             session_id: Session ID
         """
         self._session_id = session_id
+        # 换会话：窗口起点归零（下一次渲染按「贴底取尾部」重新计算）
+        self._detail_window_start = 0
+        self._concise_window_start = 0
+        self._has_hidden_messages = False
+        self._has_hidden_turns = False
 
     def set_connection_state(self, connected: bool, connecting: bool = False) -> None:
         """记录连接态（空状态文案分支用，对齐 Web `emptyStateMessage`）。"""
