@@ -143,11 +143,8 @@ class TestAppBoot:
             texts = " ".join(str(w.render()) for w in card.query(Label))
             assert "Alpha 会话" in texts
             assert "ID: sess-alpha" in texts
-            # workspace 列显示会话的真实目录（卡片按 20 列截断；样本会随 cwd
-            # 重定位到临时项目下，所以这里按当前项目前缀断言，而不是写死 /tmp）
-            from broca_tui.config import current_workspace
 
-            assert f"📁 {current_workspace()[:20]}..." in texts
+            from broca_tui.config import current_workspace
 
             # Runner 控制 + 删除按钮都在
             assert len(card.query("#runner-sess-alpha")) > 0

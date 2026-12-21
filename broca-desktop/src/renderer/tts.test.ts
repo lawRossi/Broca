@@ -159,4 +159,88 @@ describe('TtsController（Edge TTS 流式播报 / 打断）', () => {
     await tick()
     expect(ttsSynthesize).not.toHaveBeenCalled()
   })
+
+  // ---------- 并发限流 + 429 退避重试（修复「频繁弹 429 但实际正常播报」）----------
+
+  it('并发限流：整段多句同时派发，在途合成数不超过 maxConcurrentSynth', async () => {
+    const resolvers: Array<() => void> = []
+    let inFlight = 0
+    let maxInFlight = 0
+    ttsSynthesize.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          inFlight++
+          maxInFlight = Math.max(maxInFlight, inFlight)
+          resolvers.push(() => {
+            inFlight--
+            resolve({ ok: true, audio: btoa('a') })
+          })
+        }),
+    )
+    const tts = new TtsController({ onDegrade: vi.fn() }, { maxConcurrentSynth: 2 })
+    tts.speak('一。二。三。四。五。')
+    await tick()
+    // 5 句被同时派发，但并发信号量把在途压到 2（避免并发握手触发 429）
+    expect(inFlight).toBe(2)
+    expect(maxInFlight).toBe(2)
+    // 逐个放行直至全部完成，过程中在途数始终 <= 2
+    for (let i = 0; i < 20 && (resolvers.length > 0 || inFlight > 0); i++) {
+      resolvers.shift()?.()
+      await tick()
+    }
+    expect(ttsSynthesize).toHaveBeenCalledTimes(5)
+    expect(maxInFlight).toBeLessThanOrEqual(2)
+  })
+
+  it('429 限流 → 静默退避重试，成功后正常播报且不弹降级提示', async () => {
+    ttsSynthesize
+      .mockResolvedValueOnce({
+        ok: false,
+        error: 'Unexpected server response: 429',
+        code: 'HANDSHAKE',
+        status: 429,
+      })
+      .mockResolvedValueOnce({ ok: true, audio: btoa('audio') })
+    const onDegrade = vi.fn()
+    const tts = new TtsController({ onDegrade }, { retryBackoffMs: 0 })
+    tts.speak('会被限流的句子。')
+    for (let i = 0; i < 5; i++) await tick()
+    expect(ttsSynthesize).toHaveBeenCalledTimes(2) // 首次 + 1 次重试
+    expect(onDegrade).not.toHaveBeenCalled() // 重试成功 → 静默，不弹窗
+    expect(FakeAudio.instances.length).toBe(1) // 重试成功后正常播放
+  })
+
+  it('429 持续限流、重试耗尽 → 才弹降级提示', async () => {
+    ttsSynthesize.mockResolvedValue({
+      ok: false,
+      error: 'Unexpected server response: 429',
+      code: 'HANDSHAKE',
+      status: 429,
+    })
+    const onDegrade = vi.fn()
+    const tts = new TtsController({ onDegrade }, { retryBackoffMs: 0, maxRateLimitRetries: 2 })
+    tts.speak('一直限流的句子。')
+    for (let i = 0; i < 8; i++) await tick()
+    expect(ttsSynthesize).toHaveBeenCalledTimes(3) // 首次 + 2 次重试
+    expect(onDegrade).toHaveBeenCalledTimes(1)
+    expect(onDegrade.mock.calls[0][0]).toContain('429')
+  })
+
+  it('stop() 中断退避重试：epoch 变化后不再重试', async () => {
+    ttsSynthesize.mockResolvedValue({
+      ok: false,
+      error: 'Unexpected server response: 429',
+      code: 'HANDSHAKE',
+      status: 429,
+    })
+    const onDegrade = vi.fn()
+    const tts = new TtsController({ onDegrade }, { retryBackoffMs: 5000 })
+    tts.speak('退避中被打断。')
+    await tick() // 首次 429 → 进入 5000ms 退避 sleep
+    expect(ttsSynthesize).toHaveBeenCalledTimes(1)
+    tts.stop() // 中断 sleep（epoch++）
+    await tick()
+    expect(ttsSynthesize).toHaveBeenCalledTimes(1) // 没有产生新的重试
+    expect(onDegrade).not.toHaveBeenCalled()
+  })
 })

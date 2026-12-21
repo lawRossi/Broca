@@ -189,6 +189,14 @@ class MessageListScrollMixin:
         if getattr(self, "_anchor_settling", 0) > 0:
             return
 
+        # 用户正在拖选（mouse_down→mouse_up 之间）时绝不能自动滚动：Textual 的单控件
+        # 选区把偏移存成「控件本地坐标」，而 mouse_up 那一刻才用当时的屏幕坐标反查
+        # 本地行号 —— 拖选途中若因内容增高（流式追加 / 刚渲染完）把列表滚到底，回复
+        # 控件被整体上移，同一个屏幕行就落到完全不同的本地行，选区终点算错、高亮
+        # 铺到拖拽范围之外（bug：「高亮出现在拖动范围前面」）。
+        if getattr(self.screen, "_selecting", False):
+            return
+
         try:
             scroll = self.query_one("#turn-scroll", ScrollableContainer)
         except Exception:

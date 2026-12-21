@@ -33,6 +33,8 @@ export interface TtsSynthesizeResult {
   error?: string
   /** 库错误码（如 NO_AUDIO=文本无可朗读内容/语种不匹配）；aborted 时为 undefined。 */
   code?: string
+  /** 库错误状态码（如 HANDSHAKE 时的 HTTP 状态 429=限流）；非 HTTP 层错误为 undefined。 */
+  status?: number
   aborted?: boolean
 }
 

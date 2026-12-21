@@ -36,6 +36,17 @@ describe('mergeAgentRunState（四态合并，不归一 paused/disconnected）',
   it('dbStatus=running 时保持 running', () => {
     expect(mergeAgentRunState('running', 'idle', false)).toBe('running')
   })
+
+  it('running→idle 保护有宽限期：超过宽限期仍读到 DB idle 则按 DB 权威降级', () => {
+    // 宽限期内 → 保持 running（防陈旧 REST 响应 / 心跳滞后误降级）
+    expect(mergeAgentRunState('idle', 'running', false, { sinceRunningMs: 3000, graceMs: 10000 })).toBe('running')
+    // 超过宽限期 → 认定 turn_end 丢失，降级为 idle（修复卡「运行中」）
+    expect(mergeAgentRunState('idle', 'running', false, { sinceRunningMs: 20000, graceMs: 10000 })).toBe('idle')
+  })
+
+  it('forceIdle 绕过保护，直接信任 DB idle（重连/打断对账）', () => {
+    expect(mergeAgentRunState('idle', 'running', false, { forceIdle: true })).toBe('idle')
+  })
 })
 
 describe('mergeAgentRunStates（周期刷新）', () => {
@@ -52,6 +63,30 @@ describe('mergeAgentRunStates（周期刷新）', () => {
     expect(merged['a-run']).toBe('running')
     expect(merged['a-pause']).toBe('paused')
     expect(merged['a-disc']).toBe('disconnected')
+  })
+
+  it('周期刷新：runningSince 超过宽限期后，DB idle 可降级卡住的 running', () => {
+    const agents = [{ agent_id: 'a-main', role: 'main-agent', agent_status: 'idle' }]
+    const prev = { 'a-main': 'running' as const }
+    const now = 100_000
+    // 刚进入 running（宽限期内）→ 保持 running
+    expect(
+      mergeAgentRunStates(agents, prev, { now, runningSince: { 'a-main': now - 3000 }, graceMs: 10000 })[
+        'a-main'
+      ],
+    ).toBe('running')
+    // 已 running 20s（超宽限期）→ DB idle 权威降级
+    expect(
+      mergeAgentRunStates(agents, prev, { now, runningSince: { 'a-main': now - 20000 }, graceMs: 10000 })[
+        'a-main'
+      ],
+    ).toBe('idle')
+  })
+
+  it('周期刷新：trustIdle 绕过保护（重连/打断后对账）', () => {
+    const agents = [{ agent_id: 'a-main', role: 'main-agent', agent_status: 'idle' }]
+    const prev = { 'a-main': 'running' as const }
+    expect(mergeAgentRunStates(agents, prev, { trustIdle: true })['a-main']).toBe('idle')
   })
 })
 

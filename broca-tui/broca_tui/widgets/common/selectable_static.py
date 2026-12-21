@@ -32,13 +32,21 @@ from __future__ import annotations
 
 from rich.segment import Segment
 from rich.style import Style as RichStyle
-from textual.geometry import Region
+from textual.geometry import Offset, Region
 from textual.selection import Selection
 from textual.strip import Strip
 from textual.visual import RenderOptions, RichVisual, Visual
 from textual.widgets import Static
 
-__all__ = ["SelectableStatic"]
+__all__ = ["SelectableStatic", "SelectionHitRedirectMixin"]
+
+#: 右边界外「行尾」哨兵：远大于任何一行字符数，靠 Selection.extract /
+#: ``_apply_highlight`` 的裁剪兜底到真实行尾。
+_END_OF_LINE = 10**6
+
+#: 只在离控件不超过这么多列的位置做重定向 —— 卡片的左/右留白（padding + 分区
+#: 边框 + 图标间隙）都在这个量级内；再远就是侧栏/别的东西，不能乱抢。
+_REDIRECT_MARGIN = 8
 
 
 def _selection_rich_style(selection_style) -> RichStyle:
@@ -84,6 +92,12 @@ def _apply_highlight(strip: Strip, span, rich_style: RichStyle) -> Strip:
 
     不能用 ``Strip.crop``：它按列（单元格）裁，中文宽字符（1 字 2 列）会被劈开补成
     空格。这里按字符遍历 segment 切分。``end == -1``（或 ``None``）表示到行尾。
+
+    **必须在 ``Strip.apply_offsets`` 之前调用**：本函数会把一条 segment 按字符劈成
+    多段，而切出的每段都继承原段的 ``meta["offset"]``。若先打过偏移再切，各段
+    ``offset_x`` 都会是原段的起点（通常 0），拖选中途 ``get_widget_and_offset_at``
+    读到的偏移就全错。先切、后打偏移，``apply_offsets`` 才会按累积字符长度给每段
+    算出正确的 ``offset_x``。
     """
     if span is None:
         return strip
@@ -135,25 +149,31 @@ class _SelectableRichVisual(RichVisual):
         # 无背景的裸 segment —— 合成器只给 padding 段补背景，这 1 格就会透出终端默认
         # 底色（深色终端里就是一个小黑块）。
         blank_rich_style = style.rich_style if hasattr(style, "rich_style") else style
-
-        # 给每条渲染行打 (字符列, 行) 偏移 —— 没有它 get_widget_and_offset_at 拿不到
-        # 字符位置，选区只能退化成整块 SELECT_ALL。
-        offset_strips: list[Strip] = []
-        for y, strip in enumerate(strips):
+        fixed: list[Strip] = []
+        for strip in strips:
             if strip.cell_length == 0:
                 strip = Strip([Segment(" ", blank_rich_style)], 1)
-            offset_strips.append(strip.apply_offsets(0, y))
-        strips = offset_strips
+            fixed.append(strip)
 
+        # 高亮必须在 apply_offsets **之前**做：_apply_highlight 会把一条 segment 按字符
+        # 劈成多段，若先打了偏移再劈，劈出的每段都会继承原段的 offset_x（=0），于是
+        # 拖选一旦产生高亮、`_render_cache` 重建后，下一次 `get_widget_and_offset_at`
+        # 读到的偏移就全错（每段都从 0 起算）→ 拖选中途选区终点错位、高亮跑到拖拽范围
+        # 之前（bug：「高亮出现在拖动范围前面 / 选取范围比拖动范围小很多」，只有真实
+        # 连续 mousemove 拖选才会中招）。先劈后打偏移，apply_offsets 按累积字符长度给
+        # 每段算出的 offset_x 才是对的。
         selection = options.selection
         selection_style = options.selection_style
-        if selection is None or selection_style is None:
-            return strips
-        rich_selection_style = _selection_rich_style(selection_style)
-        return [
-            _apply_highlight(strip, selection.get_span(y), rich_selection_style)
-            for y, strip in enumerate(strips)
-        ]
+        if selection is not None and selection_style is not None:
+            rich_selection_style = _selection_rich_style(selection_style)
+            fixed = [
+                _apply_highlight(strip, selection.get_span(y), rich_selection_style)
+                for y, strip in enumerate(fixed)
+            ]
+
+        # 给每条渲染行打 (字符列, 行) 偏移 —— 没有它 get_widget_and_offset_at 拿不到
+        # 字符位置，选区只能退化成整块 SELECT_ALL。放在最后保证高亮切分后每段 offset_x 正确。
+        return [strip.apply_offsets(0, y) for y, strip in enumerate(fixed)]
 
 
 class SelectableStatic(Static):
@@ -188,3 +208,53 @@ class SelectableStatic(Static):
         strips = self.render_lines(Region(0, 0, width, height))
         text = "\n".join(strip.text.rstrip() for strip in strips)
         return selection.extract(text), "\n"
+
+
+def redirect_selectable_hit(widget, x: int, y: int):
+    """把「落在 SelectableStatic 行带内、却命中到外层容器」的指针改判给该控件。
+
+    返回 ``(SelectableStatic, Offset)`` 表示应重定向；``None`` 表示保持原命中。
+
+    背景：``SelectableStatic`` 的字符级选区依赖渲染行上的 offset meta。指针落在控件
+    **左侧留白**（卡片 padding、分区边框、图标间隙）时，``get_widget_and_offset_at``
+    命中的是外层容器（``TurnCard`` / ``response-section``），它的 offset 是容器自身的
+    行号；Textual 于是走**跨控件选区**，给回复区套上 ``Selection(None, end)`` =「从
+    整个回复的最顶端开始选」—— 表现为**同一行**拖选，高亮却出现在拖拽位置的上方
+    （bug：「选取区域出现在实际滑动区域的前面」）。
+
+    这里只要指针的 y 落在某个 ``SelectableStatic`` 的纵向区间里、而命中不是它本身，
+    就把命中改判给该控件最邻近的字符偏移（左侧 → 行首；右侧 → 行尾）。这样回复区的
+    任意拖拽都落成**单控件选区**，从根上消除跨控件退化。
+    """
+    if widget is None or isinstance(widget, SelectableStatic):
+        return None
+    for selectable in widget.query(SelectableStatic):
+        region = selectable.region
+        if not (region.y <= y < region.bottom):
+            continue
+        row = y - selectable.content_region.y
+        if x < region.x:
+            if region.x - x > _REDIRECT_MARGIN:
+                continue
+            return selectable, Offset(0, row)
+        if x >= region.right:
+            if x - region.right >= _REDIRECT_MARGIN:
+                continue
+            return selectable, Offset(_END_OF_LINE, row)
+    return None
+
+
+class SelectionHitRedirectMixin:
+    """``Screen`` 混入：让回复区行带内的任意拖拽都命中 ``SelectableStatic`` 本身。
+
+    只覆盖 ``get_widget_and_offset_at`` —— 它在 Textual 里**仅**被选区逻辑
+    （``Screen._forward_event`` 的 MouseDown/MouseMove/MouseUp）调用，是选区命中的
+    唯一咽喉点；改这里不动任何别的东西。用法：``class XScreen(Mixin, Screen)``。
+    """
+
+    def get_widget_and_offset_at(self, x: int, y: int):
+        widget, offset = super().get_widget_and_offset_at(x, y)
+        redirect = redirect_selectable_hit(widget, x, y)
+        if redirect is not None:
+            return redirect
+        return widget, offset

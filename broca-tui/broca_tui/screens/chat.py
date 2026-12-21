@@ -38,6 +38,7 @@ from broca_tui.screens.session_list_dialogs import CreateSessionDialog
 from broca_tui.stores.agent_store import AgentStore
 from broca_tui.stores.chat_store import ChatStore
 from broca_tui.theme.tokens import LAYOUT_BREAKPOINTS
+from broca_tui.widgets.common.selectable_static import SelectionHitRedirectMixin
 from broca_tui.widgets.input.chat_input import ChatInput
 from broca_tui.widgets.layout.agent_sidebar import AgentSidebar
 from broca_tui.widgets.layout.chat_header import ChatHeader
@@ -49,6 +50,7 @@ from broca_tui.widgets.message.message_list import MessageList
 class ChatScreen(
     ChatConnectionMixin,
     ChatActionsMixin,
+    SelectionHitRedirectMixin,
     Screen,
 ):
     """Main chat interface with three-panel layout (简洁模式：TurnCard)."""

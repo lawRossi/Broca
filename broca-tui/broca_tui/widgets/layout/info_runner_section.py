@@ -45,6 +45,16 @@ class InfoRunnerMixin:
         Args:
             status: 'alive', 'starting', 'shutting_down', 'error', 'dead', or 'unknown'
         """
+        # 状态一变化就同步到 ChatStore（runner_alive）—— 输入框的可用态是
+        # ``connected && runner_alive``（见 ``chat_connection._on_chat_change``），
+        # 必须跟着侧栏药丸一起变，不能等下一次 10s 的 ``_poll_runner_status``。
+        # 之前「启动进程」的轮询循环里直接写 ``self.runner_status``（见
+        # ``_do_start_runner``），只更新了药丸、没同步 store，导致侧栏已显示
+        # 「运行中」而输入框要等下一个轮询周期才解锁。
+        if self._chat_store is not None:
+            self._chat_store.runner_alive = status == "alive"
+            self._chat_store._notify_change()
+
         try:
             status_label = self.query_one("#runner-status", Label)
         except Exception:

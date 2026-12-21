@@ -220,7 +220,14 @@ class TurnCard(
                 )
 
         # ===== 回复区域（始终创建，初始隐藏） =====
-        with Horizontal(
+        # 用 Vertical（图标在上、正文满宽）而不是 Horizontal（图标与正文并排）：并排时
+        # 图标只占首行，其左侧那 2 列在其余行上是 `#response-section` 的空洞，拖选手一偏
+        # 落进去就退化成跨控件选区（`Selection(None, end)` = 从回复顶端选起，高亮跑到
+        # 拖拽点上方）。改成上下排布后正文满宽、无空洞。
+        # 注：正文左侧的卡片 padding / 分区边框仍是空洞 —— 那部分由
+        # `SelectionHitRedirectMixin`（ChatScreen 挂载）在 Screen 层统一改判回回复控件，
+        # 见 `broca_tui/widgets/common/selectable_static.py`。
+        with Vertical(
             classes="turn-response-section section-accent accent-agent",
             id="response-section",
         ):

@@ -187,6 +187,7 @@ if (!app.requestSingleInstanceLock()) {
           ok: false,
           error: (e as Error)?.message ?? String(e),
           code: (e as { code?: string })?.code,
+          status: (e as { status?: number })?.status,
           aborted,
         }
       } finally {

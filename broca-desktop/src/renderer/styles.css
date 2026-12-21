@@ -28,8 +28,8 @@ body {
   position: relative;
   overflow: hidden;
   z-index: 1;
-  width: 100px;
-  height: 100px;
+  width: 90px;
+  height: 90px;
   border-radius: 50%;
   cursor: grab;
   -webkit-app-region: no-drag;
@@ -139,8 +139,8 @@ body {
   position: absolute;
   top: 0;
   left: 0;
-  width: 100px;
-  height: 100px;
+  width: 90px;
+  height: 90px;
   border-radius: 50%;
   pointer-events: none;
   z-index: 0;

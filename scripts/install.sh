@@ -16,10 +16,13 @@
 #                               默认不装：装不上也不影响后端启动，扩展会优雅降级。
 #
 # 命令行参数：
-#   --https / --no-https        启用/禁用前端 HTTPS（不指定则交互询问）
+#   --https                     启用前端 HTTPS（默认禁用，使用 HTTP）
 #   --skip-frontend             跳过前端构建与 nginx 部署，仅安装后端
+#   --vscode                    额外构建 VS Code 插件（broca-vscode），打包 .vsix
+#                               并直接安装到本机 VS Code（需要 code 命令）
 #   --desktop                   额外构建桌面应用（Electron 语音悬浮球 broca-desktop），
 #                               打包并安装为系统应用（macOS → /Applications，Linux → AppImage + 应用入口）
+#   --all                       同时启用 --vscode 与 --desktop
 # ============================================================================
 
 set -euo pipefail
@@ -191,20 +194,25 @@ ensure_workspace_deps() {
 }
 
 # ---- 命令行参数 ----
-ENABLE_HTTPS=""   # 空 = 未指定，稍后交互询问; "true"/"false" = 已通过 --https/--no-https 指定
+ENABLE_HTTPS="false"   # 默认禁用 HTTPS; 通过 --https 指定为 "true" 启用
 ENABLE_DESKTOP=false  # --desktop：额外构建并安装桌面应用（Electron 语音悬浮球）
+ENABLE_VSCODE=false   # --vscode：额外构建 VS Code 插件并直接安装到本机 VS Code
 for arg in "$@"; do
     case "$arg" in
         --https)
             ENABLE_HTTPS="true"
             ;;
-        --no-https)
-            ENABLE_HTTPS="false"
-            ;;
         --skip-frontend)
             SKIP_FRONTEND=true
             ;;
         --desktop)
+            ENABLE_DESKTOP=true
+            ;;
+        --vscode)
+            ENABLE_VSCODE=true
+            ;;
+        --all)
+            ENABLE_VSCODE=true
             ENABLE_DESKTOP=true
             ;;
     esac
@@ -771,17 +779,25 @@ fi
 fi  # SKIP_FRONTEND
 
 # ============================================================================
-# Step 7: 打包 VS Code 插件（需要 Node.js）
+# Step 7: 打包并安装 VS Code 插件（仅 --vscode，需要 Node.js + code 命令）
 # ============================================================================
-if $HAS_NODE; then
-step "Step 5/8: 打包 VS Code 插件..."
+VSCODE_INSTALLED=false
+VSCODE_EXT_PATH=""
+if $ENABLE_VSCODE; then
+if ! $HAS_NODE; then
+    warn "未检测到 Node.js，跳过 VS Code 插件打包"
+    warn "如需 VS Code 插件，请安装 Node.js (推荐 v20.19+) 后重新运行: broca service install --vscode"
+else
+step "Step 5/8: 打包并安装 VS Code 插件..."
 
 VSCODE_DIR="$PROJECT_ROOT/broca-vscode"
+VSIX_FILE=""
 if [[ -n "$BROCA_VSIX" ]]; then
     if [[ ! -f "$BROCA_VSIX" ]]; then
         error "BROCA_VSIX 指向的 .vsix 不存在: $BROCA_VSIX"
         exit 1
     fi
+    VSIX_FILE="$BROCA_VSIX"
     info "使用预构建 VSIX: ${BROCA_VSIX}（构建次数 0）"
 elif [[ -d "$VSCODE_DIR" ]] && command -v pnpm &>/dev/null; then
     cd "$PROJECT_ROOT"
@@ -801,8 +817,26 @@ else
     warn "未找到 VS Code 插件目录: $VSCODE_DIR"
 fi
 
-else
-    warn "跳过 VS Code 插件打包（未检测到 Node.js）"
+# 打包成功后直接安装到本机 VS Code（需要 code 命令）
+if [[ -n "$VSIX_FILE" ]]; then
+    if command -v code &>/dev/null; then
+        info "安装 VS Code 插件到本机 VS Code: $VSIX_FILE"
+        if INSTALL_OUTPUT=$(code --install-extension "$VSIX_FILE" --force 2>&1); then
+            echo "$INSTALL_OUTPUT" | tail -5
+            VSCODE_INSTALLED=true
+            VSCODE_EXT_PATH="$VSIX_FILE"
+            info "VS Code 插件已安装"
+        else
+            warn "VS Code 插件安装失败: $INSTALL_OUTPUT"
+            warn "可手动安装: code --install-extension \"$VSIX_FILE\""
+        fi
+    else
+        warn "未检测到 code 命令，无法自动安装 VS Code 插件"
+        warn "请手动安装: code --install-extension \"$VSIX_FILE\""
+        warn "或先安装 VS Code CLI（命令面板 → Shell Command: Install 'code' command in PATH）"
+    fi
+fi
+fi
 fi
 
 # ============================================================================
@@ -931,15 +965,10 @@ mkdir -p "$BROCA_HOME"
 info "配置 nginx 站点..."
 
 # ---- HTTPS 选择 ----
-if [[ -z "$ENABLE_HTTPS" ]]; then
-    echo ""
-    prompt "是否启用 HTTPS？(iPhone/Android 使用麦克风权限时需要 HTTPS) (y/N) "
-    read -r https_input
-    if [[ "${https_input:-n}" =~ ^[Yy]([Ee][Ss])?$ ]]; then
-        ENABLE_HTTPS="true"
-    else
-        ENABLE_HTTPS="false"
-    fi
+# 默认禁用 HTTPS（使用 HTTP）。需要 HTTPS（如 iPhone/Android 使用麦克风权限）
+# 时通过 --https 参数启用。
+if [[ "$ENABLE_HTTPS" != "true" ]]; then
+    ENABLE_HTTPS="false"
 fi
 
 if $IS_MACOS; then
@@ -1340,7 +1369,9 @@ cat > "$BROCA_HOME/install.json" << JSONEOF
   "enable_https": $([ "$SKIP_FRONTEND" = true ] && echo 'false' || echo "$ENABLE_HTTPS"),
   "skip_frontend": $SKIP_FRONTEND,
   "desktop_installed": $DESKTOP_INSTALLED,
-  "desktop_dir": "$DESKTOP_DIR"
+  "desktop_dir": "$DESKTOP_DIR",
+  "vscode_installed": $VSCODE_INSTALLED,
+  "vscode_ext_path": "$VSCODE_EXT_PATH"
 }
 JSONEOF
 
@@ -1495,6 +1526,15 @@ if $ENABLE_DESKTOP; then
         fi
     else
         echo "  桌面应用:   未安装（见上方 WARN；可手动重试: cd $DESKTOP_DIR && pnpm package）"
+    fi
+fi
+
+if $ENABLE_VSCODE; then
+    echo ""
+    if $VSCODE_INSTALLED; then
+        echo "  VS Code 插件: 已安装 → $VSCODE_EXT_PATH"
+    else
+        echo "  VS Code 插件: 未安装（见上方 WARN；可手动重试: code --install-extension <vsix>）"
     fi
 fi
 

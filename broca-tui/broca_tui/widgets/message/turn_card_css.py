@@ -400,6 +400,10 @@ TURN_CARD_CSS = """
 
     .turn-response-icon {
         color: $broca-primary-500;
+        /* 图标独占一行、不拉伸，正文在其下方满宽（见 turn_card.py 回复区域注释：
+           并排会在正文左侧留下可被拖拽命中的空洞，导致选区跳到回复顶端）。 */
+        width: auto;
+        height: auto;
     }
 
     .turn-response-content {
@@ -408,6 +412,14 @@ TURN_CARD_CSS = """
     }
 
     .turn-response-content.collapsed {
+        max-height: 25;
+        overflow: hidden;
+    }
+
+    /* 折叠时把**正文自身**也截到 25 行：只裁父容器的话 SelectableStatic 仍按满高渲染
+       （79 行），拖到「展开全部」会得到 `Selection(start, None)` → 复制出被折叠掉的
+       隐藏内容。把子控件自身高度也压到 25 行，选区的「到末尾」就落在可见范围里。 */
+    .turn-response-content.collapsed #response-text {
         max-height: 25;
         overflow: hidden;
     }

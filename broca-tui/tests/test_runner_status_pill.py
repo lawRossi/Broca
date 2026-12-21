@@ -208,3 +208,109 @@ async def test_runner_cpu_keeps_small_values():
         for value, expected in ((0.4, "0.4%"), (0.0, "0.0%"), (9.94, "9.9%"), (12.6, "12%"), (137.2, "137%"), (None, "-")):
             sidebar.update_runner_stats(pid=1, uptime="1分钟", cpu=value)
             assert str(cpu.render()) == expected, value
+
+
+# ---------------------------------------------------------------------------
+# 回归：通过侧栏启动 runner 后，输入框状态必须立即同步（不能等 10s 轮询）
+#
+# 用户反馈：TUI 从侧栏点「启动进程」，侧栏已经显示「运行中」，但输入框有时
+# 要过挺久才从「Runner 未运行」的禁用态解锁。
+#
+# 根因：输入框可用态 = ``connected && runner_alive``（``chat_connection.py``）。
+# ``runner_alive`` 之前只在 ``_poll_runner_status``（10s 定时器）里同步到
+# ChatStore；而「启动进程」按钮走的是 ``_do_start_runner`` 的 5s 轮询循环，
+# 它只写 ``self.runner_status``（立刻更新药丸）却**没**同步 ChatStore，于是
+# 输入框要等下一次 10s 轮询才解锁。
+#
+# 修法：在 ``watch_runner_status`` 里统一把 runner 存活态同步到 ChatStore，
+# 让药丸与输入框走同一个触发点。以下两条测试守住这个契约。
+# ---------------------------------------------------------------------------
+
+
+class _FakeChatStore:
+    """最小 ChatStore 替身：只提供 runner 状态同步所需的接口。"""
+
+    def __init__(self) -> None:
+        self.runner_alive = False
+        self.notify_count = 0
+
+    def _notify_change(self, force: bool = False) -> None:
+        self.notify_count += 1
+
+
+class RunnerSidebarWithStoreApp(ThemedApp):
+    """右栏 + 一个 ChatStore 替身（用于断言 runner 状态会同步进 store）。"""
+
+    CSS_PATH = CSS_PATH
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.chat_store = _FakeChatStore()
+
+    def compose(self) -> ComposeResult:
+        yield InfoSidebar(chat_store=self.chat_store)
+
+
+@pytest.mark.asyncio
+async def test_runner_status_change_syncs_chat_store_immediately():
+    """状态药丸一变，ChatStore.runner_alive 必须立刻跟着变（无需等轮询）。"""
+    app = RunnerSidebarWithStoreApp()
+    async with app.run_test(size=(48, 40)) as pilot:
+        await pilot.pause()
+        sidebar = app.query_one(InfoSidebar)
+        store = app.chat_store
+
+        store.runner_alive = False
+        store.notify_count = 0
+
+        sidebar.runner_status = "alive"
+        await pilot.pause()
+        assert store.runner_alive is True, "runner 存活态没同步到 ChatStore"
+        assert store.notify_count >= 1, "没有触发 ChatStore 变更通知"
+
+        sidebar.runner_status = "dead"
+        await pilot.pause()
+        assert store.runner_alive is False
+
+
+@pytest.mark.asyncio
+async def test_start_runner_polling_unlocks_input_without_waiting_for_next_poll():
+    """回归：点「启动进程」→ 轮询到 alive 时，输入框解锁条件（runner_alive）立刻满足。
+
+    模拟 ``_do_start_runner`` 的真实路径：restart 后轮询一次就返回 alive。旧实现
+    只写 ``self.runner_status``（药丸变「运行中」），``store.runner_alive`` 仍是
+    False，输入框保持禁用直到下一个 10s 轮询。
+    """
+    app = RunnerSidebarWithStoreApp()
+    async with app.run_test(size=(48, 40)) as pilot:
+        await pilot.pause()
+        sidebar = app.query_one(InfoSidebar)
+        store = app.chat_store
+        sidebar._session_id = "sess-1"
+        store.runner_alive = False
+
+        async def _restart():
+            return {"ok": True}
+
+        async def _noop_sleep(_seconds: float):
+            return None
+
+        async def _get_status(_sid: str):
+            return {
+                "status": "alive",
+                "pid": 4242,
+                "uptime_seconds": 1,
+                "resource_usage": {"cpu_percent": 0.4, "memory_rss_mb": 12},
+            }
+
+        store.restart_runner = _restart  # type: ignore[attr-defined]
+        sidebar._sleep = _noop_sleep  # type: ignore[method-assign]
+        sidebar._api.get_runner_status = _get_status  # type: ignore[method-assign]
+
+        await sidebar._do_start_runner("sess-1")
+
+        assert sidebar.runner_status == "alive"
+        assert store.runner_alive is True, (
+            "侧栏已显示「运行中」，但输入框的解锁条件 runner_alive 还是 False —— "
+            "要等下一个 10s 轮询才解锁（用户反馈的「输入框过挺久才同步」）"
+        )

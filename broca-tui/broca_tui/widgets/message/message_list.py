@@ -337,6 +337,11 @@ class MessageList(
         """贴底：立即一次 + 下一帧补一次（内容高度分两趟才定下来）。"""
         if not (auto_scroll and self.auto_scroll and not self._user_scrolled_up):
             return
+        # 用户正在拖选时绝不自动滚动：流式追加会每个 chunk 调到这里，若拖选途中把
+        # 列表滚到底，回复控件被上移，mouse_up 反查到的本地行就变了 → 选区终点算错
+        # （见 ``message_list_scroll._check_scroll_position`` 同名守卫）。
+        if getattr(self.screen, "_selecting", False):
+            return
         try:
             scroll = self.query_one("#turn-scroll", ScrollableContainer)
         except Exception:

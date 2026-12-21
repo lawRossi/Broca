@@ -330,3 +330,118 @@ async def test_drag_across_blank_line_still_selects():
         await pilot.pause()
         selected = app.screen.get_selected_text() or ""
         assert first_line in selected, f"跨空行拖选没选到第一段：{selected!r}"
+
+
+# ---------------------------------------------------------------------------
+# 7. 回复区无「左侧空洞」（布局回归：图标与正文并排 → 上下排布）
+#
+# 旧布局把 🤖 图标与正文并排（Horizontal）：图标只占首行，其左侧那 2 列在其余行上是
+# ``#response-section`` 的空洞（``get_widget_and_offset_at`` 返回 offset=None）。用户拖选
+# 时手一偏落进空洞，Textual 退化成跨控件选区，回复区被套上 ``Selection(None, end)``
+# （= 从整个回复的最顶端开始选），表现为**高亮出现在实际拖拽位置的上方** —— 正是
+# 「选中比较困难 / 选取区域出现在实际滑动区域的前面」。
+# 修复：回复区改成上下排布（图标在上、正文满宽），正文行内任意拖拽都命中同一个
+# SelectableStatic。
+# ---------------------------------------------------------------------------
+
+
+async def test_reply_text_spans_full_width_no_left_gap():
+    """回复正文必须从图标左缘对齐起铺满整行，正文行最左列不存在空洞。"""
+    turn = make_turn(
+        final_response="LINE-00 marker-00\n\nLINE-01 marker-01\n\nLINE-02 marker-02"
+    )
+    app = _Host(TurnCard(turn))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        card = app.query_one(TurnCard)
+        reply = card.query_one("#response-text")
+        icon = card.query_one(".turn-response-icon")
+        reply_reg = app.screen.find_widget(reply).region
+        icon_reg = app.screen.find_widget(icon).region
+
+        # 正文左缘与图标左缘对齐（旧布局正文会被图标宽度顶开 2 列，留下空洞）
+        assert reply_reg.x == icon_reg.x, (
+            f"正文左缘 {reply_reg.x} 未与图标左缘 {icon_reg.x} 对齐（存在左侧缩进空洞）"
+        )
+
+        # 正文最左列（含后续行）必须命中 reply 本身且带有效字符偏移（无空洞）
+        for row in range(reply_reg.y, reply_reg.y + 3):
+            w, off = app.screen.get_widget_and_offset_at(reply_reg.x, row)
+            assert w is reply, f"正文第 {row} 行最左列未命中回复控件：{w}"
+            assert off is not None, f"正文第 {row} 行最左列没有字符偏移（空洞）"
+
+
+async def test_drag_from_left_edge_does_not_select_from_top():
+    """从正文某行最左列向右拖选，只能选中拖过的字符，绝不能跳到回复顶端。"""
+    turn = make_turn(
+        final_response="TOP-MARKER-AAA\n\nSECOND-MARKER-BBB\n\nTHIRD-MARKER-CCC"
+    )
+    app = _Host(TurnCard(turn))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        card = app.query_one(TurnCard)
+        reply = card.query_one("#response-text")
+
+        # 正文 widget 行 4 是 "THIRD-MARKER-CCC"（行 0/2/4 为三段正文，奇数为空行）。
+        # 从该行最左列拖到第 5 列。
+        await pilot.mouse_down(reply, offset=(0, 4))
+        await pilot.pause()
+        await pilot.mouse_up(reply, offset=(5, 4))
+        await pilot.pause()
+
+        selection = app.screen.selections.get(reply)
+        assert selection is not None and selection.start is not None, (
+            f"选区从回复顶端开始（跨控件退化）：{selection}"
+        )
+        assert selection.start.y == 4, (
+            f"选区起点不在拖拽行（应从行 4 开始）：{selection}"
+        )
+        selected = (app.screen.get_selected_text() or "").strip()
+        assert "TOP-MARKER-AAA" not in selected, (
+            f"选区误包含了回复顶端内容：{selected!r}"
+        )
+        assert "THIRD" in selected, f"没选中拖拽行内容：{selected!r}"
+
+
+async def test_drag_with_intermediate_moves_keeps_offsets_correct():
+    """真实拖选（连续 mousemove）时，高亮切分 segment 后偏移元数据必须仍正确。
+
+    回归：``_apply_highlight`` 把一条 segment 按字符劈成多段，若在 ``apply_offsets``
+    **之后**做，劈出的每段都继承原段的 ``offset_x=0`` → 拖选中途（高亮已生效、
+    ``_render_cache`` 已重建）``get_widget_and_offset_at`` 读到的偏移全错 → 选区终点
+    错位、高亮跑到拖拽范围前面 / 比拖动范围小很多（bug：「高亮出现在拖动范围前面」）。
+
+    只有真实连续 mousemove 拖选才会触发：down→up 一次性拖，高亮在 mouse_up 之后才
+    生效，选区只算一次（起点/终点都取自尚未高亮的偏移），看不出问题。
+    """
+    from textual.events import MouseMove
+
+    turn = make_turn(final_response="AAAA BBBB CCCC DDDD EEEE FFFF GGGG HHHH")
+    app = _Host(TurnCard(turn))
+    async with app.run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        reply = app.query_one("#response-text", SelectableStatic)
+        reg = app.screen.find_widget(reply).region
+        x1 = reg.x + 10  # 列 10 = 'C'
+        x2 = reg.x + 25  # 列 25 = 'F'
+        y = reg.y
+
+        await pilot.mouse_down(offset=(x1, y))
+        await pilot.pause()
+        # 真实拖选：连续 mousemove（关键——高亮在移动过程中就生效了）
+        for step in range(1, 16):
+            xi = x1 + (x2 - x1) * step // 15
+            await pilot._post_mouse_events([MouseMove], None, (xi, y), button=1)
+            await pilot.pause(0.01)
+        await pilot.mouse_up(offset=(x2, y))
+        await pilot.pause()
+        await pilot.pause()
+
+        sel = app.screen.selections.get(reply)
+        assert sel is not None and sel.start is not None
+        assert sel.start.x == 10, f"选区起点漂移（应从列 10 开始）：{sel}"
+        assert sel.start.y == 0 and sel.end.y == 0, f"选区跨行了：{sel}"
+        assert sel.end.x == 26, f"选区终点错位（应在列 26）：{sel}"
+        selected = (app.screen.get_selected_text() or "").strip()
+        assert selected == "CCCC DDDD EEEE F", f"选中文本错位：{selected!r}"

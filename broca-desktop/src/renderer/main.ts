@@ -122,6 +122,8 @@ let agentMenuOpen = false // 选择面板里点击 session 后才展开 agent �
 let agentMenuTop = 0 // 二级联动菜单的定位（视口坐标，对齐点击的 session 行）
 let agentMenuLeft = 0
 let agentStates: Record<string, AgentRunState> = {}
+// 每个 agent 进入 running 的时刻（ms）→ 供 running→idle 保护的宽限期判定（见 agentStatusMerge）
+const runningSince: Record<string, number> = {}
 let socketConnected = false
 let isSpeaking = false // 由本地 VAD 驱动（Task 2.1）
 let selectionNotice = ''
@@ -190,16 +192,50 @@ function stopTtsIfSpeaking(): void {
   if (tts.isSpeaking) tts.stop()
 }
 
+/** 统一写入 agentStates 并维护 runningSince（进入 running 记时刻，离开即清）。 */
+function applyAgentStates(next: Record<string, AgentRunState>): void {
+  const now = Date.now()
+  for (const id of Object.keys(next)) {
+    if (next[id] === 'running') {
+      if (runningSince[id] === undefined) runningSince[id] = now
+    } else {
+      delete runningSince[id]
+    }
+  }
+  agentStates = next
+}
+
+/** 从后端重新拉取 agent 列表并对账四态（trustIdle=重连/打断后按 DB 权威降级卡住的 running）。 */
+async function resyncAgents(trustIdle: boolean): Promise<void> {
+  if (!selectedSessionId) return
+  try {
+    agents = await fetchAgents(config.backend.restUrl, selectedSessionId)
+    applyAgentStates(
+      mergeAgentRunStates(agents, agentStates, {
+        now: Date.now(),
+        runningSince,
+        trustIdle,
+      }),
+    )
+    render()
+  } catch {
+    // 网络抖动：忽略（连接态由 socket 反映）
+  }
+}
+
 const realtime = new RealtimeConnection({
   onConnect: () => {
     socketConnected = true
     render()
     maybeResendBuffer() // 发送通道恢复 → auto 模式补发暂存文本（G3/F15）
+    void resyncAgents(true) // 重连期间可能丢失 turn_end 等事件 → 按 DB 权威重新对账
   },
   onDisconnect: () => {
     socketConnected = false
     // 断线：所有 agent 视为未连接
-    for (const id of Object.keys(agentStates)) agentStates[id] = 'disconnected'
+    const next: Record<string, AgentRunState> = {}
+    for (const id of Object.keys(agentStates)) next[id] = 'disconnected'
+    applyAgentStates(next)
     render()
   },
   onConnectError: () => {
@@ -207,7 +243,7 @@ const realtime = new RealtimeConnection({
     render()
   },
   onTurnStart: (agentId) => {
-    agentStates = applyTurnStart(agentStates, agentId)
+    applyAgentStates(applyTurnStart(agentStates, agentId))
     if (agentId === selectedAgentId) {
       turnFragments = []
       tts.stop() // 新一轮开始 → 上一轮播报立即停止（不朗读旧回复残句）
@@ -217,7 +253,7 @@ const realtime = new RealtimeConnection({
     render()
   },
   onTurnEnd: (agentId) => {
-    agentStates = applyTurnEnd(agentStates, agentId)
+    applyAgentStates(applyTurnEnd(agentStates, agentId))
     // 该 agent 的 turn 已结束 → 它自己的未决交互请求都已失效（应答/超时）；
     // 只清这个 agent 的，不能清掉其它（非选中）agent 仍在等待的弹窗。
     dropRequestsForAgent(agentId)
@@ -296,6 +332,14 @@ function hideBanner(): void {
   const el = bannerEl()
   el.className = 'banner hidden'
   el.textContent = ''
+}
+
+/** 仅当当前展示的是「错误」横幅时自动关闭（告警/提示横幅保留，交由用户手动关闭）。 */
+function hideErrorBannerIfShown(): void {
+  const el = bannerEl()
+  if (el.classList.contains('error') && !el.classList.contains('hidden')) {
+    hideBanner()
+  }
 }
 
 const STATE_TEXT: Record<AgentRunState, string> = {
@@ -604,7 +648,7 @@ async function selectSession(sessionId: string): Promise<void> {
     else if (pick.degraded) selectionNotice = '该会话无 main-agent，已退化到首个可用 agent'
   }
   // 用 REST 结果初始化四态
-  agentStates = mergeAgentRunStates(agents, agentStates)
+  applyAgentStates(mergeAgentRunStates(agents, agentStates, { now: Date.now(), runningSince }))
   await persistSelection()
   render()
 }
@@ -1077,7 +1121,13 @@ function handleAbort(): void {
     senderId: clientId,
     onAckError: (m) => showBanner(`打断失败：${m}`, 'error'),
   })
-  if (!emitted) showBanner('打断失败：发送通道未连接', 'error')
+  if (!emitted) {
+    showBanner('打断失败：发送通道未连接', 'error')
+    return
+  }
+  // 打断后对账：若 turn 其实早已结束（turn_end 丢失导致 UI 卡「运行中」），
+  // abort 是空操作、不会再发 turn_end → 这里主动按 DB 权威把卡住的 running 清掉。
+  setTimeout(() => void resyncAgents(true), 1000)
 }
 
 const VOICE_TEXT_MAX_HEIGHT = 64
@@ -1460,6 +1510,10 @@ function handleAgentMessage(raw: unknown): void {
     tts.stop()
     dismissReplyBubble()
   }
+  // 新消息到来（属于当前选中会话/Agent）→ 自动关闭残留的错误横幅（恢复正常即收起报错）
+  if (belongsToSelection(msg, { sessionId: selectedSessionId, agentId: selectedAgentId })) {
+    hideErrorBannerIfShown()
+  }
   pushFeedMessage(msg)
   collectTtsFragment(msg)
 }
@@ -1600,14 +1654,7 @@ function setupDeviceRecovery(): void {
 
 // ---------- periodic refresh（paused / disconnected，G2/F8）----------
 async function periodicRefresh(): Promise<void> {
-  if (!selectedSessionId) return
-  try {
-    agents = await fetchAgents(config.backend.restUrl, selectedSessionId)
-    agentStates = mergeAgentRunStates(agents, agentStates)
-    render()
-  } catch {
-    // 网络抖动：忽略（连接态由 socket 反映）
-  }
+  await resyncAgents(false)
 }
 
 // ---------- config change（广播订阅，G6/F1、G6/F5）----------

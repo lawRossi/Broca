@@ -220,6 +220,9 @@ class MessageListModesMixin:
             )
 
     def _safe_scroll_end(self) -> None:
+        # 拖选途中不滚动（同上：避免选区终点因控件被滚动而错位）。
+        if getattr(self.screen, "_selecting", False):
+            return
         try:
             self.query_one("#turn-scroll", ScrollableContainer).scroll_end(animate=False)
         except Exception:

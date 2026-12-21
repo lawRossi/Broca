@@ -3,7 +3,7 @@ import { clampToVisibleArea } from '../shared/windowBounds'
 import type { VoiceConfig } from '../shared/config'
 
 /** 悬浮球逻辑尺寸（可见球体）。 */
-export const BALL_SIZE = 100
+export const BALL_SIZE = 90
 
 /**
  * 透明窗口尺寸：比球大，容纳可展开的选择面板 / 配置弹窗 / 消息面板。
