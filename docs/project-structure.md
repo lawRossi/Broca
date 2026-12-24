@@ -149,7 +149,7 @@ Broca/
 │   ├── context_compression_strategy.py  # 压缩策略：session_memory / sliding_window + Runtime 协议
 │   ├── session_memory.py           # SessionMemoryStore：记忆模板/路径/子 Agent 提取
 │   ├── llm.py                      # LLM 客户端（litellm 封装）
-│   ├── decision.py                 # 决策模型客户端（typesafe-sdk 封装）
+│   ├── decision.py                 # 决策模型客户端（litellm decisions 封装）
 │   ├── logging_config.py           # 日志配置
 │   ├── scheduler.py                # 任务调度器
 │   ├── permission_manager.py       # 权限管理

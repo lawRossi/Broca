@@ -6,6 +6,7 @@
                           已存在时合并缺失的子对象字段（execution/search 等），
                           保留用户自定义值。
   2. llm_config.json   — 首次创建（同时复制模板）。
+  2b. decision_config.json — 首次创建（不覆盖用户已填的 API Key）。
   3. agents/           — 递归复制（覆盖更新）。
   4. tool_permission_config.json — 覆盖复制。
   5. skills/           — 镜像同步（删除目标中源码已移除的文件，对应 rsync -a --delete 语义）。
@@ -64,6 +65,7 @@ def _rewrite_paths(config: dict, broca_home: Path) -> None:
         "log_file": str(log_dir / "agent.log"),
         "log_dir": str(log_dir),
         "llm_config_file": str(config_dir / "llm_config.json"),
+        "decision_config_file": str(config_dir / "decision_config.json"),
         "agents_config_dir": str(config_dir / "agents"),
         "snapshot_home": str(broca_home / "snapshots"),
     }
@@ -147,6 +149,28 @@ def sync_llm_config(src: Path, dst_template: Path, dst_config: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# 2b. decision_config.json
+# ---------------------------------------------------------------------------
+def sync_decision_config(src: Path, dst_config: Path) -> None:
+    """decision_config：仅首次创建用户配置（不覆盖用户已填的 API Key）。
+
+    仓库中的 ``configs/decision_config.json`` 已跟踪且 api_key 为空，直接作为
+    默认模板。安装到 ``~/.broca/configs/`` 后，运行时的 ``broca.decision``
+    ``resolve_decision_config_path()`` 才能解析到配置（安装态 ``broca`` 来自
+    site-packages，``_PROJECT_ROOT/configs`` 下没有该文件）。
+    """
+    if not src.exists():
+        warn(f"未找到决策配置模板: {src}")
+        return
+    dst_config.parent.mkdir(parents=True, exist_ok=True)
+    if not dst_config.exists():
+        shutil.copy2(src, dst_config)
+        log(f"已创建用户决策配置: {dst_config}")
+    else:
+        log(f"用户决策配置已存在: {dst_config}（跳过）")
+
+
+# ---------------------------------------------------------------------------
 # 3. agents/  4. tool_permission_config.json  5. skills/
 # ---------------------------------------------------------------------------
 def copy_tree_overwrite(src: Path, dst: Path, recursive: bool = True) -> None:
@@ -207,6 +231,9 @@ def main() -> int:
         config_dir / "llm_config_template.json",
         config_dir / "llm_config.json",
     )
+
+    src_decision = project_root / "configs" / "decision_config.json"
+    sync_decision_config(src_decision, config_dir / "decision_config.json")
 
     src_agents = project_root / "configs" / "agents"
     dst_agents = config_dir / "agents"

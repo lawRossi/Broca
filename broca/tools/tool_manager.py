@@ -51,6 +51,7 @@ class AutoDiscoverToolManager(ToolManagerABC):
         "blackboard_changes",
         "read_image",
         "load_skill",
+        "decision",
     })
 
     MODIFY_TOOLS = frozenset({"edit_file", "write_file"})

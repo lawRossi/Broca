@@ -319,7 +319,7 @@ class DefaultToolExecutor(ToolExecutor):
         * ``ask_user`` — waits for a user answer (``agent_query_timeout``)
         * ``agent_pause`` — waits for a wake-up; its own budget is
           ``PauseController.effective_timeout + grace`` (the pause duration,
-          floored by ``agent_pause_min_timeout``). Wrapping it in
+          defaulting to ``agent_pause_min_timeout`` when no timeout is given). Wrapping it in
           ``tool_call_timeout`` would silently truncate a legitimate wait.
           NOTE: this is **not** a dead-loop exemption — ``DeadLoopHook`` is
           untouched, so 3 identical ``agent_pause`` calls still trip

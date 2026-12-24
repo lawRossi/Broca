@@ -16,8 +16,7 @@ authors = [
 ]
 requires-python = ">=3.12,<3.16"
 dependencies = [
-    "litellm (>=1.109.1,<2.0.0)",
-    "typesafe-sdk (>=0.7.0,<0.8.0)",
+    "litellm (>=1.111.0,<2.0.0)",
     "loguru (>=0.7.3,<0.8.0)",
     "jinja2 (>=3.1.6,<4.0.0)",
     "python-socketio[asyncio] (>=5.16.0,<6.0.0)",

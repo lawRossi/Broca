@@ -3,7 +3,7 @@
 对应 plans/agent-pause-mechanism-plan.md Task 3.2：
 
 * ``/pause`` 无条件把状态置为 ``paused`` 并**落库**（不是只改内存）；
-* 下限语义：不传参用全局下限，``/pause 1``（下限 3）⇒ 3，``/pause 5``（下限 3）⇒ 5；
+* 时长语义：不传参用默认时长，``/pause 1``（默认 3）⇒ 1，``/pause 5``（默认 3）⇒ 5；
 * ``/resume`` 是唯一回落点：``is_paused=False``、``status=idle``、reason 清空；
 * 开关关闭时明确拒绝；两个命令都被命令加载器自动发现。
 """
@@ -124,7 +124,7 @@ class TestPauseCommand:
 
     @pytest.mark.asyncio
     async def test_pause_command_uses_min_timeout_when_no_arg(self):
-        """AC: 不带参 ⇒ 用全局下限（2s），约 2s 后恢复 idle（真实等待到点路径）。"""
+        """AC: 不带参 ⇒ 用默认时长（2s），约 2s 后恢复 idle（真实等待到点路径）。"""
         from broca.commands.builtin.pause import PauseCommand
 
         agent = _make_agent(min_timeout=2.0)
@@ -146,16 +146,16 @@ class TestPauseCommand:
         assert _persisted_status(agent) == "idle"
 
     @pytest.mark.asyncio
-    async def test_pause_command_argument_below_min_is_raised_to_min(self):
-        """AC: `/pause 1`（下限 3）⇒ `effective_timeout == 3`，回显 3s（不是 1s）。"""
+    async def test_pause_command_argument_below_default_is_honored(self):
+        """AC: `/pause 1`（默认 3）⇒ `effective_timeout == 1`，回显 1s。"""
         from broca.commands.builtin.pause import PauseCommand
 
         agent = _make_agent(min_timeout=3.0)
         result = await PauseCommand().execute("1", _ctx(agent))
 
-        assert agent.pause_controller.effective_timeout == 3.0
-        assert result.value == "Agent paused for 3s"
-        assert 2.5 <= agent.pause_controller.remaining_seconds <= 3.0
+        assert agent.pause_controller.effective_timeout == 1.0
+        assert result.value == "Agent paused for 1s"
+        assert 0.5 <= agent.pause_controller.remaining_seconds <= 1.0
 
         source = await _expire_now(agent)
         assert source == WakeSource.TIMEOUT
@@ -269,7 +269,7 @@ class TestCommandDiscovery:
         assert resume_cmd.type == "local"
         assert pause_cmd.is_hidden is False
         assert resume_cmd.is_hidden is False
-        # 文档要写明"暂停时长不短于全局下限"，否则用户不知道 /pause 1 会被抬到 3
+        # 文档要写明"传入秒数即生效、不带参用默认时长"
         assert "execution.agent_pause_min_timeout" in pause_cmd.description
         assert pause_cmd.show_result is True
         assert resume_cmd.show_result is True

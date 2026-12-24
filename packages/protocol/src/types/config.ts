@@ -123,7 +123,7 @@ export interface ExecutionConfig {
   agent_query_timeout?: number
   /** Agent 暂停机制总开关（false ⇒ agent_pause 工具与 /pause 命令都拒绝） */
   agent_pause_enabled?: boolean
-  /** 暂停时长下限（秒）：工具/命令传入的 timeout 只能往上抬 */
+  /** 默认暂停时长（秒）：仅未传 timeout 时使用；传入 timeout 时按传入值生效 */
   agent_pause_min_timeout?: number
   /** bash 后台命令结束时是否自动产生一条完成通知（AGENT_NOTIFY 语义） */
   bash_background_auto_notify?: boolean

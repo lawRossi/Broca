@@ -30,7 +30,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 from broca.components.base import BaseComponent
 
@@ -117,6 +117,7 @@ class DecisionProvider(BaseComponent, ABC):
         *,
         provider: str | None = None,
         model: str | None = None,
+        images: Sequence[Any] | None = None,
     ) -> list[DecisionResult]:
         """执行一次决策请求（可包含多个问题）。
 
@@ -125,6 +126,9 @@ class DecisionProvider(BaseComponent, ABC):
             questions: 类型化问题列表。
             provider: 可选，覆盖默认 provider。
             model: 可选，覆盖默认 model。
+            images: 可选图片输入。每项可为本地文件路径（str/Path）、
+                data URI、http(s) URL，或 ``{"content_type", "base64"}`` 映射。
+                由实现负责归一化并传给模型（取决于模型是否支持图片）。
 
         Returns:
             按 ``questions`` 顺序排列的决策结果列表。

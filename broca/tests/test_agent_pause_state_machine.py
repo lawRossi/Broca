@@ -2,7 +2,7 @@
 
 对应 plans/agent-pause-mechanism-plan.md Phase 1：
 
-* ``PauseController`` 的下限语义（``max(min_timeout, timeout)``）与亚秒切片精度；
+* ``PauseController`` 的时长语义（传入 timeout 完全生效，未传时用默认时长）与亚秒切片精度；
 * ``AgentWakeRegistry`` 的查表 + 委托（查不到时返回 ``False`` 让调用方回退 socket）；
 * ``ExecutionConfig`` 的暂停字段（且**不存在**任何自动暂停字段）；
 * ``Agent`` 的暂停生命周期（无条件落库 ``paused``、暂停不消费队列、断连不覆盖、
@@ -121,7 +121,7 @@ class TestPauseControllerState:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# B. PauseController —— 超时（下限语义 + 切片精度）
+# B. PauseController —— 超时（时长语义 + 切片精度）
 # ══════════════════════════════════════════════════════════════════════
 
 
@@ -146,7 +146,7 @@ class TestPauseControllerTimeout:
     @pytest.mark.asyncio
     async def test_pause_auto_resumes_on_min_timeout(self):
         ctrl = PauseController("agent-x", min_timeout=0.3)
-        await ctrl.pause(PauseReason.WAITING_TASK)  # 不传 timeout ⇒ 用下限
+        await ctrl.pause(PauseReason.WAITING_TASK)  # 不传 timeout ⇒ 用默认时长
         assert ctrl.effective_timeout == pytest.approx(0.3)
 
         waiter = asyncio.create_task(ctrl.wait_for_wakeup())
@@ -160,16 +160,17 @@ class TestPauseControllerTimeout:
         assert ctrl.remaining_seconds == 0
 
     @pytest.mark.asyncio
-    async def test_tool_timeout_below_min_is_raised_to_min(self):
+    async def test_tool_timeout_below_default_is_honored_exactly(self):
+        """传入 timeout 完全按值生效：timeout=0.1（< 默认 0.5）也应 0.1s 到点。"""
         ctrl = PauseController("agent-x", min_timeout=0.5)
         await ctrl.pause(PauseReason.WAITING_TASK, timeout=0.1)
 
-        assert ctrl.effective_timeout == pytest.approx(0.5)
+        assert ctrl.effective_timeout == pytest.approx(0.1)
         waiter = asyncio.create_task(ctrl.wait_for_wakeup())
 
         await asyncio.sleep(0.3)
-        assert ctrl.is_paused is True, "timeout=0.1 must be raised to min 0.5"
-        assert waiter.done() is False
+        assert ctrl.is_paused is False, "timeout=0.1 must be honored, not raised to 0.5"
+        assert waiter.done() is True
 
         source = await asyncio.wait_for(waiter, timeout=1.5)
         assert source == WakeSource.TIMEOUT
@@ -644,7 +645,7 @@ class TestAgentPauseMessageLoop:
     async def test_minimal_agent_pause_times_out_back_to_idle_in_start_loop(self):
         """Phase 1 阶段验收：真实 start() 循环里暂停到点自动回 idle。
 
-        下限 0.2s、`pause("manual", timeout=0.3)`：
+        默认 0.2s、`pause("manual", timeout=0.3)`（显式 timeout 完全生效）：
         * 立刻落库 `paused`；
         * 0.2s 时仍是 `paused`；
         * 0.5s 后已回 `idle` 且 `last_wake_source == "timeout"`。

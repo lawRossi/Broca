@@ -47,7 +47,7 @@ class ExecutionConfig:
     # ── Agent 暂停机制（显式暂停；不存在任何自动暂停）──────────────
     # 暂停机制总开关：为假时 agent_pause 工具与 /pause 命令都拒绝，状态永不进入 paused
     agent_pause_enabled: bool = True
-    # 最小暂停时长（秒，下限）：工具/命令传入的 timeout 只能往上抬，不能被缩到比它小
+    # 默认暂停时长（秒）：仅在工具/命令未传 timeout 时使用；传入 timeout 时完全按传入值
     agent_pause_min_timeout: int = 60
     # bash 后台模式自动产生完成通知（复用 AGENT_NOTIFY 语义）
     bash_background_auto_notify: bool = True

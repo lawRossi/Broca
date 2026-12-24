@@ -2,9 +2,10 @@
 
 本模块只提供两个可脱离 ``Agent`` 单独测试的构件：
 
-* :class:`PauseController` —— 带**最小暂停时长**的状态机。暂停时长语义是
-  ``effective = max(min_timeout, timeout)``：全局 ``agent_pause_min_timeout``
-  是**下限**，工具 / 命令传入的 ``timeout`` 只能往上抬，不能被缩到下限以下。
+* :class:`PauseController` —— 带**默认暂停时长**的状态机。暂停时长语义是
+  ``effective = timeout``：工具 / 命令传入的 ``timeout`` **完全按传入值生效**
+  （不再有下限抬高）；仅当未传 / 传入非正 ``timeout`` 时回落到默认时长
+  ``agent_pause_min_timeout``。
 * :class:`AgentWakeRegistry` —— 进程内 agent 查表（``WeakValueDictionary``），
   让 ``Scheduler`` 能把"后台命令结束"直接投给同进程的 agent；查不到时由调用方
   回退到 socket 投递。registry **只做查表 + 委托**，消息构造点唯一在
@@ -16,7 +17,7 @@
   任何"按条件自动进入暂停"的逻辑。
 * 唤醒来源必须是真实的唤醒事件，异常路径不得伪装成 ``manual``，否则
   ``last_wake_source`` 会污染调用方对"我等到了什么"的判断。
-* ``wait_for_wakeup()`` 必须支持亚秒精度（下限用例用 0.15–0.7s 的窗口），
+* ``wait_for_wakeup()`` 必须支持亚秒精度（短暂停用例用 0.15–0.7s 的窗口），
   因此切片上限虽是 1s，但绝不能把 0.3s 的剩余时长拖到 1s。
 """
 
@@ -63,11 +64,14 @@ class WakeSource:
 
 
 class PauseController:
-    """带最小暂停时长（下限语义）的暂停状态机。
+    """带默认暂停时长的暂停状态机。
+
+    传入 ``timeout`` 时完全按其生效（无下限抬高）；仅在未传 / 非正时回落到默认时长。
 
     Args:
         agent_id: 归属 agent 的 id（仅用于日志）。
-        min_timeout: 最小暂停时长（秒）。``Agent`` 会用
+        min_timeout: 默认暂停时长（秒，历史命名保留为 ``min_timeout``）。仅当调用方
+            未传 ``timeout`` 时使用。``Agent`` 会用
             ``ExecutionConfig.agent_pause_min_timeout`` 注入。
     """
 
@@ -141,8 +145,8 @@ class PauseController:
     ) -> float:
         """进入暂停，返回本次实际生效的时长（秒）。
 
-        **下限语义的唯一算式**：``timeout`` 为空 / 非正 ⇒ 用下限；否则
-        ``max(min_timeout, timeout)``。
+        **时长算式**：``timeout`` 为空 / 非正 ⇒ 用默认时长；否则**完全按传入值**
+        生效（不再有下限抬高）。
 
         幂等：已暂停时只追加 ``reason``，**不重算 deadline**（否则"再看一眼"
         式重复调用会把截止时间无限延长）。
@@ -191,7 +195,7 @@ class PauseController:
         """阻塞直到唤醒 / 到点，返回 :class:`WakeSource` 常量。
 
         按**剩余时间切片**轮询 deadline：切片是
-        ``max(0.01, min(1.0, remaining))``，因此 0.15s 的下限也能在 0.25s 内
+        ``max(0.01, min(1.0, remaining))``，因此 0.15s 的短暂停也能在 0.25s 内
         返回，而长暂停仍保持每秒一次的可响应粒度。
         """
         loop = asyncio.get_running_loop()
@@ -233,7 +237,7 @@ class PauseController:
             return self._min_timeout
         if value <= 0:
             return self._min_timeout
-        return max(float(self._min_timeout), value)
+        return value
 
     def _clear(self, source: str, *, detail: Optional[str] = None) -> None:
         self._paused = False
@@ -261,7 +265,7 @@ class PauseController:
 
 
 def _coerce_min_timeout(value: Any) -> float:
-    """把配置值收敛成合法的正数下限（非法值回落到默认 60s）。"""
+    """把配置值收敛成合法的正数默认时长（非法值回落到默认 60s）。"""
     try:
         parsed = float(value)
     except (TypeError, ValueError):

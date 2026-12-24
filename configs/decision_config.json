@@ -1,38 +1,27 @@
 {
     "__default__": {
-        "provider": "kev",
-        "model": "kev-4b"
+        "provider": "gemini",
+        "model": "gemini-decision-2"
     },
-    "kev": {
-        "base_url": "http://localhost:8009",
+    "gemini": {
         "api_key": "",
         "models": {
-            "kev-4b": {
-                "model": "kev-latest",
+            "gemini-decision-2": {
+                "model": "gemini/gemini-decision-2",
                 "timeout": 30
             },
-            "kev-0.8b": {
-                "model": "kev-latest",
-                "timeout": 15
+            "gemini-decision-1": {
+                "model": "gemini/gemini-decision-1",
+                "timeout": 30
             }
         }
     },
-    "laya": {
-        "base_url": "http://localhost:9000",
+    "typesafe": {
         "api_key": "",
-        "models": {
-            "laya-421m": {
-                "model": "laya",
-                "timeout": 15
-            }
-        }
-    },
-    "jev": {
         "base_url": "https://api.typesafe.ai",
-        "api_key": "",
         "models": {
             "jev-latest": {
-                "model": "jev-latest",
+                "model": "typesafe/jev-latest",
                 "timeout": 30
             }
         }

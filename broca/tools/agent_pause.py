@@ -156,7 +156,7 @@ class AgentPause(Tool):
                 source = controller.last_wake_source or WakeSource.MANUAL
             else:
                 # 3) 竞态收口 2：通知早于暂停到达时不会再触发新事件，
-                #    wait_for_wakeup() 会白等满整个下限 ⇒ 先摘一把队列。
+                #    wait_for_wakeup() 会白等满整个暂停时长 ⇒ 先摘一把队列。
                 pre_arrived = self._take_notices(agent)
                 if pre_arrived:
                     await controller.wake(
@@ -207,11 +207,6 @@ class AgentPause(Tool):
                     "(running_job_ids=[]). If you were waiting for a job, it had "
                     "already finished — read its completion notice already in your "
                     "context instead of waiting again."
-                )
-            if timeout is not None and effective > float(timeout) + 1e-6:
-                lines.append(
-                    f"Note: requested timeout={float(timeout)}s was raised to the "
-                    f"global floor execution.agent_pause_min_timeout={effective}s."
                 )
 
             if not self._notifications_enabled(agent):

@@ -91,8 +91,16 @@ def _stop_broca_patches(patches: list) -> None:
         p.stop()
 
 
-# Apply patches at import time
-_apply_broca_patches()
+# Apply patches at import time.
+# 注意：导入 app 的瞬间必须让 broca patch 生效——`app/api/config.py` 在
+# import 时就调用 `get_configs()`。但**导入完成后要立刻停掉**，否则这些
+# module 级全局 patch 会泄漏到同一 pytest 进程里的其它测试套件（例如
+# `broca/tests/test_configs.py` 的 `from broca.configs import get_configs`
+# 会拿到被替换成 `_test_broca_config` 的 mock，导致断言真实配置值时失败）。
+# 之后由函数级 autouse fixture `_broca_patches_per_test` 在每个 web 测试
+# 期间临时重打——这样 web 测试之外（含同进程的 broca 核心套件）一律看到
+# 真实的 broca.configs 函数。
+_IMPORT_TIME_PATCHES = _apply_broca_patches()
 
 # Now safe to import app modules
 from app.core.config import settings
@@ -100,10 +108,27 @@ from app.main import app as _app
 from app.schemas.schemas import ApiResponse
 from app.services.auth_service import AuthService
 
+# 导入完成，撤销 import 期全局 patch，杜绝跨套件泄漏。
+_stop_broca_patches(_IMPORT_TIME_PATCHES)
+
 
 # ============================================================================
 # Fixtures
 # ============================================================================
+
+
+@pytest.fixture(autouse=True)
+def _broca_patches_per_test():
+    """在每个 web 测试期间临时启用 broca 包 patch。
+
+    取代 import 期的全局泄漏：patch 只在 web 测试函数作用域内生效，测试外
+    一律是真实的 `broca.configs.get_configs`（见 conftest 顶部说明）。
+    """
+    patches = _apply_broca_patches()
+    try:
+        yield
+    finally:
+        _stop_broca_patches(patches)
 
 
 @pytest.fixture(autouse=True)

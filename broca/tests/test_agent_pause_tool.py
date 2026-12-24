@@ -2,7 +2,7 @@
 
 对应 plans/agent-pause-mechanism-plan.md Task 3.1：
 
-* **下限语义**：``effective = max(agent_pause_min_timeout, timeout)``，工具值只能往上抬；
+* **时长语义**：``effective = timeout``（传入值完全生效，无下限抬高）；未传时用默认时长；
 * **工具自管理超时**：``_should_skip_timeout("agent_pause", ...) is True``，外层
   ``tool_call_timeout`` 不得掐断一次合法等待；
 * **落库可见**：等待期间 DB ``agent_status == "paused"``（不是只改 controller 标志）；
@@ -432,11 +432,10 @@ class TestAgentPauseWait:
         assert agent.pause_controller.is_paused is False
 
     @pytest.mark.asyncio
-    async def test_wait_timeout_explains_empty_running_jobs_and_floor_uplift(self):
-        """★ 回归：超时结果必须自述两件事，否则模型会重复对已结束的 job 空等。
+    async def test_wait_timeout_explains_empty_running_jobs(self):
+        """★ 回归：超时结果必须自述「进入等待时没有在跑的后台 job」，否则模型会重复空等。
 
-        ① 进入等待时 ``running_job_ids`` 为空（说明要等的 job 早就结束了）；
-        ② 请求的 ``timeout`` 被全局下限抬升（生产里模型要 30s、实际 60s）。
+        传入的 ``timeout`` 完全按值生效（0.1s 不再被抬到默认 0.3s）。
         """
         agent = _make_agent(min_timeout=0.3)
         tool = AgentPause()
@@ -446,12 +445,8 @@ class TestAgentPauseWait:
         )
 
         assert result.status == ToolStatus.SUCCESS
-        assert result.content.startswith("Wait ended: timeout after 0.3s.")
+        assert result.content.startswith("Wait ended: timeout after 0.1s.")
         assert "no background job was running when this wait started" in result.content
-        assert (
-            "requested timeout=0.1s was raised to the global floor "
-            "execution.agent_pause_min_timeout=0.3s." in result.content
-        )
 
     @pytest.mark.asyncio
     async def test_wait_still_waits_when_only_human_messages_are_expected(self):
@@ -529,14 +524,14 @@ class TestAgentPauseWait:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# B. 超时语义（下限 / 工具值 / 自管理超时 / 通知关闭）
+# B. 超时语义（默认 / 工具值 / 自管理超时 / 通知关闭）
 # ══════════════════════════════════════════════════════════════════════
 
 
 class TestAgentPauseTimeoutSemantics:
     @pytest.mark.asyncio
-    async def test_wait_uses_min_timeout_floor(self):
-        """AC: 不传 timeout ⇒ 用全局下限（0.5s）。"""
+    async def test_wait_uses_default_timeout_when_omitted(self):
+        """AC: 不传 timeout ⇒ 用默认时长（0.5s）。"""
         agent = _make_agent(min_timeout=0.5)
         tool = AgentPause()
         loop = asyncio.get_running_loop()
@@ -553,26 +548,21 @@ class TestAgentPauseTimeoutSemantics:
         assert "Wait ended: timeout" in result.content
 
     @pytest.mark.asyncio
-    async def test_wait_raises_below_min_to_min(self):
-        """AC: timeout < 下限 (0.1 < 0.5) ⇒ 被抬到 0.5s，0.3s 时仍在等。"""
+    async def test_wait_honors_timeout_below_default(self):
+        """AC: 传入 timeout=0.1（< 默认 0.5）⇒ 完全按 0.1s 生效，约 0.1s 即返。"""
         agent = _make_agent(min_timeout=0.5)
         tool = AgentPause()
         loop = asyncio.get_running_loop()
 
         started = loop.time()
-        task = asyncio.create_task(
-            tool.execute(_wait_args("waiting", 0.1), _ctx(agent))
+        result = await asyncio.wait_for(
+            tool.execute(_wait_args("waiting", 0.1), _ctx(agent)), timeout=3.0
         )
-        await asyncio.sleep(0.3)
-        assert task.done() is False, "timeout below the floor must be raised to the floor"
-        assert agent.pause_controller.is_paused is True
-        assert agent.pause_controller.effective_timeout == 0.5
-
-        result = await asyncio.wait_for(task, timeout=3.0)
         waited = loop.time() - started
 
         assert result.status == ToolStatus.SUCCESS
-        assert 0.45 <= waited <= 1.2, f"waited {waited:.2f}s, expected ~0.5s"
+        assert agent.pause_controller.effective_timeout == 0.1
+        assert 0.05 <= waited <= 0.8, f"waited {waited:.2f}s, expected ~0.1s"
         assert "Wait ended: timeout" in result.content
 
     @pytest.mark.asyncio

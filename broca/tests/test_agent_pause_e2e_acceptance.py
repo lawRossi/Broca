@@ -458,18 +458,18 @@ class TestG2WaitWake:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# G3 —— 脚本步骤 10/11/12/13/14：下限语义、命令参数、暂停中收消息、通知关闭
+# G3 —— 脚本步骤 10/11/12/13/14：时长语义、命令参数、暂停中收消息、通知关闭
 # ══════════════════════════════════════════════════════════════════════
 
 
 class TestG3TimeoutSemantics:
     @pytest.mark.asyncio
-    async def test_step10_11_timeout_floor(self, agent_env):
-        """步骤 10–11：下限 3s ⇒ ``wait(10)`` ≈10s，``wait(1)`` 被抬到 ≈3s。"""
+    async def test_step10_11_timeout_semantics(self, agent_env):
+        """步骤 10–11：默认 3s ⇒ ``wait(10)`` ≈10s，``wait(1)`` ≈1s（传入值完全生效）。"""
         _scheduler, make_agent = agent_env
         tool = AgentPause()
 
-        # 步骤 10：工具值 > 下限，按工具值生效
+        # 步骤 10：工具值 > 默认，按工具值生效
         agent = make_agent(agent_id="agent-g3-a", min_timeout=3.0)
         loop = asyncio.get_running_loop()
         started = loop.time()
@@ -478,7 +478,7 @@ class TestG3TimeoutSemantics:
         )
         elapsed10 = loop.time() - started
 
-        # 步骤 11：工具值 < 下限，被抬到下限
+        # 步骤 11：工具值 < 默认，完全按工具值生效（不再被抬到 3s）
         agent2 = make_agent(agent_id="agent-g3-b", min_timeout=3.0)
         started = loop.time()
         result11 = await tool.execute(
@@ -490,12 +490,12 @@ class TestG3TimeoutSemantics:
         _obs("step11", elapsed=round(elapsed11, 1), head=result11.content.splitlines()[0])
         assert 9.5 <= elapsed10 <= 12.0
         assert "Wait ended: timeout after 10.0s" in result10.content
-        assert 2.8 <= elapsed11 <= 4.0
-        assert "Wait ended: timeout after 3.0s" in result11.content
+        assert 0.8 <= elapsed11 <= 2.5
+        assert "Wait ended: timeout after 1.0s" in result11.content
 
     @pytest.mark.asyncio
-    async def test_step12_pause_command_floor_and_args(self, agent_env):
-        """步骤 12：``/pause`` ⇒ 3s、``/pause 1`` ⇒ 3s、``/pause 5`` ⇒ 5s 后回 idle。"""
+    async def test_step12_pause_command_and_args(self, agent_env):
+        """步骤 12：``/pause`` ⇒ 默认 3s、``/pause 1`` ⇒ 1s、``/pause 5`` ⇒ 5s 后回 idle。"""
         from broca.commands.builtin.pause import PauseCommand
         from broca.commands.base import CommandContext
 
@@ -537,7 +537,7 @@ class TestG3TimeoutSemantics:
             status_after=_persisted(agent_c),
         )
         assert out_a.value == "Agent paused for 3s" and eff_a == 3.0
-        assert out_b.value == "Agent paused for 3s" and eff_b == 3.0
+        assert out_b.value == "Agent paused for 1s" and eff_b == 1.0
         assert out_c.value == "Agent paused for 5s"
         assert 4.5 <= elapsed_c <= 6.5
         assert source == "timeout"

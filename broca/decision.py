@@ -1,63 +1,61 @@
-"""Decision model client based on typesafe-sdk.
+"""Decision model client based on LiteLLM.
 
-Default implementation of :class:`DecisionProvider` that communicates with
-a System One compatible decision model service (Kev, Laya, TypeSafe Jev, or
-any ``/v1/systemone`` endpoint) via the official ``typesafe-sdk``.
+Default implementation of :class:`DecisionProvider` that talks to System One
+decision models (Gemini Decision 2/1, TypeSafe Jev, Kev, Laya, OpenRouter,
+Cloudflare Clef, Fireworks, Databricks, vLLM, ...) through ``litellm``'s
+decisions API (``litellm.asystemone``).
 
-This module mirrors the structure of ``broca/llm.py`` (LiteLLMClient):
-- loads provider/model config from ``decision_config.json``
-- exposes a high-level ``decide()`` method
-- maps SDK errors to :class:`DecisionError`
-- supports multiple providers via the same config file format
+This mirrors ``broca/llm.py`` (LiteLLMClient): LiteLLM is the single unified
+client for both generative LLMs and decision models, so any provider LiteLLM
+supports works here by changing the model string (e.g. ``gemini/gemini-decision-2``,
+``typesafe/jev-latest``, ``openrouter/typesafe/jev-1.14``).
 
-The typesafe-sdk is the industry-standard client for decision models (analogous
-to ``litellm`` for LLMs). All major open-source JEV models (Kev, Laya,
-NeoHorse-Jev) implement the TypeSafe ``/v1/systemone`` API, so the same SDK
-works with all of them by simply changing ``base_url``.
+The ``DecisionProvider`` ABC (``broca/components/decision_provider.py``) is the
+stable seam: this module only swaps the transport underneath.
 
 Configuration file format (``decision_config.json``)::
 
     {
-        "__default__": {"provider": "kev", "model": "kev-4b"},
-        "kev": {
-            "base_url": "http://localhost:8009",
+        "__default__": {"provider": "gemini", "model": "gemini-decision-2"},
+        "gemini": {
             "api_key": "",
             "models": {
-                "kev-4b": {
-                    "model": "kev-latest",
+                "gemini-decision-2": {
+                    "model": "gemini/gemini-decision-2",
                     "timeout": 30
                 }
             }
         },
-        "jev": {
-            "base_url": "https://api.typesafe.ai",
+        "typesafe": {
             "api_key": "tsf-xxx",
+            "base_url": "https://api.typesafe.ai",
             "models": {
-                "jev-latest": {
-                    "model": "jev-latest",
-                    "timeout": 30
-                }
+                "jev-latest": {"model": "typesafe/jev-latest", "timeout": 30}
             }
         }
     }
+
+Notes:
+- ``models.<alias>.model`` is the LiteLLM model string (must carry the LiteLLM
+  provider prefix, e.g. ``gemini/...``).
+- ``api_key`` / ``base_url`` may be set at provider or model level. When
+  ``api_key`` is empty it is left to LiteLLM's env fallback (e.g.
+  ``GEMINI_API_KEY`` for ``gemini/`` models).
+- ``base_url`` maps to LiteLLM's ``api_base`` (for self-hosted / gateway
+  endpoints, e.g. local Kev).
 """
 
 from __future__ import annotations
 
+import base64
 import json
+import mimetypes
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from typesafe_sdk import (
-    AsyncTypeSafeClient,
-    Choice,
-    Noul,
-    NoulAnswer,
-    Score,
-    SystemOneResponse,
-    TypeSafeAPIError,
-    TypeSafeError,
-)
+import litellm
+from litellm.types.decisions import DecisionsBase64Image
 
 from broca.components.decision_provider import (
     DecisionProvider,
@@ -155,19 +153,30 @@ class DecisionError(Exception):
 
 
 # ---------------------------------------------------------------------------
+# Response field access helper (works on pydantic models and plain dicts)
+# ---------------------------------------------------------------------------
+
+def _field(obj: Any, name: str, default: Any = None) -> Any:
+    """Read a field from a pydantic model or a mapping, returning ``default``."""
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+# ---------------------------------------------------------------------------
 # DecisionClient — concrete DecisionProvider implementation
 # ---------------------------------------------------------------------------
 
 
 class DecisionClient(DecisionProvider):
-    """Default DecisionProvider: typesafe-sdk client for System One APIs.
+    """Default DecisionProvider: LiteLLM decisions client.
 
-    Wraps ``typesafe_sdk.AsyncTypeSafeClient`` (the industry-standard SDK for
-    decision models, analogous to ``litellm`` for LLMs) to provide:
-    - built-in retry with exponential backoff
-    - typed question/response objects (Choice, Noul, Score)
-    - per-provider client management (base_url + api_key)
-    - one-liner switching between Kev, Laya, Jev, OpenRouter, etc.
+    Wraps ``litellm.asystemone`` (the System One request format: ``state`` +
+    a map of ``noul`` / ``choice`` / ``score`` questions) so any decision model
+    LiteLLM supports can be called by model string, mirroring how
+    ``LiteLLMClient`` (``broca/llm.py``) calls chat models.
 
     Usage::
 
@@ -193,7 +202,6 @@ class DecisionClient(DecisionProvider):
                     测试中可传入 mock 配置避免读文件。
         """
         self._initialized = False
-        self._clients: dict[str, AsyncTypeSafeClient] = {}
         self._default_provider: str = ""
         self._default_model: str = ""
         self._confidence_threshold: float = 0.75
@@ -226,7 +234,10 @@ class DecisionClient(DecisionProvider):
     # ------------------------------------------------------------------
 
     async def initialize(self, config: Any = None) -> None:
-        """Initialize SDK clients for all configured providers.
+        """Resolve defaults and confidence threshold from config.
+
+        LiteLLM holds no per-provider client state (each call is stateless), so
+        initialization only validates config and records the default target.
 
         Args:
             config: Optional config override. If provided, replaces
@@ -236,7 +247,7 @@ class DecisionClient(DecisionProvider):
             self.config = config
 
         # Resolve defaults
-        if "__default__" in self.config:
+        if "__default__" in self.config and isinstance(self.config["__default__"], dict):
             default = self.config["__default__"]
             self._default_provider = default.get("provider", "")
             self._default_model = default.get("model", "")
@@ -246,44 +257,19 @@ class DecisionClient(DecisionProvider):
         if isinstance(threshold, (int, float)):
             self._confidence_threshold = float(threshold)
 
-        # Create a typesafe client per provider
-        self._clients.clear()
-        for provider_name, provider_cfg in self.config.items():
-            if provider_name == "__default__" or not isinstance(provider_cfg, dict):
-                continue
-            base_url = provider_cfg.get("base_url", "")
-            if not base_url:
-                continue
-            api_key = provider_cfg.get("api_key", "")
-            # typesafe-sdk requires a non-empty api_key; use "local" for
-            # self-hosted providers (Kev, Laya) that don't validate auth.
-            if not api_key:
-                api_key = "local"
-            # Use the first model's timeout as client-level default
-            models = provider_cfg.get("models", {})
-            timeout = 30.0
-            if models:
-                first_model = next(iter(models.values()), {})
-                timeout = float(first_model.get("timeout", 30.0))
-
-            self._clients[provider_name] = AsyncTypeSafeClient(
-                base_url=base_url,
-                api_key=api_key,
-                timeout=timeout,
-            )
-
         self._initialized = True
+        providers = [
+            name
+            for name, cfg in self.config.items()
+            if name != "__default__" and isinstance(cfg, dict)
+        ]
         logger.info(
             f"DecisionClient initialized (provider={self._default_provider}, "
-            f"model={self._default_model}, "
-            f"providers={list(self._clients.keys())})"
+            f"model={self._default_model}, providers={providers})"
         )
 
     async def shutdown(self) -> None:
-        """Close all SDK clients."""
-        for client in self._clients.values():
-            await client.aclose()
-        self._clients.clear()
+        """Reset state. LiteLLM is stateless so there are no clients to close."""
         self._initialized = False
 
     async def decide(
@@ -293,17 +279,18 @@ class DecisionClient(DecisionProvider):
         *,
         provider: str | None = None,
         model: str | None = None,
+        images: Sequence[Any] | None = None,
     ) -> list[DecisionResult]:
-        """Send a decision request to the decision model service.
-
-        Uses ``typesafe_sdk.AsyncTypeSafeClient.system_one()`` under the hood,
-        which provides built-in retry and typed response parsing.
+        """Send a decision request through LiteLLM's System One API.
 
         Args:
             state: Context/state text.
             questions: List of typed decision questions.
-            provider: Override the default provider.
-            model: Override the default model.
+            provider: Override the default provider (config group name).
+            model: Override the default model (config alias).
+            images: Optional image inputs. Each item may be a local file path
+                (str/Path), a data URI, an http(s) URL, or a
+                ``{"content_type", "base64"}`` mapping.
 
         Returns:
             List of DecisionResult in the same order as ``questions``.
@@ -319,43 +306,43 @@ class DecisionClient(DecisionProvider):
             )
             return []
 
-        if provider not in self._clients:
+        resolved = self._resolve_target(provider, model)
+        if resolved is None:
             logger.warning(
-                f"DecisionClient: provider '{provider}' not initialized. "
-                f"Available: {list(self._clients.keys())}"
+                f"DecisionClient: provider/model '{provider}/{model}' not configured. "
+                f"Available providers: "
+                f"{[n for n in self.config if n != '__default__']}"
             )
             return []
 
-        client = self._clients[provider]
+        litellm_model, api_key, api_base, timeout = resolved
 
-        # Resolve model name (map config alias → API model name)
-        provider_cfg = self.config.get(provider, {})
-        model_cfg = provider_cfg.get("models", {}).get(model, {})
-        api_model = model_cfg.get("model", model)
-        timeout = model_cfg.get("timeout")
+        # Build System One question dicts
+        sdk_questions = self._build_questions(questions)
 
-        # Build typesafe-sdk question objects
-        sdk_questions = self._build_sdk_questions(questions)
+        # Normalize image inputs (local path → base64 data; URL/data URI passthrough)
+        sdk_images: list[Any] | None = None
+        if images:
+            try:
+                sdk_images = self._normalize_images(images)
+            except Exception as e:
+                logger.warning(f"DecisionClient image error: {e}")
+                return []
 
-        # Call the SDK (built-in retry handles transient errors)
         try:
-            response = await client.system_one(
+            response = await litellm.asystemone(
+                model=litellm_model,
                 state=state,
                 questions=sdk_questions,
-                model=api_model,
+                images=sdk_images,
+                api_key=api_key,
+                api_base=api_base,
                 timeout=float(timeout) if timeout else None,
             )
-        except TypeSafeAPIError as e:
-            logger.warning(f"DecisionClient API error: {e}")
-            return []
-        except TypeSafeError as e:
-            logger.warning(f"DecisionClient SDK error: {e}")
-            return []
-        except Exception as e:
-            logger.warning(f"DecisionClient unexpected error: {e}")
+        except Exception as e:  # litellm maps provider errors to its own types
+            logger.warning(f"DecisionClient error: {e}")
             return []
 
-        # Parse typed response into DecisionResult
         return self._parse_response(response, questions)
 
     async def health_check(self) -> bool:
@@ -365,23 +352,27 @@ class DecisionClient(DecisionProvider):
         """
         if not self.is_available or not self._default_provider:
             return False
-        if self._default_provider not in self._clients:
+
+        resolved = self._resolve_target(
+            self._default_provider, self._default_model
+        )
+        if resolved is None:
             return False
+        litellm_model, api_key, api_base, _ = resolved
 
         try:
-            provider_cfg = self.config.get(self._default_provider, {})
-            api_model = self._default_model
-            client = self._clients[self._default_provider]
-            response = await client.system_one(
+            response = await litellm.asystemone(
+                model=litellm_model,
                 state="health check",
                 questions={
-                    "ping": Noul(instructions="Is this a health check?"),
+                    "ping": {"type": "noul", "instructions": "Is this a health check?"}
                 },
-                model=api_model,
+                api_key=api_key,
+                api_base=api_base,
                 timeout=10.0,
             )
-            # If we get any response, the service is alive
-            return "ping" in response.nouls
+            answers = _field(response, "answers", {}) or {}
+            return "ping" in answers
         except Exception:
             return False
 
@@ -389,56 +380,140 @@ class DecisionClient(DecisionProvider):
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _build_sdk_questions(
+    def _resolve_target(
+        self, provider: str, model: str
+    ) -> tuple[str, str | None, str | None, float | None] | None:
+        """Resolve (provider, model) config group into LiteLLM call params.
+
+        Returns ``(litellm_model, api_key, api_base, timeout)`` or ``None`` when
+        the provider/model is not configured.
+        """
+        provider_cfg = self.config.get(provider)
+        if not isinstance(provider_cfg, dict):
+            return None
+        models = provider_cfg.get("models")
+        if not isinstance(models, dict):
+            return None
+        model_cfg = models.get(model)
+        if not isinstance(model_cfg, dict):
+            return None
+
+        litellm_model = model_cfg.get("model", model)
+        api_key = model_cfg.get("api_key") or provider_cfg.get("api_key") or None
+        api_base = (
+            model_cfg.get("base_url")
+            or model_cfg.get("api_base")
+            or provider_cfg.get("base_url")
+            or provider_cfg.get("api_base")
+            or None
+        )
+        timeout = model_cfg.get("timeout")
+        return litellm_model, api_key, api_base, timeout
+
+    def _normalize_images(self, images: Sequence[Any]) -> list[Any]:
+        """Normalize image sources into LiteLLM-accepted forms.
+
+        Accepted inputs:
+        - ``DecisionsBase64Image`` → passed through
+        - mapping with ``content_type``/``mime_type`` + ``base64``/``data`` →
+          converted to ``DecisionsBase64Image``
+        - data URI (``data:...``) or http(s) URL → passed through (LiteLLM
+          inlines remote URLs for providers that support it)
+        - local file path (str/Path) → read bytes, base64-encode, wrapped as
+          ``DecisionsBase64Image``
+        """
+        normalized: list[Any] = []
+        for src in images:
+            if isinstance(src, DecisionsBase64Image):
+                normalized.append(src)
+                continue
+            if isinstance(src, Mapping):
+                content_type = (
+                    src.get("content_type") or src.get("mime_type") or src.get("mime")
+                )
+                b64 = src.get("base64") if "base64" in src else src.get("data")
+                if not content_type or b64 is None:
+                    raise ValueError(
+                        "image mapping requires 'content_type' and 'base64'"
+                    )
+                normalized.append(
+                    DecisionsBase64Image(content_type=str(content_type), base64=str(b64))
+                )
+                continue
+            if isinstance(src, (str, Path)):
+                s = str(src)
+                if (
+                    s.startswith("data:")
+                    or s.startswith("http://")
+                    or s.startswith("https://")
+                ):
+                    normalized.append(s)
+                    continue
+                path = Path(s).expanduser()
+                if not path.is_file():
+                    raise ValueError(f"image source not found: {s}")
+                mime, _ = mimetypes.guess_type(str(path))
+                if not mime or not mime.startswith("image/"):
+                    raise ValueError(f"not an image file: {s}")
+                b64 = base64.b64encode(path.read_bytes()).decode("ascii")
+                normalized.append(
+                    DecisionsBase64Image(content_type=mime, base64=b64)
+                )
+                continue
+            raise ValueError(f"unsupported image source: {type(src).__name__}")
+        return normalized
+
+    def _build_questions(
         self, questions: list[DecisionQuestion]
     ) -> dict[str, Any]:
-        """Convert DecisionQuestion list to typesafe-sdk question objects.
+        """Convert DecisionQuestion list to LiteLLM System One question dicts.
 
-        Maps our abstract types to the SDK's typed primitives:
-        - QuestionType.CHOICE → Choice(instructions=..., criteria=...)
-        - QuestionType.NOUL   → Noul(instructions=...)
-        - QuestionType.SCORE  → Score(instructions=..., criteria=...)
+        Maps our abstract types to the System One primitives:
+        - QuestionType.CHOICE → {"type": "choice", "instructions": ..., "criteria": {...}}
+        - QuestionType.NOUL   → {"type": "noul",   "instructions": ...}
+        - QuestionType.SCORE  → {"type": "score",  "instructions": ..., "criteria": [...]}
         """
         sdk_questions: dict[str, Any] = {}
 
         for q in questions:
-            criteria = q.criteria if q.criteria is not None else None
-
             if q.type == QuestionType.CHOICE:
-                sdk_questions[q.name] = Choice(
-                    instructions=q.instructions,
-                    criteria=criteria or {},
-                )
+                sdk_questions[q.name] = {
+                    "type": "choice",
+                    "instructions": q.instructions,
+                    "criteria": q.criteria or {},
+                }
             elif q.type == QuestionType.NOUL:
-                # Noul criteria is optional (bool criteria: true/false descriptions)
-                sdk_questions[q.name] = Noul(
-                    instructions=q.instructions,
-                    **( {"criteria": criteria} if criteria else {} ),
-                )
+                question: dict[str, Any] = {
+                    "type": "noul",
+                    "instructions": q.instructions,
+                }
+                if q.criteria:
+                    question["criteria"] = q.criteria
+                sdk_questions[q.name] = question
             elif q.type == QuestionType.SCORE:
-                sdk_questions[q.name] = Score(
-                    instructions=q.instructions,
-                    criteria=criteria or {},
-                )
+                sdk_questions[q.name] = {
+                    "type": "score",
+                    "instructions": q.instructions,
+                    "criteria": q.criteria or [],
+                }
 
         return sdk_questions
 
     def _parse_response(
         self,
-        response: SystemOneResponse,
+        response: Any,
         questions: list[DecisionQuestion],
     ) -> list[DecisionResult]:
-        """Parse SystemOneResponse into DecisionResult objects.
+        """Parse a LiteLLM DecisionsResponse into DecisionResult objects.
 
-        The typesafe-sdk provides typed response access:
-        - ``response.choices[name]`` → ChoiceAnswer (choice, confidence, probabilities)
-        - ``response.nouls[name]``   → NoulAnswer (noul: bool)
-        - ``response.scores[name]``  → ScoreAnswer (score, confidence, probabilities)
+        ``response.answers`` is a map of question name → typed answer object
+        (NoulAnswer / ChoiceAnswer / ScoreAnswer).
         """
+        answers = _field(response, "answers", {}) or {}
         results: list[DecisionResult] = []
 
         for q in questions:
-            answer, probabilities, confidence = self._extract_answer(response, q)
+            answer, probabilities, confidence = self._extract_answer(answers, q)
             escalate = confidence < self._confidence_threshold
             results.append(
                 DecisionResult(
@@ -455,48 +530,44 @@ class DecisionClient(DecisionProvider):
 
     @staticmethod
     def _extract_answer(
-        response: SystemOneResponse, question: DecisionQuestion
+        answers: dict[str, Any], question: DecisionQuestion
     ) -> tuple[Any, dict[str, float], float]:
         """Extract (answer, probabilities, confidence) for a question.
 
         Returns a 3-tuple: (answer, probabilities_dict, confidence_float)
         """
         name = question.name
+        data = answers.get(name) if isinstance(answers, dict) else None
 
         if question.type == QuestionType.CHOICE:
-            data: Any = response.choices.get(name)
             if data is None:
                 return "", {}, 0.0
-            # ChoiceAnswer: .choice (str), .confidence (float), .probabilities (dict)
-            probs = {str(k): float(v) for k, v in (data.probabilities or {}).items()}
-            confidence = float(data.confidence or 0.0)
-            return data.choice or "", probs, confidence
+            raw_probs = _field(data, "probabilities", {}) or {}
+            probs = {str(k): float(v) for k, v in raw_probs.items()}
+            confidence = float(_field(data, "confidence", 0.0) or 0.0)
+            return (_field(data, "choice", "") or ""), probs, confidence
 
         elif question.type == QuestionType.NOUL:
-            data = response.nouls.get(name)
             if data is None:
                 return False, {}, 0.0
-            # NoulAnswer: .noul is the probability (0.0-1.0)
-            noul_value = data.noul
-            # The noul value itself encodes confidence:
-            # noul > 0.5 means "yes", noul < 0.5 means "no"
-            # The answer is the boolean interpretation
-            answer = noul_value > 0.5 if isinstance(noul_value, (int, float)) else bool(noul_value)
-            # Probabilities: the noul value IS the probability of "yes"
-            probs = {
-                "true": float(noul_value) if isinstance(noul_value, (int, float)) else (1.0 if noul_value else 0.0),
-                "false": (1.0 - float(noul_value)) if isinstance(noul_value, (int, float)) else (0.0 if noul_value else 1.0),
-            }
-            confidence = probs["true"] if answer else probs["false"]
+            # NoulAnswer.noul is the calibrated probability of "yes" (0.0-1.0).
+            noul_value = _field(data, "noul", 0.0)
+            if isinstance(noul_value, (int, float)):
+                p_true = float(noul_value)
+                answer = p_true > 0.5
+            else:
+                answer = bool(noul_value)
+                p_true = 1.0 if answer else 0.0
+            probs = {"true": p_true, "false": 1.0 - p_true}
+            confidence = p_true if answer else (1.0 - p_true)
             return answer, probs, confidence
 
         elif question.type == QuestionType.SCORE:
-            data = response.scores.get(name)
             if data is None:
                 return 0.0, {}, 0.0
-            # ScoreAnswer: .score (float), .confidence (float), .probabilities (dict)
-            probs = {str(k): float(v) for k, v in (data.probabilities or {}).items()}
-            confidence = float(data.confidence or 0.0)
-            return float(data.score or 0.0), probs, confidence
+            raw_probs = _field(data, "probabilities", {}) or {}
+            probs = {str(k): float(v) for k, v in raw_probs.items()}
+            confidence = float(_field(data, "confidence", 0.0) or 0.0)
+            return float(_field(data, "score", 0.0) or 0.0), probs, confidence
 
         return None, {}, 0.0

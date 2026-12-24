@@ -1,21 +1,13 @@
-"""Tests for DecisionProvider interface and DecisionClient implementation (typesafe-sdk based)."""
+"""Tests for DecisionProvider interface and DecisionClient implementation (LiteLLM based)."""
 
 from __future__ import annotations
 
 import json
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from typing import Any
-from unittest.mock import AsyncMock, Mock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
-
-from typesafe_sdk import (
-    AsyncTypeSafeClient,
-    Noul,
-    TypeSafeAPIError,
-    TypeSafeError,
-)
 
 from broca.components.decision_provider import (
     DecisionProvider,
@@ -32,31 +24,30 @@ from broca.decision import (
 
 
 # ---------------------------------------------------------------------------
-# Fixtures
+# Fixtures / helpers
 # ---------------------------------------------------------------------------
 
 
 @pytest.fixture
 def decision_config():
-    """Minimal decision_config.json structure for tests."""
+    """Minimal decision_config.json structure for tests (LiteLLM model strings)."""
     return {
-        "__default__": {"provider": "kev", "model": "kev-4b"},
-        "kev": {
-            "base_url": "http://localhost:8009",
+        "__default__": {"provider": "gemini", "model": "gemini-decision-2"},
+        "gemini": {
             "api_key": "",
             "models": {
-                "kev-4b": {
-                    "model": "kev-latest",
+                "gemini-decision-2": {
+                    "model": "gemini/gemini-decision-2",
                     "timeout": 30,
                 }
             },
         },
-        "jev": {
-            "base_url": "https://api.typesafe.ai",
+        "typesafe": {
             "api_key": "tsf-test-key",
+            "base_url": "https://api.typesafe.ai",
             "models": {
                 "jev-latest": {
-                    "model": "jev-latest",
+                    "model": "typesafe/jev-latest",
                     "timeout": 15,
                 }
             },
@@ -67,51 +58,48 @@ def decision_config():
 @pytest.fixture
 def client(decision_config) -> DecisionClient:
     """DecisionClient with injected test config."""
-    c = DecisionClient(config=decision_config)
-    return c
+    return DecisionClient(config=decision_config)
 
 
 def _make_response(choices=None, nouls=None, scores=None):
-    """Build a mock SystemOneResponse with typed sub-answers.
+    """Build a mock LiteLLM DecisionsResponse.
+
+    ``DecisionsResponse.answers`` maps question name → typed answer object.
 
     Args:
         choices: dict[name] → (choice_str, confidence_float, probabilities_dict)
         nouls: dict[name] → noul_float (probability of yes)
         scores: dict[name] → (score_float, confidence_float, probabilities_dict)
     """
-    resp = Mock()
-    resp.choices = {}
-    resp.nouls = {}
-    resp.scores = {}
+    answers: dict[str, object] = {}
 
     for name, (choice, confidence, probs) in (choices or {}).items():
-        answer = Mock()
-        answer.choice = choice
-        answer.confidence = confidence
-        answer.probabilities = probs
-        resp.choices[name] = answer
+        answers[name] = SimpleNamespace(
+            type="choice",
+            choice=choice,
+            confidence=confidence,
+            probabilities=probs,
+        )
 
     for name, noul_val in (nouls or {}).items():
-        answer = Mock()
-        answer.noul = noul_val
-        resp.nouls[name] = answer
+        answers[name] = SimpleNamespace(type="noul", noul=noul_val)
 
     for name, (score, confidence, probs) in (scores or {}).items():
-        answer = Mock()
-        answer.score = score
-        answer.confidence = confidence
-        answer.probabilities = probs
-        resp.scores[name] = answer
+        answers[name] = SimpleNamespace(
+            type="score",
+            score=score,
+            confidence=confidence,
+            probabilities=probs,
+        )
 
-    return resp
+    return SimpleNamespace(answers=answers)
 
 
 @contextmanager
-def _mock_system_one(client: DecisionClient, provider: str, response: Mock):
-    """Patch the typesafe-sdk client's system_one for a given provider."""
-    sdk_client = client._clients[provider]
-    mock_fn = AsyncMock(return_value=response)
-    with patch.object(sdk_client, "system_one", new=mock_fn) as patched:
+def _mock_asystemone(response=None, side_effect=None):
+    """Patch litellm.asystemone (the call DecisionClient makes)."""
+    mock_fn = AsyncMock(return_value=response, side_effect=side_effect)
+    with patch("broca.decision.litellm.asystemone", new=mock_fn) as patched:
         yield patched
 
 
@@ -224,88 +212,72 @@ class TestDecisionClientInit:
         monkeypatch.setenv("HOME", str(tmp_path))
 
         c = DecisionClient()
-        assert c.config["__default__"]["provider"] == "kev"
+        assert c.config["__default__"]["provider"] == "gemini"
 
 
 # ---------------------------------------------------------------------------
-# DecisionClient — initialize()
+# DecisionClient — initialize() / shutdown() / target resolution
 # ---------------------------------------------------------------------------
 
 
 class TestDecisionClientInitialize:
     @pytest.mark.asyncio
     async def test_initialize_sets_available(self, client: DecisionClient):
-        with patch("broca.decision.AsyncTypeSafeClient") as mock_sdk:
-            mock_client = Mock()
-            mock_client.aclose = AsyncMock()
-            mock_sdk.return_value = mock_client
-
-            await client.initialize()
-            assert client.is_available
-            # Should create one client per provider (kev, jev)
-            assert mock_sdk.call_count == 2
+        await client.initialize()
+        assert client.is_available
+        assert client._default_provider == "gemini"
+        assert client._default_model == "gemini-decision-2"
 
     @pytest.mark.asyncio
     async def test_initialize_idempotent(self, client: DecisionClient):
-        with patch("broca.decision.AsyncTypeSafeClient") as mock_sdk:
-            mock_client = Mock()
-            mock_client.aclose = AsyncMock()
-            mock_sdk.return_value = mock_client
-
-            await client.initialize()
-            await client.initialize()  # should not raise
-            assert client.is_available
+        await client.initialize()
+        await client.initialize()  # should not raise
+        assert client.is_available
 
     @pytest.mark.asyncio
     async def test_initialize_with_override(self, decision_config):
         c = DecisionClient()
-        with patch("broca.decision.AsyncTypeSafeClient") as mock_sdk:
-            mock_client = Mock()
-            mock_client.aclose = AsyncMock()
-            mock_sdk.return_value = mock_client
-
-            await c.initialize(config=decision_config)
-            assert c.config == decision_config
-            assert c.is_available
+        await c.initialize(config=decision_config)
+        assert c.config == decision_config
+        assert c.is_available
 
     @pytest.mark.asyncio
     async def test_shutdown(self, client: DecisionClient):
-        with patch("broca.decision.AsyncTypeSafeClient") as mock_sdk:
-            mock_client = Mock()
-            mock_client.aclose = AsyncMock()
-            mock_sdk.return_value = mock_client
+        await client.initialize()
+        await client.shutdown()
+        assert not client.is_available
 
-            await client.initialize()
-            await client.shutdown()
-            assert not client.is_available
-            mock_client.aclose.assert_called()
+    def test_resolve_target_default(self, client: DecisionClient):
+        """Default gemini model resolves to the LiteLLM model string + env key."""
+        resolved = client._resolve_target("gemini", "gemini-decision-2")
+        assert resolved is not None
+        litellm_model, api_key, api_base, timeout = resolved
+        assert litellm_model == "gemini/gemini-decision-2"
+        assert api_key is None  # empty → LiteLLM falls back to GEMINI_API_KEY
+        assert api_base is None
+        assert timeout == 30
 
-    @pytest.mark.asyncio
-    async def test_initialize_passes_correct_args(self, client: DecisionClient):
-        """Verify base_url and api_key are passed to AsyncTypeSafeClient."""
-        with patch("broca.decision.AsyncTypeSafeClient") as mock_sdk:
-            mock_client = Mock()
-            mock_client.aclose = AsyncMock()
-            mock_sdk.return_value = mock_client
+    def test_resolve_target_with_key_and_base(self, client: DecisionClient):
+        resolved = client._resolve_target("typesafe", "jev-latest")
+        assert resolved is not None
+        litellm_model, api_key, api_base, timeout = resolved
+        assert litellm_model == "typesafe/jev-latest"
+        assert api_key == "tsf-test-key"
+        assert api_base == "https://api.typesafe.ai"
+        assert timeout == 15
 
-            await client.initialize()
-
-            # First call should be for 'kev' (first non-default provider)
-            calls = mock_sdk.call_args_list
-            base_urls = [c.kwargs.get("base_url") for c in calls]
-            assert "http://localhost:8009" in base_urls
-            assert "https://api.typesafe.ai" in base_urls
+    def test_resolve_target_unknown(self, client: DecisionClient):
+        assert client._resolve_target("nope", "x") is None
+        assert client._resolve_target("gemini", "missing-model") is None
 
 
 # ---------------------------------------------------------------------------
-# DecisionClient — _build_sdk_questions
+# DecisionClient — _build_questions
 # ---------------------------------------------------------------------------
 
 
-class TestBuildSdkQuestions:
+class TestBuildQuestions:
     def test_build_choice_question(self):
-        from typesafe_sdk import Choice
-
         c = DecisionClient(config={})
         questions = [
             DecisionQuestion(
@@ -315,15 +287,14 @@ class TestBuildSdkQuestions:
                 criteria={"billing": "Refunds", "tech": "Bugs"},
             )
         ]
-        result = c._build_sdk_questions(questions)
-        assert "team" in result
-        assert isinstance(result["team"], Choice)
-        assert result["team"].instructions == "Which team handles this?"
-        assert result["team"].criteria == {"billing": "Refunds", "tech": "Bugs"}
+        result = c._build_questions(questions)
+        assert result["team"] == {
+            "type": "choice",
+            "instructions": "Which team handles this?",
+            "criteria": {"billing": "Refunds", "tech": "Bugs"},
+        }
 
     def test_build_noul_question(self):
-        from typesafe_sdk import Noul
-
         c = DecisionClient(config={})
         questions = [
             DecisionQuestion(
@@ -332,14 +303,13 @@ class TestBuildSdkQuestions:
                 instructions="Is this a refund request?",
             )
         ]
-        result = c._build_sdk_questions(questions)
-        assert "is_refund" in result
-        assert isinstance(result["is_refund"], Noul)
-        assert result["is_refund"].instructions == "Is this a refund request?"
+        result = c._build_questions(questions)
+        assert result["is_refund"] == {
+            "type": "noul",
+            "instructions": "Is this a refund request?",
+        }
 
     def test_build_score_question(self):
-        from typesafe_sdk import Score
-
         c = DecisionClient(config={})
         questions = [
             DecisionQuestion(
@@ -349,10 +319,12 @@ class TestBuildSdkQuestions:
                 criteria=["safe", "moderate", "critical"],
             )
         ]
-        result = c._build_sdk_questions(questions)
-        assert "risk" in result
-        assert isinstance(result["risk"], Score)
-        assert result["risk"].criteria == ["safe", "moderate", "critical"]
+        result = c._build_questions(questions)
+        assert result["risk"] == {
+            "type": "score",
+            "instructions": "Risk level?",
+            "criteria": ["safe", "moderate", "critical"],
+        }
 
     def test_build_multiple_mixed_questions(self):
         c = DecisionClient(config={})
@@ -365,12 +337,12 @@ class TestBuildSdkQuestions:
             DecisionQuestion(name="q3", type=QuestionType.SCORE, instructions="Q3?",
                              criteria=["low", "high"]),
         ]
-        result = c._build_sdk_questions(questions)
+        result = c._build_questions(questions)
         assert set(result.keys()) == {"q1", "q2", "q3"}
 
 
 # ---------------------------------------------------------------------------
-# DecisionClient — decide() with mocked SDK client
+# DecisionClient — decide() with mocked litellm.asystemone
 # ---------------------------------------------------------------------------
 
 
@@ -385,7 +357,7 @@ class TestDecideWithMockedSDK:
             }
         )
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response) as mock_fn:
             results = await client.decide(
                 state="I was charged twice",
                 questions=[
@@ -404,17 +376,17 @@ class TestDecideWithMockedSDK:
         assert results[0].answer == "billing"
         assert results[0].confidence == 0.85
         assert results[0].escalate is False
+        # Verify the LiteLLM model string was used
+        assert mock_fn.call_args.kwargs["model"] == "gemini/gemini-decision-2"
 
     @pytest.mark.asyncio
     async def test_decide_success_noul(self, client: DecisionClient):
         await client.initialize()
 
         # noul = 0.92 means "yes" with 92% probability
-        response = _make_response(
-            nouls={"is_refund": 0.92}
-        )
+        response = _make_response(nouls={"is_refund": 0.92})
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             results = await client.decide(
                 state="Please refund me",
                 questions=[
@@ -435,11 +407,9 @@ class TestDecideWithMockedSDK:
         await client.initialize()
 
         # noul = 0.2 means "no" (20% probability of yes)
-        response = _make_response(
-            nouls={"is_refund": 0.2}
-        )
+        response = _make_response(nouls={"is_refund": 0.2})
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             results = await client.decide(
                 state="I want to change my plan",
                 questions=[
@@ -466,7 +436,7 @@ class TestDecideWithMockedSDK:
             }
         )
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             results = await client.decide(
                 state="ambiguous request",
                 questions=[
@@ -498,7 +468,7 @@ class TestDecideWithMockedSDK:
             },
         )
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             results = await client.decide(
                 state="Bug report with moderate frustration",
                 questions=[
@@ -550,17 +520,10 @@ class TestDecideWithMockedSDK:
 
     @pytest.mark.asyncio
     async def test_decide_api_error_returns_empty(self, client: DecisionClient):
-        """TypeSafeAPIError (e.g. 401) → empty result, no exception raised."""
+        """Provider/LiteLLM errors → empty result, no exception raised."""
         await client.initialize()
 
-        with _mock_system_one(client, "kev", None) as mock_fn:
-            mock_fn.side_effect = TypeSafeAPIError(
-                status=401,
-                body={"error": "Unauthorized"},
-                headers={},
-                message="Unauthorized",
-            )
-
+        with _mock_asystemone(side_effect=Exception("Unauthorized")):
             results = await client.decide(
                 state="test",
                 questions=[
@@ -571,12 +534,10 @@ class TestDecideWithMockedSDK:
 
     @pytest.mark.asyncio
     async def test_decide_connection_error_returns_empty(self, client: DecisionClient):
-        """Connection errors (TypeSafeError) → empty result."""
+        """Connection errors → empty result."""
         await client.initialize()
 
-        with _mock_system_one(client, "kev", None) as mock_fn:
-            mock_fn.side_effect = TypeSafeError("Connection refused")
-
+        with _mock_asystemone(side_effect=ConnectionError("Connection refused")):
             results = await client.decide(
                 state="test",
                 questions=[
@@ -587,28 +548,27 @@ class TestDecideWithMockedSDK:
 
     @pytest.mark.asyncio
     async def test_decide_custom_provider_model(self, client: DecisionClient):
-        """Using explicit provider/model routes to the correct SDK client."""
+        """Using explicit provider/model routes to the resolved LiteLLM target."""
         await client.initialize()
 
-        response = _make_response(
-            nouls={"q": 1.0}
-        )
+        response = _make_response(nouls={"q": 1.0})
 
-        with _mock_system_one(client, "jev", response) as mock_fn:
+        with _mock_asystemone(response) as mock_fn:
             results = await client.decide(
                 state="test",
                 questions=[
                     DecisionQuestion(name="q", type=QuestionType.NOUL, instructions="Q?")
                 ],
-                provider="jev",
+                provider="typesafe",
                 model="jev-latest",
             )
 
         assert len(results) == 1
         assert results[0].answer is True
-        # Verify the SDK call used the resolved model name
         call_kwargs = mock_fn.call_args.kwargs
-        assert call_kwargs["model"] == "jev-latest"
+        assert call_kwargs["model"] == "typesafe/jev-latest"
+        assert call_kwargs["api_key"] == "tsf-test-key"
+        assert call_kwargs["api_base"] == "https://api.typesafe.ai"
 
     @pytest.mark.asyncio
     async def test_decide_missing_answer_in_response(self, client: DecisionClient):
@@ -616,11 +576,9 @@ class TestDecideWithMockedSDK:
         await client.initialize()
 
         # Response only has 'answered', not 'missing'
-        response = _make_response(
-            nouls={"answered": 0.9}
-        )
+        response = _make_response(nouls={"answered": 0.9})
 
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             results = await client.decide(
                 state="test",
                 questions=[
@@ -652,16 +610,14 @@ class TestHealthCheck:
         await client.initialize()
 
         response = _make_response(nouls={"ping": 0.99})
-        with _mock_system_one(client, "kev", response):
+        with _mock_asystemone(response):
             assert await client.health_check() is True
 
     @pytest.mark.asyncio
     async def test_health_check_unreachable(self, client: DecisionClient):
         await client.initialize()
 
-        with _mock_system_one(client, "kev", None) as mock_fn:
-            mock_fn.side_effect = TypeSafeError("Connection refused")
-
+        with _mock_asystemone(side_effect=ConnectionError("Connection refused")):
             assert await client.health_check() is False
 
 
@@ -680,9 +636,9 @@ class TestConfigResolution:
         config_dir = tmp_path / ".broca" / "configs"
         config_dir.mkdir(parents=True, exist_ok=True)
         config = {
-            "__default__": {"provider": "laya", "model": "laya-421m"},
-            "laya": {"base_url": "http://localhost:9000", "api_key": "",
-                     "models": {"laya-421m": {"model": "laya"}}},
+            "__default__": {"provider": "gemini", "model": "gemini-decision-2"},
+            "gemini": {"api_key": "",
+                       "models": {"gemini-decision-2": {"model": "gemini/gemini-decision-2"}}},
         }
         (config_dir / "decision_config.json").write_text(json.dumps(config))
         monkeypatch.setenv("HOME", str(tmp_path))
@@ -690,8 +646,8 @@ class TestConfigResolution:
         with patch("broca.decision.resolve_decision_config_path",
                    return_value=config_dir / "decision_config.json"):
             provider, model = get_decision_defaults()
-        assert provider == "laya"
-        assert model == "laya-421m"
+        assert provider == "gemini"
+        assert model == "gemini-decision-2"
 
     def test_get_decision_defaults_missing_file(self, tmp_path, monkeypatch):
         with patch("broca.decision.resolve_decision_config_path",
@@ -717,3 +673,82 @@ class TestInterfaceConformance:
 
     def test_decision_client_name(self, client: DecisionClient):
         assert client.name == "decision_client"
+
+
+# ---------------------------------------------------------------------------
+# DecisionClient — image input support
+# ---------------------------------------------------------------------------
+
+
+class TestImageInput:
+    def _png(self, tmp_path):
+        p = tmp_path / "img.png"
+        p.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+        return p
+
+    def test_normalize_local_file(self, client: DecisionClient, tmp_path):
+        from litellm.types.decisions import DecisionsBase64Image
+
+        p = self._png(tmp_path)
+        out = client._normalize_images([str(p)])
+        assert len(out) == 1
+        assert isinstance(out[0], DecisionsBase64Image)
+        assert out[0].content_type == "image/png"
+        assert out[0].base64  # non-empty
+
+    def test_normalize_data_uri_and_url_passthrough(self, client: DecisionClient):
+        uri = "data:image/png;base64,AAAA"
+        url = "https://example.com/a.png"
+        out = client._normalize_images([uri, url])
+        assert out == [uri, url]
+
+    def test_normalize_mapping(self, client: DecisionClient):
+        from litellm.types.decisions import DecisionsBase64Image
+
+        out = client._normalize_images(
+            [{"content_type": "image/jpeg", "base64": "BBBB"}]
+        )
+        assert isinstance(out[0], DecisionsBase64Image)
+        assert out[0].content_type == "image/jpeg"
+        assert out[0].base64 == "BBBB"
+
+    def test_normalize_bad_mapping(self, client: DecisionClient):
+        with pytest.raises(ValueError):
+            client._normalize_images([{"base64": "BBBB"}])
+
+    def test_normalize_missing_file(self, client: DecisionClient):
+        with pytest.raises(ValueError):
+            client._normalize_images(["/no/such/file.png"])
+
+    @pytest.mark.asyncio
+    async def test_decide_passes_images(self, client: DecisionClient, tmp_path):
+        await client.initialize()
+        p = self._png(tmp_path)
+        response = _make_response(nouls={"q": 0.9})
+
+        with _mock_asystemone(response) as mock_fn:
+            results = await client.decide(
+                state="check image",
+                questions=[
+                    DecisionQuestion(name="q", type=QuestionType.NOUL, instructions="Q?")
+                ],
+                images=[str(p)],
+            )
+
+        assert len(results) == 1
+        images_arg = mock_fn.call_args.kwargs["images"]
+        assert images_arg is not None
+        assert len(images_arg) == 1
+
+    @pytest.mark.asyncio
+    async def test_decide_image_error_returns_empty(self, client: DecisionClient):
+        await client.initialize()
+        with _mock_asystemone(_make_response(nouls={"q": 0.9})):
+            results = await client.decide(
+                state="x",
+                questions=[
+                    DecisionQuestion(name="q", type=QuestionType.NOUL, instructions="Q?")
+                ],
+                images=["/no/such/file.png"],
+            )
+        assert results == []

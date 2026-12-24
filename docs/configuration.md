@@ -204,29 +204,28 @@ Broca 采用**纯文件配置**模型（不读取系统环境变量），配置�
 
 ## 决策模型配置
 
-`configs/decision_config.json` — 定义 System One 决策模型的提供商和模型（格式同 `llm_config.json`）：
+`configs/decision_config.json` — 定义决策模型（System One）的提供商和模型，通过 LiteLLM decisions API 接入：
 
 ```json
 {
-  "__default__": {"provider": "kev", "model": "kev-4b"},
-  "kev": {
-    "base_url": "http://localhost:8009",
+  "__default__": {"provider": "gemini", "model": "gemini-decision-2"},
+  "gemini": {
     "api_key": "",
     "models": {
-      "kev-4b": {"model": "kev-latest", "timeout": 30}
+      "gemini-decision-2": {"model": "gemini/gemini-decision-2", "timeout": 30}
     }
   },
-  "jev": {
-    "base_url": "https://api.typesafe.ai",
+  "typesafe": {
     "api_key": "tsf-xxx",
+    "base_url": "https://api.typesafe.ai",
     "models": {
-      "jev-latest": {"model": "jev-latest", "timeout": 30}
+      "jev-latest": {"model": "typesafe/jev-latest", "timeout": 30}
     }
   }
 }
 ```
 
-`__default__` 指定默认使用的 provider 和 model。`base_url` 指向任何兼容 `/v1/systemone` 的服务（本地 Kev、TypeSafe 官方 API、OpenRouter 等）。功能说明见 [决策组件](advanced-features.md#决策组件)。
+`__default__` 指定默认使用的 provider 和 model。`models.<alias>.model` 为 LiteLLM 模型字符串（必须带 provider 前缀，如 `gemini/gemini-decision-2`、`typesafe/jev-latest`）。`api_key` 留空时走 LiteLLM 的环境变量回退（如 `gemini/` 读取 `GEMINI_API_KEY`，`typesafe/` 读取 `TYPESAFE_API_KEY`）；`base_url` 映射为 LiteLLM 的 `api_base`（用于本地 Kev / 网关等自托管端点）。功能说明见 [决策组件](advanced-features.md#决策组件)。
 
 ## Agent 配置
 

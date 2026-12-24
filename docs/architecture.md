@@ -42,8 +42,7 @@ class MySandboxExecutor(ToolExecutor):
 | 技术　　　　　　　　　　　　　　　　　　　　　　　　　　　 | 用途　　　　　　　　　　　 |
 | ------------------------------------------------------------| ----------------------------|
 | Python　　　　　　　　　　　　　　　　　　　　　　　　　　 | 主语言　　　　　　　　　　 |
-| [litellm](https://github.com/BerriAI/litellm)　　　　　　　| 统一 LLM API 接入　　　　　|
-| [typesafe-sdk](https://github.com/typesafe-ai/typesafe-sdk-python) | 决策模型 SDK（System One API） |
+| [litellm](https://github.com/BerriAI/litellm)　　　　　　　| 统一 LLM / 决策模型 API 接入　|
 | [SQLModel](https://sqlmodel.tiangolo.com/)　　　　　　　　 | ORM + 数据建模　　　　　　 |
 | [aiosqlite](https://github.com/omnilib/aiosqlite)　　　　　| 异步 SQLite　　　　　　　　|
 | [python-socketio](https://python-socketio.readthedocs.io/) | 实时通信　　　　　　　　　 |

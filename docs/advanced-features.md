@@ -6,7 +6,7 @@
 
 **核心文件**: `broca/components/decision_provider.py`, `broca/decision.py`
 
-决策组件提供快速结构化决策能力（System One），基于 [typesafe-sdk](https://github.com/typesafe-ai/typesafe-sdk-python) 接入所有兼容 `/v1/systemone` 协议的决策模型（Kev、Laya、TypeSafe Jev、OpenRouter 等）。
+决策组件提供快速结构化决策能力（System One），通过 [LiteLLM](https://docs.litellm.ai/docs/decisions) 的 decisions API（`litellm.asystemone`）接入所有受支持的决策模型（Gemini Decision 2/1、TypeSafe Jev、Kev、Laya、OpenRouter、Cloudflare Clef、Fireworks 等）。与 `broca/llm.py`（LiteLLMClient）一致：切换 provider 只需改模型字符串（如 `gemini/gemini-decision-2`、`typesafe/jev-latest`）。
 
 ### 三种问题类型
 
@@ -45,15 +45,16 @@ for r in results:
 
 ### 配置
 
-通过 `configs/decision_config.json` 配置（格式同 `llm_config.json`），支持多 provider 同时接入：
+通过 `configs/decision_config.json` 配置，支持多 provider 同时接入。`models.<alias>.model` 为 LiteLLM 模型字符串（带 provider 前缀）；`api_key` 留空时走 LiteLLM 的环境变量回退（如 `gemini/` 用 `GEMINI_API_KEY`）：
 
 ```json
 {
-  "__default__": {"provider": "kev", "model": "kev-4b"},
-  "kev": {
-    "base_url": "http://localhost:8009",
+  "__default__": {"provider": "gemini", "model": "gemini-decision-2"},
+  "gemini": {
     "api_key": "",
-    "models": {"kev-4b": {"model": "kev-latest", "timeout": 30}}
+    "models": {
+      "gemini-decision-2": {"model": "gemini/gemini-decision-2", "timeout": 30}
+    }
   }
 }
 ```
@@ -67,17 +68,17 @@ Agent (策略/Hook)
 DecisionProvider (ABC, singleton scope)
      │
      ▼
-DecisionClient (typesafe-sdk AsyncTypeSafeClient)
+DecisionClient (litellm.asystemone)
      │
-     ├── Kev (本地, base_url=localhost:8009)
-     ├── Laya (本地/云端)
-     ├── TypeSafe Jev (api.typesafe.ai)
-     └── OpenRouter / SiliconFlow (网关)
+     ├── Gemini Decision 2/1 (Google AI Studio, gemini/gemini-decision-2)
+     ├── TypeSafe Jev (typesafe/jev-latest)
+     ├── Kev / Laya / vLLM (本地, api_base)
+     └── OpenRouter / Cloudflare / Fireworks 等 (网关)
 ```
 
 - **接口层**：`DecisionProvider` ABC 定义在 `broca/components/`，具体实现在 `broca/decision.py`
 - **ComponentRegistry 注册**：singleton scope，entry point `decision_provider`
-- **内置重试**：typesafe-sdk 自动处理连接错误和可重试 HTTP 状态码（指数退避）
+- **统一客户端**：复用 litellm（与 LLM 层同一依赖），provider 覆盖面随 litellm 演进
 - **置信度门控**：`confidence < threshold` 时自动标记 `escalate=True`，供上层回退到 LLM
 
 ## Agent 间通信

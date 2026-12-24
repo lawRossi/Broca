@@ -1,7 +1,7 @@
 """``/pause`` —— 用户显式暂停当前 agent。
 
-暂停时长语义与 ``agent_pause`` 工具**完全一致**：``PauseController`` 统一做
-``effective = max(execution.agent_pause_min_timeout, timeout)``，命令值只能往上抬。
+暂停时长语义与 ``agent_pause`` 工具**完全一致**：传入秒数即为生效时长（无下限
+抬高）；不带参时使用默认时长 ``execution.agent_pause_min_timeout``。
 命令只会"置位 + 落库"；真正的等待与到点恢复发生在 ``Agent.start()`` 的暂停分支。
 """
 
@@ -40,7 +40,7 @@ class PauseCommand(LocalCommand):
                 value="Agent pause is disabled by configuration.",
             )
 
-        # 回显**实际生效**的时长：用户输 1s 但下限 3s 时应看到 3s
+        # 回显**实际生效**的时长：传参时即传入值，不带参时为默认时长
         effective = agent.pause_controller.effective_timeout
         return CommandResult(value=f"Agent paused for {effective:g}s")
 
