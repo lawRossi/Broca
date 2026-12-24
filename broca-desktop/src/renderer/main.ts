@@ -11,6 +11,7 @@ import {
 } from '../shared/agentStatusMerge'
 import { abbreviateSessionId, hasMoreSessions, nextSessionSkip, pickDefaultAgent } from '../shared/selection'
 import { formatContextSize } from '../shared/contextSize'
+import { formatElapsed } from '../shared/elapsed'
 import {
   completeFiles,
   createSession,
@@ -144,6 +145,8 @@ let renderedAskId: string | null = null
 const ballDrag = initialDragState()
 // 悬浮球 hover 上下文徽标：当前选中 agent 是否有可展示的上下文大小
 let ballContextAvailable = false
+// 上下文徽标是否正处于 hover 展示中（展示时让位给运行计时，避免球心重叠）
+let ballContextShowing = false
 // ---------- 创建会话（弹窗）状态 ----------
 let csForm: CreateSessionFormState = emptyCreateSessionForm()
 let createProviders: LlmProvider[] = []
@@ -374,6 +377,25 @@ function updateBallContext(): void {
   if (!ballContextAvailable) ctxEl.classList.remove('show')
 }
 
+/**
+ * 刷新悬浮球运行计时：选中 agent「运行中」且配置开启（ballTimer）时展示已运行时长，
+ * 字体/模糊风格与上下文徽标一致；hover 展示上下文时让位（避免球心重叠）。
+ */
+function updateBallTimer(): void {
+  const timerEl = document.querySelector<HTMLElement>('#ball-timer')
+  const textEl = document.querySelector<HTMLElement>('#ball-timer .timer-text')
+  if (!timerEl || !textEl) return
+  const running = Boolean(selectedAgentId && agentStates[selectedAgentId] === 'running')
+  const show = running && config?.ballTimer !== false && !ballContextShowing
+  if (!show) {
+    timerEl.classList.remove('show')
+    return
+  }
+  const since = selectedAgentId ? runningSince[selectedAgentId] : undefined
+  textEl.textContent = formatElapsed(since === undefined ? 0 : Date.now() - since)
+  timerEl.classList.add('show')
+}
+
 function render(): void {
   const selectedStatus = selectedAgentId ? agentStates[selectedAgentId] : undefined
   const color = computeBallColor({ socketConnected, selectedAgentStatus: selectedStatus, isSpeaking })
@@ -386,6 +408,7 @@ function render(): void {
   ball.title = ttsPlaying ? '点击停止播报' : '拖动移动位置'
   if (!isSpeaking) setEnergy(0)
   updateBallContext()
+  updateBallTimer()
 
   const badgeState: AgentRunState = selectedAgentId ? (selectedStatus ?? 'disconnected') : 'disconnected'
   const badge = badgeEl()
@@ -1695,6 +1718,7 @@ const CFG_FIELDS: Array<{
   { path: 'vad.threshold', label: 'VAD 阈值 (0-1)', type: 'number' },
   { path: 'sendMode', label: '发送模式', type: 'select', options: ['auto', 'enter'] },
   { path: 'showMessages', label: '展示消息', type: 'bool' },
+  { path: 'ballTimer', label: '运行计时显示', type: 'bool' },
   { path: 'tts.enabled', label: 'TTS 播报', type: 'bool' },
   { path: 'tts.voice', label: 'TTS 音色（Edge）', type: 'select' },
 ]
@@ -2093,7 +2117,12 @@ function setupPointerPassthrough(): void {
     sideEl?.classList.toggle('hover', on)
   }
   const setContextHover = (on: boolean): void => {
-    ctxEl?.classList.toggle('show', on && ballContextAvailable)
+    const show = on && ballContextAvailable
+    ctxEl?.classList.toggle('show', show)
+    ballContextShowing = show
+    // 上下文展示时让位给运行计时（隐藏计时避免球心重叠）；收起后恢复计时显示
+    if (show) document.querySelector<HTMLElement>('#ball-timer')?.classList.remove('show')
+    else updateBallTimer()
   }
   window.addEventListener('mousemove', (e) => {
     if (ballDrag.dragging) return // 拖动中保持可交互、不切穿透/不抖动
@@ -2435,6 +2464,8 @@ async function init(): Promise<void> {
 
   // 周期刷新 paused/disconnected（G2/F8）
   setInterval(() => void periodicRefresh(), 5000)
+  // 运行计时每秒刷新（仅运行中且有显示时才实际更新 DOM）
+  setInterval(() => updateBallTimer(), 1000)
 }
 
 void init()

@@ -22,6 +22,7 @@ describe('默认值（enabling）', () => {
     expect(config.vad.minSilenceMs).toBe(400)
     expect(config.sendMode).toBe('auto')
     expect(config.showMessages).toBe(true)
+    expect(config.ballTimer).toBe(true)
     expect(config.tts.enabled).toBe(true)
     // 文件被生成
     const onDisk = JSON.parse(readFileSync(file, 'utf8'))
@@ -67,6 +68,13 @@ describe('resolveConfig / 严格校验（G6/F3）', () => {
     const res = validateConfigStrict(bad)
     expect(res.ok).toBe(false)
     expect(res.errors.some((e) => e.field === 'vad.minSilenceMs')).toBe(true)
+  })
+
+  it('ballTimer 配置：布尔值生效，非法值回落默认并报错', () => {
+    expect(resolveConfig({ ballTimer: false }).config.ballTimer).toBe(false)
+    const bad = resolveConfig({ ballTimer: 'yes' })
+    expect(bad.config.ballTimer).toBe(true) // 默认开启
+    expect(bad.errors.some((e) => e.field === 'ballTimer')).toBe(true)
   })
 
   it('saveConfigTo 非法值不写入坏值', () => {

@@ -24,6 +24,8 @@ export interface VoiceConfig {
   }
   sendMode: SendMode
   showMessages: boolean
+  /** 悬浮球运行计时：选中 agent 运行中时在球内显示已运行时长。 */
+  ballTimer: boolean
   tts: {
     enabled: boolean
     voice?: string
@@ -47,6 +49,7 @@ export const DEFAULT_CONFIG: VoiceConfig = {
   },
   sendMode: 'auto',
   showMessages: true,
+  ballTimer: true,
   tts: {
     enabled: true,
   },
@@ -141,6 +144,10 @@ export function resolveConfig(raw: unknown): ResolveResult {
   if (typeof raw.showMessages === 'boolean') config.showMessages = raw.showMessages
   else if (raw.showMessages !== undefined)
     errors.push({ field: 'showMessages', message: '需为布尔值，已回落默认' })
+
+  if (typeof raw.ballTimer === 'boolean') config.ballTimer = raw.ballTimer
+  else if (raw.ballTimer !== undefined)
+    errors.push({ field: 'ballTimer', message: '需为布尔值，已回落默认' })
 
   const tts = isRecord(raw.tts) ? raw.tts : {}
   if (typeof tts.enabled === 'boolean') config.tts.enabled = tts.enabled
